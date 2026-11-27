@@ -250,18 +250,23 @@ export default function App() {
           return;
         }
 
-        // Ensure schemas are loaded
+        // Ensure schemas are loaded — fetched CONCURRENTLY with the config
+        // read below; the two have no dependency on each other. Awaiting the
+        // whole chain one-by-one added a wasted round trip to every refresh.
         let schemas = useConfigStore.getState().schemas;
-        if (Object.keys(schemas).length === 0) {
-          try {
-            const schemaResult = await api.getSchema();
-            useConfigStore.getState().setSchemas(schemaResult.schemas);
-            schemas = schemaResult.schemas;
-          } catch { /* proceed without */ }
-        }
+        const schemasPromise =
+          Object.keys(schemas).length === 0
+            ? api.getSchema().catch(() => null)
+            : Promise.resolve(null);
 
         // Read config files from the host
         const result = await api.readNativeConfigFiles(filenames, configPath);
+
+        const schemaResult = await schemasPromise;
+        if (schemaResult) {
+          useConfigStore.getState().setSchemas(schemaResult.schemas);
+          schemas = schemaResult.schemas;
+        }
 
         const allConfigs: Record<string, ConfigFile> = {};
         const allValidations: Record<string, ValidationResult> = {};
