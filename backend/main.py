@@ -1,5 +1,6 @@
 """Klipper Wire Configurator - Backend Application"""
 import os
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 import socket
@@ -55,7 +56,45 @@ async def _app_lifespan(app: FastAPI):
     status = self_heal_sidebar()
     if status in ("added", "updated"):
         print(f"[startup] Mainsail sidebar entry {status}.")
+    # Warm the first /config-files/read off the request path (measured cold
+    # 1.38 s vs 0.16 s warm on the Pi; the delta is the macro-compile LRU
+    # starting empty). Daemon thread: never delays boot, never fails boot.
+    threading.Thread(
+        target=_warm_native_read_caches, name="kwc-read-warmup", daemon=True
+    ).start()
     yield
+
+
+def _warm_native_read_caches() -> None:
+    """Parse + validate the stored config root once so caches are warm.
+
+    Mirrors what POST /native/config-files/read does (shared loader →
+    project validation → board detect) against the DEFAULT stored root —
+    that is exactly what a page load asks for first. Every failure mode is
+    swallowed: the real request path is the contract, this is only a head
+    start on the cold caches. Imported lazily so a broken warm-up cannot
+    take down boot.
+    """
+    try:
+        from api.native_routes import _stored_config_root
+        from parser.validator import validate_project_configs
+        from services.board_detector import detect_board_from_config
+        from services.native_services import list_config_files, load_native_project
+
+        root = _stored_config_root()
+        names = [
+            f["name"]
+            for f in list_config_files(root)
+            if f["name"].lower().endswith(".cfg")
+        ]
+        if not names:
+            return
+        configs, _raw_texts, _skipped = load_native_project(Path(root), names)
+        validate_project_configs(configs)
+        for cfg in configs.values():
+            detect_board_from_config(cfg)
+    except Exception:
+        pass
 
 
 app = FastAPI(title="Klipper Wire Configurator", version="1.0.0", lifespan=_app_lifespan)
