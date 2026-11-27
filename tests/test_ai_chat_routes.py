@@ -2279,7 +2279,7 @@ def test_ai_history_get_masks_stored_key(monkeypatch, tmp_path):
     client.post('/ai/history', json={'conversations': [
         {'id': 'c1', 'settings': {'apiKey': STORED_KEY}, 'messages': []},
     ]})
-    resp = client.get('/ai/history')
+    resp = client.get('/ai/history', params={'full': '1'})
     entry = resp.json()['conversations'][0]
     assert entry['settings']['apiKey'] == ai_routes.API_KEY_STORED_SENTINEL
     assert STORED_KEY not in resp.text
@@ -2383,7 +2383,8 @@ def test_ai_history_roundtrip(monkeypatch, tmp_path):
     saved = client.post('/ai/history', json={'conversations': [conversation_entry]})
     assert saved.status_code == 200
     expected_history = {'conversations': [conversation_entry]}
-    assert client.get('/ai/history').json() == expected_history
+    # full=1 is the legacy whole-file contract; the default GET is slim now.
+    assert client.get('/ai/history', params={'full': '1'}).json() == expected_history
 
 
 def test_ai_state_returns_empty_for_invalid_json(monkeypatch, tmp_path):

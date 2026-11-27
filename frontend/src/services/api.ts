@@ -1488,6 +1488,78 @@ export async function loadAiHistory(): Promise<AiHistoryFile> {
   }
 }
 
+/** One saved conversation WITHOUT its message bodies (slim list entry).
+ *  The archive's bodies are mostly tool traces + edit-diff text (multi-MB
+ *  on a well-used printer); a page load only renders this list. */
+export interface AiConversationMeta {
+  id: string;
+  title: string;
+  timestamp: number;
+  messageCount: number;
+  userCount: number;
+  assistantCount: number;
+}
+
+/** Slim history list — the default page-load payload. */
+export async function loadAiHistoryMeta():
+  Promise<{ slim?: boolean; conversations?: AiConversationMeta[] | unknown[] }> {
+  try {
+    const res = await fetch('/ai/history');
+    if (!res.ok) return {};
+    return await res.json();
+  } catch {
+    return {};
+  }
+}
+
+/** One conversation's full body, fetched lazily when it is opened.
+ *  Resolves null when the conversation is gone (404 or transport error). */
+export async function getAiHistoryConversation(id: string): Promise<unknown | null> {
+  try {
+    const res = await fetch(`/ai/history/${encodeURIComponent(id)}`);
+    if (!res.ok) return null;
+    return (await res.json())?.conversation ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Prepend one conversation server-side (the meta-only store cannot
+ *  rewrite the whole archive — it does not hold the other bodies). */
+export async function appendAiHistoryConversation(conversation: unknown): Promise<void> {
+  try {
+    await fetch('/ai/history/append', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversation }),
+    });
+  } catch {
+    // Best-effort — a failed save shouldn't break the chat UI.
+  }
+}
+
+/** Remove one conversation from the file server-side. */
+export async function deleteAiHistoryConversationFile(id: string): Promise<void> {
+  try {
+    await fetch('/ai/history/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+  } catch {
+    // Best-effort.
+  }
+}
+
+/** Empty the history file server-side. */
+export async function clearAiHistoryFile(): Promise<void> {
+  try {
+    await fetch('/ai/history/clear', { method: 'POST' });
+  } catch {
+    // Best-effort.
+  }
+}
+
 /** Persist the saved chat history to the local file. */
 export async function saveAiHistory(history: AiHistoryFile): Promise<void> {
   try {

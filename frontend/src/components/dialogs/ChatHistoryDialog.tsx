@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { useChatHistoryStore, type SavedConversation } from '../../stores/chatHistoryStore';
+import { useChatHistoryStore, type SavedConversation, type ConversationMeta } from '../../stores/chatHistoryStore';
 import Modal from '../Modal';
 
 interface ChatHistoryDialogProps {
@@ -26,11 +26,10 @@ function formatTimestamp(ts: number): string {
   return date.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-function getMessageSummary(conversation: SavedConversation): string {
-  const msgCount = conversation.messages.length;
-  const userCount = conversation.messages.filter((m) => m.role === 'user' && !m.hiddenFromUser).length;
-  const assistantCount = conversation.messages.filter((m) => m.role === 'assistant').length;
-  return `${msgCount} message${msgCount !== 1 ? 's' : ''} (${userCount} user, ${assistantCount} assistant)`;
+// Counts arrive with the slim list entry — the row never needs the body.
+function getMessageSummary(conversation: ConversationMeta): string {
+  const msgCount = conversation.messageCount;
+  return `${msgCount} message${msgCount !== 1 ? 's' : ''} (${conversation.userCount} user, ${conversation.assistantCount} assistant)`;
 }
 
 const ChatHistoryDialog: React.FC<ChatHistoryDialogProps> = ({
@@ -38,19 +37,33 @@ const ChatHistoryDialog: React.FC<ChatHistoryDialogProps> = ({
   onLoadConversation,
   currentMessageCount,
 }) => {
-  const { conversations, loadConversations, deleteConversation, clearHistory } = useChatHistoryStore();
+  const { conversations, loadConversations, deleteConversation, clearHistory, ensureConversation } = useChatHistoryStore();
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  // Opening a conversation lazily fetches its body — the list never holds
+  // them. pendingId shows 'Loading…' on the clicked row; failedId is the
+  // honest end-state when the body is gone from the file (404).
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [failedId, setFailedId] = useState<string | null>(null);
 
   useEffect(() => {
     loadConversations();
   }, [loadConversations]);
 
   const handleLoad = useCallback(
-    (conversation: SavedConversation) => {
-      onLoadConversation(conversation);
+    async (conversation: ConversationMeta) => {
+      if (pendingId) return;
+      setPendingId(conversation.id);
+      setFailedId(null);
+      const body = await ensureConversation(conversation.id);
+      setPendingId(null);
+      if (body === null) {
+        setFailedId(conversation.id);
+        return;
+      }
+      onLoadConversation(body);
       onClose();
     },
-    [onLoadConversation, onClose],
+    [pendingId, ensureConversation, onLoadConversation, onClose],
   );
 
   const handleDelete = useCallback(
@@ -133,7 +146,13 @@ const ChatHistoryDialog: React.FC<ChatHistoryDialogProps> = ({
                       {formatTimestamp(conversation.timestamp)}
                     </p>
                     <p className="text-[10px] text-[var(--color-text-secondary)] opacity-60">
-                      {getMessageSummary(conversation)}
+                      {failedId === conversation.id ? (
+                        <span className="text-[var(--color-error)] opacity-100">Could not load this conversation.</span>
+                      ) : pendingId === conversation.id ? (
+                        <span>Loading…</span>
+                      ) : (
+                        getMessageSummary(conversation)
+                      )}
                     </p>
                   </div>
                   <button
