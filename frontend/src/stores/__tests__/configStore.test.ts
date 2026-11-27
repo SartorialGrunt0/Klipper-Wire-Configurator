@@ -657,3 +657,24 @@ describe('configStore.markCleanIfMatchesDisk (post-hoc undo)', () => {
     expect(useConfigStore.getState().isDirty).toBe(true);
   });
 });
+
+describe('startupPhase (graph loading indicator)', () => {
+  it('is "loading" on a fresh store — a page load shows the indicator, never a blank canvas', async () => {
+    vi.resetModules();
+    const { useConfigStore: freshStore } = await import('@/stores/configStore');
+    expect(freshStore.getState().startupPhase).toBe('loading');
+  });
+
+  it('setStartupPhase transitions the phase', () => {
+    useConfigStore.getState().setStartupPhase('ready');
+    expect(useConfigStore.getState().startupPhase).toBe('ready');
+    useConfigStore.getState().setStartupPhase('empty');
+    expect(useConfigStore.getState().startupPhase).toBe('empty');
+  });
+
+  it('clearAll does NOT reset startupPhase — the startup failure path calls clearAll THEN decides the phase itself', () => {
+    useConfigStore.getState().setStartupPhase('ready');
+    useConfigStore.getState().clearAll();
+    expect(useConfigStore.getState().startupPhase).toBe('ready');
+  });
+});

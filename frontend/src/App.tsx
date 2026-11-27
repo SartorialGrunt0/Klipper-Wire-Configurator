@@ -33,6 +33,7 @@ import CustomGroupNode from './components/nodes/CustomGroupNode';
 import CommunicationEdge from './components/edges/CommunicationEdge';
 import ConfigurationEdge from './components/edges/ConfigurationEdge';
 import SettingsPanel from './components/SettingsPanel';
+import { GraphLoadingOverlay } from './components/GraphLoadingOverlay';
 import TextEditor from './components/TextEditor';
 import Toolbar from './components/Toolbar';
 import AddMenu from './components/AddMenu';
@@ -176,6 +177,7 @@ export default function App() {
   } = useGraphStore();
 
   const { selectedSection, setSelectedSection, validation } = useConfigStore();
+  const startupPhase = useConfigStore((s) => s.startupPhase);
   const visibility = useVisibility();
   const macroDesignerDrafts = useMacroDesignerStore((state) => state.drafts);
   const macroDesignerNoGoZones = useMacroDesignerStore((state) => state.noGoZones);
@@ -225,7 +227,10 @@ export default function App() {
         // List config files from the default path
         const listing = await api.listNativeConfigFiles(configPath);
         const cfgFiles = listing.files;
-        if (cfgFiles.length === 0) return;
+        if (cfgFiles.length === 0) {
+          useConfigStore.getState().setStartupPhase('empty');
+          return;
+        }
 
         // Auto-select .cfg files, skip non-klipper and backup files
         const filenames = cfgFiles
@@ -240,7 +245,10 @@ export default function App() {
           })
           .map((f) => f.name);
 
-        if (filenames.length === 0) return;
+        if (filenames.length === 0) {
+          useConfigStore.getState().setStartupPhase('empty');
+          return;
+        }
 
         // Ensure schemas are loaded
         let schemas = useConfigStore.getState().schemas;
@@ -300,6 +308,8 @@ export default function App() {
         }
 
         configStore.markClean();
+        // The graph exists and is laid out — drop the loading indicator.
+        configStore.setStartupPhase('ready');
       } catch (err) {
         // Startup read failed — throw away whatever landed. The store mutates
         // incrementally above, so a mid-way throw leaves configs populated
@@ -308,6 +318,9 @@ export default function App() {
         console.error('Startup config read failed:', err);
         useConfigStore.getState().clearAll();
         useGraphStore.getState().clearGraph();
+        // 'empty', not 'loading': the retry is a page refresh, and a spinner
+        // with no retry path reads as a hang.
+        useConfigStore.getState().setStartupPhase('empty');
       }
     })();
   }, []);
@@ -1029,6 +1042,11 @@ export default function App() {
           <div className={showTextView ? 'h-full w-full' : 'hidden'}>
             <TextEditor isActive={showTextView} />
           </div>
+
+          {/* Startup loading indicator — covers the blank canvas while the
+              config read / graph build is in flight (graph view only; the
+              text view has its own content as soon as configs land). */}
+          {!showTextView && <GraphLoadingOverlay active={startupPhase === 'loading'} />}
 
           {/* Add Menu Overlay */}
           {showAddMenu && (
