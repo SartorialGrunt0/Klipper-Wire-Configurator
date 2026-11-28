@@ -159,9 +159,11 @@
   --color-success-strong: var(--color-green-700);
   --color-success-hover: var(--color-green-800);
   --color-success-text: var(--color-green-700);
-  /* YELLOW family, not amber — amber leans orange; this is the closest
-     golden to dark mode's #fbbf24 that stays legible on light surfaces. */
-  --color-warning-mark: #ca8a04;  /* 2.9:1 vs white — golden max while text needs 4.5+ */
+  /* Marks are IDENTITY too: the warning card's bright-yellow border
+     already proves the byte reads on light surfaces (Sir's dogfood
+     screenshot), so dots/glyphs keep #fbbf24 here — no light override.
+     Only TEXT, which must clear 4.5:1, steps down — to the YELLOW
+     family, not amber (amber leans orange). */
   --color-warning-text: var(--color-yellow-700);
   --color-warning-text-soft: var(--color-yellow-800);
   --color-warning-text-faint: var(--color-yellow-900);
