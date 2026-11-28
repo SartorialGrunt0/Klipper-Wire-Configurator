@@ -73,6 +73,10 @@
   /* Warning/error fills are BRIGHT in every theme (Cliff: same identity
      colors everywhere), so ink on them is dark in every theme — unlike
      --color-on-accent, whose accent fill is dark in the light theme. */
+  /* Marks (dots, gutter glyphs, status pips) are NON-TEXT: they clear the
+     3:1 threshold where text needs 4.5, so light mode can keep them more
+     yellow and less brown than warning-text. */
+  --color-warning-mark: #fbbf24;  /* == identity in dark */
   --color-on-warning: #0f172a;
   --color-on-danger: #0f172a;
 
@@ -155,10 +159,13 @@
   --color-success-strong: var(--color-green-700);
   --color-success-hover: var(--color-green-800);
   --color-success-text: var(--color-green-700);
-  --color-warning-text: var(--color-amber-700);
-  --color-warning-text-soft: var(--color-amber-800);
-  --color-warning-text-faint: var(--color-amber-900);
-  --color-warning-alt: var(--color-amber-600);
+  /* YELLOW family, not amber — amber leans orange; this is the closest
+     golden to dark mode's #fbbf24 that stays legible on light surfaces. */
+  --color-warning-mark: #ca8a04;  /* 2.9:1 vs white — golden max while text needs 4.5+ */
+  --color-warning-text: var(--color-yellow-700);
+  --color-warning-text-soft: var(--color-yellow-800);
+  --color-warning-text-faint: var(--color-yellow-900);
+  --color-warning-alt: var(--color-yellow-600);
   --color-info: var(--color-blue-600);
   --color-info-text: var(--color-blue-700);
   --color-edge-inactive: #64748b;  /* dark enough to read as a stroke on white */

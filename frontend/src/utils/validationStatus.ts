@@ -34,7 +34,7 @@ export function hasValidationDot(status: ValidationStatus): boolean {
 
 export function getValidationStatusColor(status: ValidationStatus): string {
   if (status === 'error') return 'var(--color-danger-text)';
-  if (status === 'warning') return 'var(--color-warning-text)';
+  if (status === 'warning') return 'var(--color-warning-mark)';
   return 'var(--color-success)';
 }
 

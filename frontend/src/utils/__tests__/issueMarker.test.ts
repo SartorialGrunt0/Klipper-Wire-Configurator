@@ -6,7 +6,7 @@ describe('issueMarker', () => {
     expect(ISSUE_MARKER.error.marker).toBe('●');
     expect(ISSUE_MARKER.error.color).toBe('var(--color-danger-text)');
     expect(ISSUE_MARKER.warning.marker).toBe('⚠');
-    expect(ISSUE_MARKER.warning.color).toBe('var(--color-warning-text)');
+    expect(ISSUE_MARKER.warning.color).toBe('var(--color-warning-mark)');
   });
 
   it('info uses a muted grey from the existing UI palette (Q1)', () => {
