@@ -71,6 +71,11 @@
      set it deliberately. */
   --color-on-accent: #0f172a;
 
+  /* Graph canvas surface — separate from bg-primary because the canvas
+     wants more separation from the chrome than the rest of the page;
+     the light theme steps it a full slate shade darker. */
+  --color-canvas-bg: var(--color-bg-primary);
+
   /* Surface-identity colors (NOT state): chat tool-call chips, the
      MacroDesigner motion canvas legend, neutral category chips. Default
      to the palette values the sites carried; themes retune them here. */
@@ -131,6 +136,7 @@
   --color-warning: #b45309;
   --color-success: #15803d;
   --color-on-accent: #f8fafc;
+  --color-canvas-bg: var(--color-slate-200);
 
   --color-danger: var(--color-red-600);
   --color-danger-strong: var(--color-red-700);
@@ -368,7 +374,7 @@ input[type="radio"] {
 
 /* React Flow customizations */
 .react-flow__background {
-  background-color: var(--color-bg-primary) !important;
+  background-color: var(--color-canvas-bg) !important;
 }
 .react-flow__minimap {
   background-color: var(--color-bg-secondary) !important;

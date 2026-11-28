@@ -995,7 +995,7 @@ export default function App() {
               connectionRadius={30}
               connectionMode={ConnectionMode.Loose}
               deleteKeyCode="Delete"
-              className="bg-[var(--color-bg-primary)]"
+              className="bg-[var(--color-canvas-bg)]"
               elevateNodesOnSelect={false}
             >
               <AutoFitController trigger={fitViewTrigger} />
