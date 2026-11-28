@@ -28,7 +28,7 @@ export function getSaveButtonClass(
     return 'bg-[var(--color-danger-strong)] text-white hover:bg-[var(--color-danger-hover)]';
   }
   if (hasWarnings) {
-    return 'bg-[var(--color-warning)] text-[var(--color-on-accent)] hover:opacity-90';
+    return 'bg-[var(--color-warning)] text-[var(--color-on-warning)] hover:opacity-90';
   }
   // Valid changes
   return 'bg-[var(--color-success-strong)] text-white hover:bg-[var(--color-success-hover)]';

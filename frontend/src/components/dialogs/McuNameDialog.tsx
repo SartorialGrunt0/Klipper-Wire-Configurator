@@ -92,7 +92,7 @@ export default function McuNameDialog({
         />
 
         {error && (
-          <p className="text-xs text-[var(--color-error)] mt-1">{error}</p>
+          <p className="text-xs text-[var(--color-danger-text)] mt-1">{error}</p>
         )}
 
         <div className="flex justify-end gap-2 mt-4">

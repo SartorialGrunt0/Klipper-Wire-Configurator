@@ -262,7 +262,7 @@ const ChatSettingsPanel: React.FC<ChatSettingsPanelProps> = ({
         <p className="text-[10px] text-[var(--color-text-secondary)] mt-1">Loading models...</p>
       )}
       {modelsError && (
-        <p className="text-[10px] text-[var(--color-error)] mt-1">Error: {modelsError}</p>
+        <p className="text-[10px] text-[var(--color-danger-text)] mt-1">Error: {modelsError}</p>
       )}
     </div>
   );
@@ -524,7 +524,7 @@ const ChatSettingsPanel: React.FC<ChatSettingsPanelProps> = ({
             <p className="text-[10px] text-[var(--color-text-secondary)]">Loading models...</p>
           )}
           {modelsError && (
-            <p className="text-[10px] text-[var(--color-error)]">Error: {modelsError}</p>
+            <p className="text-[10px] text-[var(--color-danger-text)]">Error: {modelsError}</p>
           )}
           {apiUrlField}
           <div>

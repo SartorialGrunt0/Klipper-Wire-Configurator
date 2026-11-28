@@ -147,7 +147,7 @@ const ChatHistoryDialog: React.FC<ChatHistoryDialogProps> = ({
                     </p>
                     <p className="text-[10px] text-[var(--color-text-secondary)] opacity-60">
                       {failedId === conversation.id ? (
-                        <span className="text-[var(--color-error)] opacity-100">Could not load this conversation.</span>
+                        <span className="text-[var(--color-danger-text)] opacity-100">Could not load this conversation.</span>
                       ) : pendingId === conversation.id ? (
                         <span>Loading…</span>
                       ) : (
@@ -159,8 +159,8 @@ const ChatHistoryDialog: React.FC<ChatHistoryDialogProps> = ({
                     onClick={(e) => handleDelete(e, conversation.id)}
                     className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
                       confirmDeleteId === conversation.id
-                        ? 'bg-[var(--color-error)] text-[var(--color-on-accent)]'
-                        : 'text-[var(--color-text-secondary)] opacity-0 group-hover:opacity-100 hover:text-[var(--color-error)]'
+                        ? 'bg-[var(--color-error)] text-[var(--color-on-danger)]'
+                        : 'text-[var(--color-text-secondary)] opacity-0 group-hover:opacity-100 hover:text-[var(--color-danger-text)]'
                     }`}
                     title="Delete conversation"
                   >

@@ -79,7 +79,7 @@ const FileListItem = ({
       </div>
     </div>
     {!s.hasOriginal && (
-      <span className="shrink-0 text-[10px] font-semibold text-[var(--color-warning)]">new</span>
+      <span className="shrink-0 text-[10px] font-semibold text-[var(--color-warning-text)]">new</span>
     )}
     {findingCount > 0 && (
       <span className="shrink-0 text-[10px] font-semibold text-[var(--color-text-secondary)]" title={`${findingCount} validation finding${findingCount !== 1 ? 's' : ''}`}>
@@ -386,7 +386,7 @@ export default function ExportDialog({ onClose, onShowTextView }: ExportDialogPr
                 </div>
               )}
               {hasErrors && (
-                <div className="mt-3 p-2 rounded-lg bg-[var(--color-error)]/10 text-xs text-[var(--color-error)]">
+                <div className="mt-3 p-2 rounded-lg bg-[var(--color-error)]/10 text-xs text-[var(--color-danger-text)]">
                   ⚠ Some files have validation errors. They will still be exported.
                 </div>
               )}

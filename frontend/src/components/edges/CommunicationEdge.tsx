@@ -183,7 +183,7 @@ function CommunicationEdge(props: EdgeProps) {
               whiteSpace: 'normal',
             }}
           >
-            <strong style={{ color: 'var(--color-danger)' }}>Not active</strong> — no trace line to primary config.<br />
+            <strong style={{ color: 'var(--color-danger-text)' }}>Not active</strong> — no trace line to primary config.<br />
             Draw a trace line to activate this {label} link.
           </div>
         </foreignObject>

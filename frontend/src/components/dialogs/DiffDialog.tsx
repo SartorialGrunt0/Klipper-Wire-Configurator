@@ -125,7 +125,7 @@ export default function DiffDialog({ onClose }: DiffDialogProps) {
                       </span>
                     )}
                     {badge === 'deleted' && (
-                      <span className="text-[10px] font-semibold text-[var(--color-error)]">
+                      <span className="text-[10px] font-semibold text-[var(--color-danger-text)]">
                         deleted
                       </span>
                     )}
@@ -133,7 +133,7 @@ export default function DiffDialog({ onClose }: DiffDialogProps) {
                       <span className="block w-1.5 h-1.5 rounded-full bg-[var(--color-text-secondary)]/30" />
                     )}
                     {badge === 'new' && (
-                      <span className="text-[10px] font-semibold text-[var(--color-warning)]">new</span>
+                      <span className="text-[10px] font-semibold text-[var(--color-warning-text)]">new</span>
                     )}
                   </span>
                 </button>
@@ -148,7 +148,7 @@ export default function DiffDialog({ onClose }: DiffDialogProps) {
                 Generating diff...
               </p>
             ) : error ? (
-              <div className="p-3 rounded-lg bg-[var(--color-error)]/10 text-xs text-[var(--color-error)]">
+              <div className="p-3 rounded-lg bg-[var(--color-error)]/10 text-xs text-[var(--color-danger-text)]">
                 {error}
               </div>
             ) : !hasChanges ? (

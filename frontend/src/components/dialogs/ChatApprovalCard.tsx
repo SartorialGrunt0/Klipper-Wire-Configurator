@@ -56,7 +56,7 @@ export default function ChatApprovalCard({
         </span>
         {severities.warning > 0 && (
           <span
-            className="shrink-0 text-[9px] font-semibold px-1.5 py-px rounded bg-[var(--color-warning)]/15 text-[var(--color-warning)]"
+            className="shrink-0 text-[9px] font-semibold px-1.5 py-px rounded bg-[var(--color-warning)]/15 text-[var(--color-warning-text)]"
             title={`${severities.warning} new validation warning(s)`}
           >
             ⚠ {severities.warning}
@@ -64,7 +64,7 @@ export default function ChatApprovalCard({
         )}
         {severities.error > 0 && (
           <span
-            className="shrink-0 text-[9px] font-semibold px-1.5 py-px rounded bg-[var(--color-error)]/15 text-[var(--color-error)]"
+            className="shrink-0 text-[9px] font-semibold px-1.5 py-px rounded bg-[var(--color-error)]/15 text-[var(--color-danger-text)]"
             title={`${severities.error} non-blocking error-severity finding(s)`}
           >
             ✕ {severities.error}
@@ -80,7 +80,7 @@ export default function ChatApprovalCard({
         )}
         <span
           className={`ml-auto shrink-0 text-[10px] font-mono tabular-nums ${
-            expiringSoon ? 'text-[var(--color-error)]' : 'text-[var(--color-text-secondary)]'
+            expiringSoon ? 'text-[var(--color-danger-text)]' : 'text-[var(--color-text-secondary)]'
           }`}
           title="Auto-declines when this reaches zero"
         >
@@ -116,7 +116,7 @@ export default function ChatApprovalCard({
       )}
 
       {invalidation && (
-        <p className="text-[10px] text-[var(--color-error)] mb-1.5">
+        <p className="text-[10px] text-[var(--color-danger-text)] mb-1.5">
           {invalidation}
         </p>
       )}

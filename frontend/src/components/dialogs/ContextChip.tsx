@@ -29,8 +29,8 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
 const BAND_STROKE: Record<ContextBand, string> = {
   calm: 'var(--color-text-secondary)',
-  warm: 'var(--color-warning)',
-  tight: 'var(--color-error)',
+  warm: 'var(--color-warning-text)',
+  tight: 'var(--color-danger-text)',
 };
 
 interface ContextChipProps {

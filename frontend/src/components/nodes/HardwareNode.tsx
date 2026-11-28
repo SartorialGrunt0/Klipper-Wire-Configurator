@@ -125,7 +125,7 @@ function HardwareNode({ data, selected, id }: NodeProps) {
                 setShowDeleteConfirm(false);
                 removeNode(id);
               }}
-              className="rounded-md bg-[var(--color-error)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-on-accent)] hover:opacity-90"
+              className="rounded-md bg-[var(--color-error)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-on-danger)] hover:opacity-90"
             >
               Delete
             </button>

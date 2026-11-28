@@ -1280,7 +1280,7 @@ export default function SettingsPanel() {
           {hasAcknowledgeableWarning && (
             <button
               onClick={() => { void handleAcknowledgeWarning(); }}
-              className="text-xs px-2 py-1 rounded bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-warning)] hover:text-[var(--color-on-accent)] transition-colors"
+              className="text-xs px-2 py-1 rounded bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-warning)] hover:text-[var(--color-on-warning)] transition-colors"
               title={sectionAckKind === 'duplicate'
                 ? 'Acknowledge this duplicate section and stop flagging the save button'
                 : sectionAckKind === 'registry'
@@ -1295,8 +1295,8 @@ export default function SettingsPanel() {
               onClick={handleToggleSuppress}
               className={`text-xs px-2 py-1 rounded transition-colors ${
                 nodeIsSuppressed
-                  ? 'bg-[var(--color-warning)] text-[var(--color-on-accent)]'
-                  : 'bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-warning)] hover:text-[var(--color-on-accent)]'
+                  ? 'bg-[var(--color-warning)] text-[var(--color-on-warning)]'
+                  : 'bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-warning)] hover:text-[var(--color-on-warning)]'
               }`}
               title={nodeIsSuppressed ? 'Enable this section' : 'Comment out / suppress this section'}
             >
@@ -1316,8 +1316,8 @@ export default function SettingsPanel() {
       {sectionIssues.length > 0 && (
         <div className="border-b border-[var(--color-bg-tertiary)]">
           {sectionIssues.map((issue, i) => {
-            const color = issue.severity === 'error' ? 'var(--color-error)'
-              : issue.severity === 'warning' ? 'var(--color-warning)'
+            const color = issue.severity === 'error' ? 'var(--color-danger-text)'
+              : issue.severity === 'warning' ? 'var(--color-warning-text)'
               : 'var(--color-text-secondary)';
             const icon = issue.severity === 'error' ? '●'
               : issue.severity === 'warning' ? '⚠'
@@ -1399,7 +1399,7 @@ export default function SettingsPanel() {
                     <span className="text-[var(--color-accent)] opacity-0 group-hover:opacity-100">+</span>
                     <span className="text-[var(--color-text-secondary)]">{ps.name}</span>
                     {ps.required && (
-                      <span className="text-[var(--color-error)] text-[10px]">required</span>
+                      <span className="text-[var(--color-danger-text)] text-[10px]">required</span>
                     )}
                     {ps.description && (
                       <span className="text-[10px] text-[var(--color-text-secondary)] opacity-50 truncate ml-auto">
@@ -1551,7 +1551,7 @@ function DevicePicker({
             {canbusQueryLoading ? 'Scanning CAN bus...' : 'Detect CAN bus UUIDs'}
           </button>
           {canbusQuery?.error && (
-            <p className="text-[10px] text-[var(--color-error)]">
+            <p className="text-[10px] text-[var(--color-danger-text)]">
               ⚠ {canbusQuery.error}
             </p>
           )}
@@ -1638,7 +1638,7 @@ function ParamField({
       <div className="flex items-center justify-between mb-1">
         <label className="text-xs font-medium text-[var(--color-text-secondary)] flex items-center gap-1">
           {param.key}
-          {isRequired && <span className="text-[var(--color-error)]">*</span>}
+          {isRequired && <span className="text-[var(--color-danger-text)]">*</span>}
           {schema?.unit && (
             <span className="text-[10px] opacity-50">({schema.unit})</span>
           )}
@@ -1646,7 +1646,7 @@ function ParamField({
         {!isRequired && (
           <button
             onClick={onRemove}
-            className="opacity-0 group-hover:opacity-100 text-[10px] text-[var(--color-error)] hover:text-[var(--color-danger-text-soft)] transition-opacity"
+            className="opacity-0 group-hover:opacity-100 text-[10px] text-[var(--color-danger-text)] hover:text-[var(--color-danger-text-soft)] transition-opacity"
           >
             ✕
           </button>
@@ -1707,7 +1707,7 @@ function ParamField({
 
       {/* Pin conflict warning */}
       {pinConflict && (
-        <p className="text-[10px] text-[var(--color-warning)] mt-0.5">
+        <p className="text-[10px] text-[var(--color-warning-text)] mt-0.5">
           ⚠ {pinConflict}
         </p>
       )}

@@ -48,7 +48,7 @@
   --color-danger-strong: var(--color-red-600);
   --color-danger-hover: var(--color-red-700);
   --color-danger-deep: var(--color-red-800);
-  --color-danger-text: var(--color-red-400);
+  --color-danger-text: #f87171;  /* == --color-error; red-400's oklch is not an exact alias */
   --color-danger-text-soft: var(--color-red-300);
   --color-danger-text-faint: var(--color-red-200);
   --color-success: #34d399;  /* main's exact value; first sweep pass also crossed hue families */
@@ -57,7 +57,7 @@
   --color-success-text: var(--color-green-400);
   --color-warning: #fbbf24;  /* main's exact value; first sweep pass drifted +1 step */
   --color-warning-strong: var(--color-amber-600);
-  --color-warning-text: var(--color-amber-400);
+  --color-warning-text: #fbbf24;  /* == --color-warning: amber-400's oklch is NOT an exact alias */
   --color-warning-text-soft: var(--color-amber-300);
   --color-warning-text-faint: var(--color-amber-100);
   --color-warning-alt: var(--color-yellow-500);  /* advisory prose on cards */
@@ -70,6 +70,11 @@
      which only holds while accents are lighter than text; a theme must
      set it deliberately. */
   --color-on-accent: #0f172a;
+  /* Warning/error fills are BRIGHT in every theme (Cliff: same identity
+     colors everywhere), so ink on them is dark in every theme — unlike
+     --color-on-accent, whose accent fill is dark in the light theme. */
+  --color-on-warning: #0f172a;
+  --color-on-danger: #0f172a;
 
   /* Graph canvas surface — separate from bg-primary because the canvas
      wants more separation from the chrome than the rest of the page;
@@ -132,8 +137,10 @@
   --color-text-secondary: #475569;
   --color-accent: #0369a1;
   --color-accent-hover: #075985;
-  --color-error: #dc2626;
-  --color-warning: #b45309;
+  /* warning + error are IDENTITY: the bright #fbbf24 / #f87171 of dark
+     mode, identical here per Sir (2026-11-28). Legibility is carried by
+     the roles below (warning-text, danger-text, on-warning/danger), not
+     by darkening the identity itself. */
   --color-success: #15803d;
   --color-on-accent: #f8fafc;
   --color-canvas-bg: var(--color-slate-200);
@@ -148,7 +155,6 @@
   --color-success-strong: var(--color-green-700);
   --color-success-hover: var(--color-green-800);
   --color-success-text: var(--color-green-700);
-  --color-warning-strong: var(--color-amber-700);
   --color-warning-text: var(--color-amber-700);
   --color-warning-text-soft: var(--color-amber-800);
   --color-warning-text-faint: var(--color-amber-900);

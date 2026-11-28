@@ -196,7 +196,7 @@ export default function ConfigReferenceDialog({ onClose }: ConfigReferenceDialog
 
         {error && (
           <div className="flex flex-1 items-center justify-center p-6">
-            <p className="text-xs text-[var(--color-error)]">{error}</p>
+            <p className="text-xs text-[var(--color-danger-text)]">{error}</p>
           </div>
         )}
 

@@ -257,7 +257,7 @@ export default function ApiAccessDialog({ onClose }: ApiAccessDialogProps) {
                 <div className="flex-1 min-w-0">
                   <div className="text-xs text-[var(--color-text-primary)] truncate">
                     {k.name || <span className="italic text-[var(--color-text-secondary)]">(unnamed)</span>}
-                    {k.expired && <span className="ml-2 text-[10px] text-[var(--color-error)]">expired</span>}
+                    {k.expired && <span className="ml-2 text-[10px] text-[var(--color-danger-text)]">expired</span>}
                   </div>
                   <div className="text-[10px] font-mono text-[var(--color-text-secondary)] truncate">
                     {k.key_prefix}
@@ -364,7 +364,7 @@ export default function ApiAccessDialog({ onClose }: ApiAccessDialogProps) {
         )}
 
         {error && (
-          <p className="text-xs text-[var(--color-error)]">{error}</p>
+          <p className="text-xs text-[var(--color-danger-text)]">{error}</p>
         )}
         {saved && !error && (
           <p className="text-xs text-[var(--color-success, var(--color-accent))]">Saved.</p>

@@ -1906,7 +1906,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
               setContextMenu(null);
             }}
             disabled={contextMenu.file === 'printer.cfg'}
-            className="w-full text-left px-3 py-1.5 text-xs text-[var(--color-error)] hover:bg-[var(--color-bg-tertiary)] transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+            className="w-full text-left px-3 py-1.5 text-xs text-[var(--color-danger-text)] hover:bg-[var(--color-bg-tertiary)] transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
           >
             Delete
           </button>
@@ -1933,7 +1933,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                   setConfirmDelete(null);
                   void doDeleteFile(file);
                 }}
-                className="px-3 py-1.5 rounded text-xs bg-[var(--color-error)] text-[var(--color-on-accent)] hover:opacity-90 transition-opacity"
+                className="px-3 py-1.5 rounded text-xs bg-[var(--color-error)] text-[var(--color-on-danger)] hover:opacity-90 transition-opacity"
               >
                 Delete
               </button>
@@ -1962,7 +1962,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
               />
               <span className="text-xs text-[var(--color-text-secondary)]">.cfg</span>
             </div>
-            {fileError && <p className="text-xs text-[var(--color-error)] mt-2">{fileError}</p>}
+            {fileError && <p className="text-xs text-[var(--color-danger-text)] mt-2">{fileError}</p>}
             <div className="flex justify-end gap-2 mt-4">
               <button onClick={() => { setRenameDialog(null); setFileError(''); }} className="px-3 py-1.5 rounded text-xs bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-primary)] transition-colors">Cancel</button>
               <button onClick={handleRenameConfirm} className="px-3 py-1.5 rounded text-xs bg-[var(--color-accent)] text-[var(--color-on-accent)]">Rename</button>
@@ -2037,7 +2037,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                     />
                     <span className="text-xs text-[var(--color-text-secondary)]">.cfg</span>
                   </div>
-                  {fileError && <p className="text-xs text-[var(--color-error)] mt-2">{fileError}</p>}
+                  {fileError && <p className="text-xs text-[var(--color-danger-text)] mt-2">{fileError}</p>}
                   <button
                     onClick={handleAddConfigBlank}
                     disabled={!newFileName.trim()}
@@ -2176,7 +2176,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
         {/* Lossy export fallback banner */}
         {fallbackExportUsed && (
           <div className="shrink-0 border-b border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] px-3 py-1.5 flex items-center gap-2">
-            <span className="text-xs text-[var(--color-warning)] flex-1">
+            <span className="text-xs text-[var(--color-warning-text)] flex-1">
               Using offline text export — edits may normalize comments and formatting.
             </span>
             <button
@@ -2192,7 +2192,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
         {/* Parse failure banner — the model holds last-good; Save blocks until this clears */}
         {parseError && (
           <div className="shrink-0 border-b border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] px-3 py-1.5 flex items-center gap-2">
-            <span className="text-xs text-[var(--color-error)] flex-1">
+            <span className="text-xs text-[var(--color-danger-text)] flex-1">
               Couldn&apos;t parse this file — showing the last valid configuration. Fix the text to re-enable saving.
             </span>
           </div>

@@ -19,7 +19,7 @@ const ContextOverflowBar: React.FC = () => {
       role="status"
       className="border-t border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] px-3 py-2 text-[10px]"
     >
-      <span className="rounded-full bg-[var(--color-error)]/20 px-2 py-0.5 font-medium text-[var(--color-error)]">
+      <span className="rounded-full bg-[var(--color-danger-text)]/20 px-2 py-0.5 font-medium text-[var(--color-danger-text)]">
         {overflowMessage}
       </span>
     </div>

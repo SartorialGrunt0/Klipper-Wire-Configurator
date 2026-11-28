@@ -55,7 +55,7 @@ export default function ApprovalDiffPreview({ card, onClose }: Props) {
             {card.advisories.length > 0 && (
               <span className="shrink-0 flex items-center gap-1.5">
                 {warnings.length > 0 && (
-                  <span className="text-[10px] font-semibold text-[var(--color-warning)]">
+                  <span className="text-[10px] font-semibold text-[var(--color-warning-text)]">
                     ⚠ {warnings.length} warning{warnings.length > 1 ? 's' : ''}
                   </span>
                 )}

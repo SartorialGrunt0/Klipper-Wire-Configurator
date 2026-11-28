@@ -19,7 +19,7 @@ const ContextPressureBar: React.FC = () => {
       role="status"
       className="border-t border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] px-3 py-2 text-[10px]"
     >
-      <span className="rounded-full bg-[var(--color-warning)]/20 px-2 py-0.5 font-medium text-[var(--color-warning)]">
+      <span className="rounded-full bg-[var(--color-warning-text)]/20 px-2 py-0.5 font-medium text-[var(--color-warning-text)]">
         {CONTEXT_PRESSURE_ADVISORY_TEXT}
       </span>
     </div>

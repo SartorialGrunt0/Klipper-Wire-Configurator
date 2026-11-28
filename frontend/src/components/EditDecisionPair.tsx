@@ -31,11 +31,11 @@ export type DecisionSize = 'sm' | 'md';
 const UNDO_CLASS: Record<DecisionSize, string> = {
   sm: 'inline-flex items-center justify-center rounded border border-[var(--color-bg-tertiary)] '
     + 'px-1.5 py-0.5 text-[9px] font-medium text-[var(--color-text-secondary)] '
-    + 'transition-colors hover:border-[var(--color-error)] hover:text-[var(--color-error)] '
+    + 'transition-colors hover:border-[var(--color-error)] hover:text-[var(--color-danger-text)] '
     + 'disabled:opacity-40',
   md: 'inline-flex items-center justify-center rounded border border-[var(--color-bg-tertiary)] '
     + 'px-2.5 py-1 text-[10px] text-[var(--color-text-secondary)] transition-colors '
-    + 'hover:border-[var(--color-error)] hover:text-[var(--color-error)] disabled:opacity-40',
+    + 'hover:border-[var(--color-error)] hover:text-[var(--color-danger-text)] disabled:opacity-40',
 };
 
 const KEEP_CLASS: Record<DecisionSize, string> = {

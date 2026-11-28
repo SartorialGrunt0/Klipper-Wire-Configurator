@@ -479,7 +479,7 @@ export default function ImportDialog({ onClose }: ImportDialogProps) {
                     </button>
                     <button
                       onClick={confirmOverwrite}
-                      className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--color-warning)] text-white hover:bg-[var(--color-warning-strong)] transition-colors"
+                      className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--color-warning)] text-[var(--color-on-warning)] hover:opacity-90 transition-colors"
                     >
                       Overwrite {overwriteConfirm.overlaps.length} & Import
                     </button>
@@ -501,7 +501,7 @@ export default function ImportDialog({ onClose }: ImportDialogProps) {
             <div className={`mt-4 p-3 rounded-lg text-xs ${
               status === 'loading' ? 'bg-[var(--color-accent)]/10 text-[var(--color-accent)]' :
               status === 'success' ? 'bg-[var(--color-success)]/10 text-[var(--color-success)]' :
-              'bg-[var(--color-error)]/10 text-[var(--color-error)]'
+              'bg-[var(--color-error)]/10 text-[var(--color-danger-text)]'
             }`}>
               {message}
             </div>
@@ -581,12 +581,12 @@ export default function ImportDialog({ onClose }: ImportDialogProps) {
                         </span>
                       )}
                       {r.errors > 0 && (
-                        <span className="text-[10px] px-1 py-0.5 rounded bg-[var(--color-error)]/20 text-[var(--color-error)] font-medium">
+                        <span className="text-[10px] px-1 py-0.5 rounded bg-[var(--color-error)]/20 text-[var(--color-danger-text)] font-medium">
                           {r.errors} error{r.errors > 1 ? 's' : ''}
                         </span>
                       )}
                       {r.warnings > 0 && (
-                        <span className="text-[10px] px-1 py-0.5 rounded bg-[var(--color-warning)]/20 text-[var(--color-warning)] font-medium">
+                        <span className="text-[10px] px-1 py-0.5 rounded bg-[var(--color-warning)]/20 text-[var(--color-warning-text)] font-medium">
                           {r.warnings} warning{r.warnings > 1 ? 's' : ''}
                         </span>
                       )}
@@ -599,9 +599,9 @@ export default function ImportDialog({ onClose }: ImportDialogProps) {
                         <div key={i} className="flex items-start gap-2 text-[10px]">
                           <span className={`shrink-0 px-1 py-0.5 rounded font-semibold uppercase ${
                             err.severity === 'error'
-                              ? 'bg-[var(--color-error)]/20 text-[var(--color-error)]'
+                              ? 'bg-[var(--color-error)]/20 text-[var(--color-danger-text)]'
                               : err.severity === 'warning'
-                              ? 'bg-[var(--color-warning)]/20 text-[var(--color-warning)]'
+                              ? 'bg-[var(--color-warning)]/20 text-[var(--color-warning-text)]'
                               : 'bg-[var(--color-accent)]/20 text-[var(--color-accent)]'
                           }`}>
                             {err.severity}

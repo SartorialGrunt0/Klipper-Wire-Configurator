@@ -746,7 +746,7 @@ export default function ApplyDialog({ onClose, canAnalyzeWithAi = false, onAnaly
             can get wrong — so say it, right where the saving happens. */}
         {unreviewedChanges > 0 && (
           <div className="mx-4 mt-2 px-3 py-2 rounded-lg bg-[var(--color-warning)]/10 border border-[var(--color-warning)]/30">
-            <p className="text-xs text-[var(--color-warning)]">
+            <p className="text-xs text-[var(--color-warning-text)]">
               {unreviewedChanges} change{unreviewedChanges === 1 ? '' : 's'} from the AI chat
               {unreviewedChanges === 1 ? ' has' : ' have'} not been reviewed yet.
               Keep or undo them in the chat before saving.
@@ -793,10 +793,10 @@ export default function ApplyDialog({ onClose, canAnalyzeWithAi = false, onAnaly
                         </div>
                       </div>
                       {isDeleted && (
-                        <span className="shrink-0 text-[10px] font-semibold text-[var(--color-error)]">deleted</span>
+                        <span className="shrink-0 text-[10px] font-semibold text-[var(--color-danger-text)]">deleted</span>
                       )}
                       {!s.hasOriginal && (
-                        <span className="shrink-0 text-[10px] font-semibold text-[var(--color-warning)]">new</span>
+                        <span className="shrink-0 text-[10px] font-semibold text-[var(--color-warning-text)]">new</span>
                       )}
                       {findingCount > 0 && (
                         <span className="shrink-0 text-[10px] font-semibold text-[var(--color-text-secondary)]" title={`${findingCount} validation finding${findingCount !== 1 ? 's' : ''}`}>

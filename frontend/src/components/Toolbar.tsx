@@ -631,7 +631,7 @@ export default function Toolbar({
                     setShowVisibilityMenu(false);
                     setShowAcknowledgements(true);
                   }}
-                  className="mt-1 w-full flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-medium bg-[var(--color-warning)] text-[var(--color-on-accent)] hover:opacity-90 transition-opacity"
+                  className="mt-1 w-full flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-medium bg-[var(--color-warning)] text-[var(--color-on-warning)] hover:opacity-90 transition-opacity"
                 >
                   <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
                     <path d="M8 1.5L15 14H1L8 1.5z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />

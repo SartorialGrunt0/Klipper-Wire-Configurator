@@ -207,7 +207,7 @@ export default function GenerateDialog({ onClose }: GenerateDialogProps) {
           )}
 
           {status === 'error' && (
-            <div className="mt-3 p-2 rounded-lg bg-[var(--color-error)]/10 text-xs text-[var(--color-error)]">
+            <div className="mt-3 p-2 rounded-lg bg-[var(--color-error)]/10 text-xs text-[var(--color-danger-text)]">
               {message}
             </div>
           )}

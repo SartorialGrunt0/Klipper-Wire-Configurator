@@ -14,8 +14,8 @@ import type { ReactNode } from 'react';
 export type PillTone = 'error' | 'warning' | 'accent' | 'neutral';
 
 const TONE_CLASS: Record<PillTone, string> = {
-  error: 'bg-[var(--color-error)]/20 text-[var(--color-error)]',
-  warning: 'bg-[var(--color-warning)]/20 text-[var(--color-warning)]',
+  error: 'bg-[var(--color-error)]/20 text-[var(--color-danger-text)]',
+  warning: 'bg-[var(--color-warning)]/20 text-[var(--color-warning-text)]',
   accent: 'bg-[var(--color-accent)]/20 text-[var(--color-accent)]',
   neutral: 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]',
 };
@@ -32,7 +32,7 @@ export const FindingsPill = ({ count, errorCount }: { count: number; errorCount:
       className={`text-[10px] px-1.5 py-0.5 rounded-full ${
         errorCount > 0
           ? 'bg-[var(--color-danger-strong)] text-white'
-          : 'bg-[var(--color-warning)] text-[var(--color-on-accent)]'
+          : 'bg-[var(--color-warning)] text-[var(--color-on-warning)]'
       }`}
     >
       {count} finding{count !== 1 ? 's' : ''}

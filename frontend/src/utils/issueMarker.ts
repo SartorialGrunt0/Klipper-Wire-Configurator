@@ -27,9 +27,9 @@ export interface IssueMarkerSpec {
 export const ISSUE_MARKER: Record<IssueSeverity, IssueMarkerSpec> = {
   error: {
     marker: '●',
-    color: 'var(--color-error)',
-    dotClass: 'w-2 h-2 rounded-full bg-[var(--color-error)]',
-    gutterDotClass: 'w-2 h-2 rounded-full bg-[var(--color-error)]',
+    color: 'var(--color-danger-text)',
+    dotClass: 'w-2 h-2 rounded-full bg-[var(--color-danger-text)]',
+    gutterDotClass: 'w-2 h-2 rounded-full bg-[var(--color-danger-text)]',
     title: 'Validation error',
   },
   warning: {
@@ -38,9 +38,9 @@ export const ISSUE_MARKER: Record<IssueSeverity, IssueMarkerSpec> = {
     // badges). The bare ▲ read as a generic arrow in the text-view gutter
     // (Cliff, 2026-10-14).
     marker: '⚠',
-    color: 'var(--color-warning)',
-    dotClass: 'w-2 h-2 rounded-full bg-[var(--color-warning)]',
-    gutterDotClass: 'w-2 h-2 rounded-full bg-[var(--color-warning)]',
+    color: 'var(--color-warning-text)',
+    dotClass: 'w-2 h-2 rounded-full bg-[var(--color-warning-text)]',
+    gutterDotClass: 'w-2 h-2 rounded-full bg-[var(--color-warning-text)]',
     title: 'Validation warning',
   },
   info: {
