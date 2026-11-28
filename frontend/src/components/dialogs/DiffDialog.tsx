@@ -163,11 +163,11 @@ export default function DiffDialog({ onClose }: DiffDialogProps) {
                       key={i}
                       className={
                         line.type === 'added'
-                          ? 'w-max min-w-full bg-green-500/15 text-green-400 px-3'
+                          ? 'w-max min-w-full bg-[var(--color-success)]/15 text-[var(--color-success-text)] px-3'
                           : line.type === 'removed'
-                            ? 'w-max min-w-full bg-red-500/15 text-red-400 px-3'
+                            ? 'w-max min-w-full bg-[var(--color-danger)]/15 text-[var(--color-danger-text)] px-3'
                             : line.type === 'header'
-                              ? 'w-max min-w-full bg-blue-500/10 text-blue-400 px-3 py-1'
+                              ? 'w-max min-w-full bg-[var(--color-info)]/10 text-[var(--color-info-text)] px-3 py-1'
                               : 'w-max min-w-full text-[var(--color-text-secondary)] px-3'
                       }
                     >

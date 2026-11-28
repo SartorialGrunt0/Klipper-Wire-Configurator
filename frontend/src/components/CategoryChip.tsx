@@ -11,10 +11,10 @@
  * had it; the two call sites that did pass it via className.
  */
 const CATEGORY_TONE: Record<string, string> = {
-  generic: 'bg-blue-500/20 text-blue-400',
-  example: 'bg-green-500/20 text-green-400',
+  generic: 'bg-[var(--color-info)]/20 text-[var(--color-info-text)]',
+  example: 'bg-[var(--color-success)]/20 text-[var(--color-success-text)]',
 };
-const DEFAULT_TONE = 'bg-gray-500/20 text-gray-400';
+const DEFAULT_TONE = 'bg-[var(--color-gray-500)]/20 text-[var(--color-gray-400)]';
 
 /** hasOwnProperty guard: a category literally named 'constructor'/'toString'
  *  must not resolve to an inherited Object.prototype member. */

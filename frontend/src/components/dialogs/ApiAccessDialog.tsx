@@ -229,7 +229,7 @@ export default function ApiAccessDialog({ onClose }: ApiAccessDialogProps) {
                   disabled={busy}
                   // Standard delete styling: solid red, same as the Flash
                   // dialog's Delete artifact and Chat history's Delete All.
-                  className={`px-3 rounded-lg text-xs font-medium bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 transition-colors ${CONTROL} ${BUTTON_BORDER_FIX}`}
+                  className={`px-3 rounded-lg text-xs font-medium bg-[var(--color-danger-strong)] text-white hover:bg-[var(--color-danger-hover)] disabled:opacity-50 transition-colors ${CONTROL} ${BUTTON_BORDER_FIX}`}
                 >
                   Remove stored token
                 </button>
@@ -288,7 +288,7 @@ export default function ApiAccessDialog({ onClose }: ApiAccessDialogProps) {
                     setCopiedId(null);
                     void removeKey(k.id);
                   }}
-                  className="h-6 px-2 rounded text-[10px] font-medium border border-transparent bg-red-600 text-white hover:bg-red-700 transition-colors"
+                  className="h-6 px-2 rounded text-[10px] font-medium border border-transparent bg-[var(--color-danger-strong)] text-white hover:bg-[var(--color-danger-hover)] transition-colors"
                 >
                   Delete
                 </button>

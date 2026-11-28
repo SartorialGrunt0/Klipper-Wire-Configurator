@@ -147,16 +147,16 @@ function renderLine(line: string): string {
   const sectionMatch = line.match(/^\s*(#?)\[([^\]]+)\]\s*$/);
   if (sectionMatch) {
     const prefix = sectionMatch[1] ? '<span style="color: var(--color-text-secondary)">#</span>' : '';
-    return `${prefix}<span style="color: #22d3ee">[${escapeHtml(sectionMatch[2])}]</span>`;
+    return `${prefix}<span style="color: var(--color-syntax-section)">[${escapeHtml(sectionMatch[2])}]</span>`;
   }
   const includeMatch = line.match(/^\s*\[include\s+([^\]]+)\]\s*$/i);
   if (includeMatch) {
-    return `<span style="color: #a78bfa">[include ${escapeHtml(includeMatch[1])}]</span>`;
+    return `<span style="color: var(--color-syntax-include)">[include ${escapeHtml(includeMatch[1])}]</span>`;
   }
   const paramMatch = line.match(/^(\s*)(#?)([A-Za-z0-9_][A-Za-z0-9_\-]*)(\s*[:=]\s*)(.*)$/);
   if (paramMatch) {
     const [, ws, hash, key, sep, rawValue] = paramMatch;
-    return `${escapeHtml(ws)}${hash ? '<span style="color: var(--color-text-secondary)">#</span>' : ''}<span style="color: #60a5fa">${escapeHtml(key)}</span><span style="color: var(--color-text-secondary)">${escapeHtml(sep)}</span><span style="color: var(--color-text-primary)">${escapeHtml(rawValue)}</span>`;
+    return `${escapeHtml(ws)}${hash ? '<span style="color: var(--color-text-secondary)">#</span>' : ''}<span style="color: var(--color-syntax-key)">${escapeHtml(key)}</span><span style="color: var(--color-text-secondary)">${escapeHtml(sep)}</span><span style="color: var(--color-text-primary)">${escapeHtml(rawValue)}</span>`;
   }
   return escaped || ' ';
 }

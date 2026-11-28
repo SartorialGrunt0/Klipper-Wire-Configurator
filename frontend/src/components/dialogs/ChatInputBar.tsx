@@ -190,8 +190,8 @@ const ChatInputBar: React.FC<ChatInputBarProps> = ({
                 }
                 className={`group inline-flex max-w-full items-center gap-1.5 rounded-full border py-1 pl-2.5 pr-1.5 font-mono text-[10px] transition-colors ${
                   suggested
-                    ? 'border-dashed border-[var(--color-text-secondary)]/50 text-[var(--color-text-secondary)] hover:border-green-500 hover:text-green-400'
-                    : 'border-green-500/60 text-green-400 hover:border-[var(--color-error)] hover:text-[var(--color-error)]'
+                    ? 'border-dashed border-[var(--color-text-secondary)]/50 text-[var(--color-text-secondary)] hover:border-[var(--color-success)] hover:text-[var(--color-success-text)]'
+                    : 'border-[var(--color-success)]/60 text-[var(--color-success-text)] hover:border-[var(--color-error)] hover:text-[var(--color-error)]'
                 }`}
               >
                 <span className="shrink-0 opacity-60">{KIND_GLYPH[chip.kind]}</span>
@@ -202,7 +202,7 @@ const ChatInputBar: React.FC<ChatInputBarProps> = ({
                   aria-hidden
                   className={`${CHIP_ACTION_CLASS} shrink-0 ${
                     suggested
-                      ? 'group-hover:bg-green-500/15'
+                      ? 'group-hover:bg-[var(--color-success)]/15'
                       : 'group-hover:bg-[var(--color-error)]/15 text-[var(--color-error)]'
                   }`}
                 >

@@ -734,8 +734,8 @@ export default function ApplyDialog({ onClose, canAnalyzeWithAi = false, onAnaly
         </div>
 
         {/* Warning */}
-        <div className="mx-4 mt-3 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30">
-          <p className="text-xs text-amber-400">
+        <div className="mx-4 mt-3 px-3 py-2 rounded-lg bg-[var(--color-warning)]/10 border border-[var(--color-warning)]/30">
+          <p className="text-xs text-[var(--color-warning-text)]">
             This will overwrite existing config files on the host. Make sure you have a backup.
           </p>
         </div>
@@ -776,7 +776,7 @@ export default function ApplyDialog({ onClose, canAnalyzeWithAi = false, onAnaly
                     <label
                       key={fn}
                       className={`group flex items-center gap-2 px-2 py-1.5 rounded-md cursor-pointer ${
-                        appliedFiles.includes(fn) ? 'bg-green-500/10' : 'hover:bg-[var(--color-bg-primary)]'
+                        appliedFiles.includes(fn) ? 'bg-[var(--color-success)]/10' : 'hover:bg-[var(--color-bg-primary)]'
                       }`}
                     >
                       <input
@@ -804,7 +804,7 @@ export default function ApplyDialog({ onClose, canAnalyzeWithAi = false, onAnaly
                         </span>
                       )}
                       {appliedFiles.includes(fn) && (
-                        <span className="w-11 shrink-0 text-right text-xs text-green-400">Saved</span>
+                        <span className="w-11 shrink-0 text-right text-xs text-[var(--color-success-text)]">Saved</span>
                       )}
                     </label>
                   );
@@ -882,11 +882,11 @@ export default function ApplyDialog({ onClose, canAnalyzeWithAi = false, onAnaly
                                 key={i}
                                 className={
                                   line.type === 'added'
-                                    ? 'w-max min-w-full bg-green-500/15 text-green-400 px-3'
+                                    ? 'w-max min-w-full bg-[var(--color-success)]/15 text-[var(--color-success-text)] px-3'
                                     : line.type === 'removed'
-                                      ? 'w-max min-w-full bg-red-500/15 text-red-400 px-3'
+                                      ? 'w-max min-w-full bg-[var(--color-danger)]/15 text-[var(--color-danger-text)] px-3'
                                       : line.type === 'header'
-                                        ? 'w-max min-w-full bg-blue-500/10 text-blue-400 px-3 py-0.5'
+                                        ? 'w-max min-w-full bg-[var(--color-info)]/10 text-[var(--color-info-text)] px-3 py-0.5'
                                         : 'w-max min-w-full text-[var(--color-text-secondary)] px-3'
                                 }
                               >
@@ -929,8 +929,8 @@ export default function ApplyDialog({ onClose, canAnalyzeWithAi = false, onAnaly
         {/* Status */}
         {message && (
           <div className={`px-4 py-2 text-xs ${
-            status === 'error' ? 'text-red-400' :
-            status === 'success' ? 'text-green-400' :
+            status === 'error' ? 'text-[var(--color-danger-text)]' :
+            status === 'success' ? 'text-[var(--color-success-text)]' :
             'text-[var(--color-text-secondary)]'
           }`}>
             {message}
@@ -939,8 +939,8 @@ export default function ApplyDialog({ onClose, canAnalyzeWithAi = false, onAnaly
 
         {restartMessage && (
           <div className={`px-4 pb-2 text-xs ${
-            restartStatus === 'error' ? 'text-red-400' :
-            restartStatus === 'success' ? 'text-green-400' :
+            restartStatus === 'error' ? 'text-[var(--color-danger-text)]' :
+            restartStatus === 'success' ? 'text-[var(--color-success-text)]' :
             'text-[var(--color-text-secondary)]'
           }`}>
             {restartMessage}
@@ -948,19 +948,19 @@ export default function ApplyDialog({ onClose, canAnalyzeWithAi = false, onAnaly
         )}
 
         {status === 'success' && printerIsPrinting && (
-          <div className="px-4 pb-2 text-xs text-amber-300">
+          <div className="px-4 pb-2 text-xs text-[var(--color-warning-text-soft)]">
             Moonraker reports an active print job{printerPrintState ? ` (${printerPrintState})` : ''}
             {printerPrintFilename ? ` for ${printerPrintFilename}` : ''}. Firmware restart is disabled until it finishes.
           </div>
         )}
 
         {restartErrors.length > 0 && (
-          <div className="mx-4 mb-3 p-3 rounded-lg border border-red-500/30 bg-red-500/10">
-            <p className="text-xs text-red-300 mb-2">
+          <div className="mx-4 mb-3 p-3 rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10">
+            <p className="text-xs text-[var(--color-danger-text-soft)] mb-2">
               Recent Klipper errors{restartLogPath ? ` from ${restartLogPath}` : ''}:
             </p>
             <div className="max-h-40 overflow-y-auto rounded bg-black/30 p-2">
-              <pre className="text-[11px] leading-5 text-red-200 whitespace-pre-wrap break-words font-mono">
+              <pre className="text-[11px] leading-5 text-[var(--color-danger-text-faint)] whitespace-pre-wrap break-words font-mono">
                 {restartErrors.join('\n')}
               </pre>
             </div>
@@ -1036,7 +1036,7 @@ export default function ApplyDialog({ onClose, canAnalyzeWithAi = false, onAnaly
                   : `Save with ${gateIssues.warnings.length} warning${gateIssues.warnings.length !== 1 ? 's' : ''}?`}
               </h3>
               {hasGateErrors ? (
-                <p className="text-xs text-red-300 mt-1">
+                <p className="text-xs text-[var(--color-danger-text-soft)] mt-1">
                   These errors will likely prevent Klipper from starting after a restart.
                   {gateIssues.warnings.length > 0 && ` The ${gateIssues.warnings.length} listed warning${gateIssues.warnings.length !== 1 ? 's are' : ' is'} not acknowledged — fix the errors first.`}
                 </p>
@@ -1054,7 +1054,7 @@ export default function ApplyDialog({ onClose, canAnalyzeWithAi = false, onAnaly
             </div>
 
             {ackError && (
-              <p className="px-4 pb-1 text-xs text-red-400">{ackError}</p>
+              <p className="px-4 pb-1 text-xs text-[var(--color-danger-text)]">{ackError}</p>
             )}
 
             <div className="p-4 border-t border-[var(--color-bg-tertiary)] flex items-center justify-between gap-2">
@@ -1082,7 +1082,7 @@ export default function ApplyDialog({ onClose, canAnalyzeWithAi = false, onAnaly
                 {hasGateErrors ? (
                   <button
                     onClick={handleContinueAnyway}
-                    className="px-4 py-1.5 rounded-md text-xs font-medium bg-red-600 text-white hover:bg-red-700 transition-colors"
+                    className="px-4 py-1.5 rounded-md text-xs font-medium bg-[var(--color-danger-strong)] text-white hover:bg-[var(--color-danger-hover)] transition-colors"
                   >
                     Continue saving anyway
                   </button>
@@ -1097,7 +1097,7 @@ export default function ApplyDialog({ onClose, canAnalyzeWithAi = false, onAnaly
                     <button
                       onClick={() => void handleAckAndSave()}
                       disabled={!ackAllChecked || ackBusy}
-                      className="px-4 py-1.5 rounded-md text-xs font-medium bg-green-600 text-white hover:bg-green-700 transition-colors disabled:opacity-50"
+                      className="px-4 py-1.5 rounded-md text-xs font-medium bg-[var(--color-success-strong)] text-white hover:bg-[var(--color-success-hover)] transition-colors disabled:opacity-50"
                     >
                       {ackBusy ? 'Acknowledging...' : 'Acknowledge & Save'}
                     </button>

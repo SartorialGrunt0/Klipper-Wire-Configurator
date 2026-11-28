@@ -108,7 +108,7 @@ function GroupNode({ data, selected, id }: NodeProps) {
               )}
               <button
                 title="Remove from group"
-                className="shrink-0 w-4 h-4 flex items-center justify-center rounded opacity-0 group-hover/child:opacity-100 hover:bg-red-500/20 text-red-400 transition-opacity"
+                className="shrink-0 w-4 h-4 flex items-center justify-center rounded opacity-0 group-hover/child:opacity-100 hover:bg-[var(--color-danger)]/20 text-[var(--color-danger-text)] transition-opacity"
                 onClick={(e) => handleRemoveChild(e, idx)}
               >
                 <svg width="8" height="8" viewBox="0 0 10 10" fill="none">

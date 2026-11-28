@@ -104,7 +104,7 @@ const ChatHistoryDialog: React.FC<ChatHistoryDialogProps> = ({
             {conversations.length > 0 && (
               <button
                 onClick={handleClearAll}
-                className="rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-red-700 transition-colors"
+                className="rounded-md bg-[var(--color-danger-strong)] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[var(--color-danger-hover)] transition-colors"
                 title="Delete all saved conversations"
               >
                 Delete All

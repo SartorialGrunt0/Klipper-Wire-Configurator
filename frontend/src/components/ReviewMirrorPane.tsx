@@ -77,8 +77,8 @@ export default function ReviewMirrorPane({
         <span className="text-[10px] text-[var(--color-text-secondary)]">
           {files.length} file{files.length === 1 ? '' : 's'}
         </span>
-        {totalAdded > 0 && <span className="text-[10px] text-green-400">+{totalAdded}</span>}
-        {totalRemoved > 0 && <span className="text-[10px] text-red-400">−{totalRemoved}</span>}
+        {totalAdded > 0 && <span className="text-[10px] text-[var(--color-success-text)]">+{totalAdded}</span>}
+        {totalRemoved > 0 && <span className="text-[10px] text-[var(--color-danger-text)]">−{totalRemoved}</span>}
         <span className="ml-auto shrink-0">
           <button type="button" onClick={onHide} className={BUTTON_CLASS}>
             Back to editing

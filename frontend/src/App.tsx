@@ -25,6 +25,7 @@ import {
   COLLAPSED_WIDTH,
 } from './constants/graphLayout';
 import * as api from './services/api';
+import { cssVar } from './utils/theme';
 import HardwareNode from './components/nodes/HardwareNode';
 import SubComponentNode from './components/nodes/SubComponentNode';
 import FeatureNode from './components/nodes/FeatureNode';
@@ -939,12 +940,12 @@ export default function App() {
       <header className="flex items-center gap-4 h-12 px-4 border-b border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shrink-0 overflow-hidden">
         <div className="flex items-center gap-3 shrink-0">
           <svg width="24" height="24" viewBox="0 0 32 32" fill="none">
-            <rect width="32" height="32" rx="4" fill="#1e293b" />
-            <path d="M8 16h16M16 8v16" stroke="#38bdf8" strokeWidth="2" strokeLinecap="round" />
-            <circle cx="8" cy="16" r="2.5" fill="#38bdf8" />
-            <circle cx="24" cy="16" r="2.5" fill="#38bdf8" />
-            <circle cx="16" cy="8" r="2.5" fill="#f472b6" />
-            <circle cx="16" cy="24" r="2.5" fill="#f472b6" />
+            <rect width="32" height="32" rx="4" style={{ fill: 'var(--color-bg-secondary)' }} />
+            <path d="M8 16h16M16 8v16" style={{ stroke: 'var(--color-accent)' }} strokeWidth="2" strokeLinecap="round" />
+            <circle cx="8" cy="16" r="2.5" style={{ fill: 'var(--color-accent)' }} />
+            <circle cx="24" cy="16" r="2.5" style={{ fill: 'var(--color-accent)' }} />
+            <circle cx="16" cy="8" r="2.5" style={{ fill: 'var(--color-graph-hue-pink-light)' }} />
+            <circle cx="16" cy="24" r="2.5" style={{ fill: 'var(--color-graph-hue-pink-light)' }} />
           </svg>
           <h1 className="text-sm font-semibold text-[var(--color-text-primary)]">
             Klipper Wire Configurator
@@ -998,7 +999,7 @@ export default function App() {
               elevateNodesOnSelect={false}
             >
               <AutoFitController trigger={fitViewTrigger} />
-              <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#334155" />
+              <Background variant={BackgroundVariant.Dots} gap={20} size={1} color={cssVar('color-bg-tertiary', '#334155')} />
               <Controls />
               <MiniMap
                 nodeStrokeWidth={3}

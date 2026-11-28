@@ -149,7 +149,7 @@ export default function ConfigReferenceDialog({ onClose }: ConfigReferenceDialog
               <span
                 className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
                   source === 'live'
-                    ? 'bg-green-500/15 text-green-400'
+                    ? 'bg-[var(--color-success)]/15 text-[var(--color-success-text)]'
                     : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]'
                 }`}
               >

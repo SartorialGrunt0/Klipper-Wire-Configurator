@@ -553,7 +553,7 @@ export default function AddMenu({ onClose }: AddMenuProps) {
 
               <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
                 {templateError && (
-                  <div className="px-3 py-2.5 rounded-lg border border-red-500/30 bg-red-500/10 text-xs text-red-400 mb-2">
+                  <div className="px-3 py-2.5 rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 text-xs text-[var(--color-danger-text)] mb-2">
                     {templateError}
                   </div>
                 )}

@@ -12,7 +12,7 @@ const selectToggle = (s: ReturnType<typeof useGraphStore.getState>) => s.toggleH
 
 function CustomGroupNode({ data, selected, id }: NodeProps) {
   const nodeData = data as unknown as CustomGroupNodeData;
-  const color = nodeData.color || '#64748b';
+  const color = nodeData.color || 'var(--color-graph-hue-slate)';
   const collapsed = !!nodeData.collapsed;
 
   const nodes = useGraphStore(selectNodes);

@@ -1972,7 +1972,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                 <div className="pb-3">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--color-text-secondary)]">Playback file</p>
-                    <button onClick={handleRemovePlayback} className="rounded-md border border-[var(--color-bg-tertiary)] px-2 py-1 text-[10px] text-[var(--color-text-primary)] hover:border-red-400/60 hover:text-red-300">Unload</button>
+                    <button onClick={handleRemovePlayback} className="rounded-md border border-[var(--color-bg-tertiary)] px-2 py-1 text-[10px] text-[var(--color-text-primary)] hover:border-[var(--color-danger-text)]/60 hover:text-[var(--color-danger-text-soft)]">Unload</button>
                   </div>
                   <button
                     onClick={() => setSelectedKey(playbackItem.key)}
@@ -2104,12 +2104,12 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                 <div className="flex-1 rounded-lg border border-[var(--color-bg-tertiary)] bg-[rgba(15,23,42,0.72)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)]">
                   <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.16em]">Legend</div>
                   <div className="flex flex-wrap gap-x-4 gap-y-1">
-                    <div className="flex items-center gap-1"><span className="inline-block h-2 w-3 border border-sky-400 bg-sky-400/15" /> Build plate</div>
-                    <div className="flex items-center gap-1"><span className="inline-block h-2 w-3 border border-gray-400 border-dashed bg-gray-400/10" /> Travel area</div>
-                    <div className="flex items-center gap-1"><span className="inline-block h-2 w-3 border border-red-400 bg-red-400/20" /> No-go zone</div>
-                    <div className="flex items-center gap-1"><span className="inline-block h-2 w-2 bg-sky-400" /> Toolhead</div>
-                    {machineProfile.hasProbe && <div className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-orange-400" /> Probe</div>}
-                    <div className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-emerald-400" /> Dock</div>
+                    <div className="flex items-center gap-1"><span className="inline-block h-2 w-3 border border-[var(--color-sky-400)] bg-[var(--color-sky-400)]/15" /> Build plate</div>
+                    <div className="flex items-center gap-1"><span className="inline-block h-2 w-3 border border-[var(--color-gray-400)] border-dashed bg-[var(--color-gray-400)]/10" /> Travel area</div>
+                    <div className="flex items-center gap-1"><span className="inline-block h-2 w-3 border border-[var(--color-danger-text)] bg-[var(--color-danger-text)]/20" /> No-go zone</div>
+                    <div className="flex items-center gap-1"><span className="inline-block h-2 w-2 bg-[var(--color-sky-400)]" /> Toolhead</div>
+                    {machineProfile.hasProbe && <div className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-[var(--color-orange-400)]" /> Probe</div>}
+                    <div className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-[var(--color-emerald-400)]" /> Dock</div>
                   </div>
                 </div>
                 <div className="min-w-[360px] basis-[24rem] flex-shrink-0 rounded-lg border border-[var(--color-bg-tertiary)] bg-[rgba(15,23,42,0.72)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)]">
@@ -2120,7 +2120,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                         type="button"
                         disabled={editMode || !displayedItem}
                         onClick={handleResetMachineState}
-                        className="rounded-md border border-[var(--color-bg-tertiary)] px-2 py-0.5 text-[10px] text-[var(--color-text-primary)] hover:border-red-400/60 hover:text-red-300 disabled:opacity-40"
+                        className="rounded-md border border-[var(--color-bg-tertiary)] px-2 py-0.5 text-[10px] text-[var(--color-text-primary)] hover:border-[var(--color-danger-text)]/60 hover:text-[var(--color-danger-text-soft)] disabled:opacity-40"
                         title="Stop simulation, clear seeded commands, reset toolhead to centered/cold"
                       >
                         Reset
@@ -2409,7 +2409,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                     <div className="text-[10px] text-[var(--color-text-secondary)]">{simulationSelectedLineLabel}</div>
                   </div>
                   {planWarnings.length > 0 && (
-                    <div className="mt-2 rounded-md border border-amber-400/25 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-100">{planWarnings.join(' ')}</div>
+                    <div className="mt-2 rounded-md border border-[var(--color-warning-text)]/25 bg-[var(--color-warning)]/10 px-2 py-1 text-[11px] text-[var(--color-warning-text-faint)]">{planWarnings.join(' ')}</div>
                   )}
                   <div ref={executionOutputRef} className="mt-2 h-[20vh] min-h-[5rem] max-h-[10rem] overflow-y-auto rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] px-2 py-1 font-mono text-[11px]">
                     {simulationLog.length === 0 ? (
@@ -2421,7 +2421,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                           syncSimulationPosition(entry.timelineStepIndex);
                           setSelectedLogWarning(entry.warnings.length ? entry.warnings.join(' ') : null);
                         }}
-                        className={`flex w-full items-start gap-2 rounded px-1.5 py-1 text-left ${entry.warnings.length ? 'bg-amber-500/10 text-amber-100' : 'text-[var(--color-text-primary)] hover:bg-[var(--color-bg-primary)]'}`}
+                        className={`flex w-full items-start gap-2 rounded px-1.5 py-1 text-left ${entry.warnings.length ? 'bg-[var(--color-warning)]/10 text-[var(--color-warning-text-faint)]' : 'text-[var(--color-text-primary)] hover:bg-[var(--color-bg-primary)]'}`}
                       >
                         <span className="w-16 shrink-0 text-[10px] text-[var(--color-text-secondary)]">L{entry.lineNumber}</span>
                         <span className="min-w-0 flex-1 truncate">{entry.raw}</span>
@@ -2453,7 +2453,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                         Seeded: X {formatNumber(seededRuntime.x)} Y {formatNumber(seededRuntime.y)} Z {formatNumber(seededRuntime.z)}
                         {seededRuntime.homedAxes.length ? ` | homed: ${seededRuntime.homedAxes.join('')}` : ' | not homed'}
                       </span>
-                      <button onClick={handleResetMachineState} className="shrink-0 rounded-md border border-[var(--color-bg-tertiary)] px-2 py-0.5 text-[10px] text-[var(--color-text-primary)] hover:border-red-400/60 hover:text-red-300">Reset</button>
+                      <button onClick={handleResetMachineState} className="shrink-0 rounded-md border border-[var(--color-bg-tertiary)] px-2 py-0.5 text-[10px] text-[var(--color-text-primary)] hover:border-[var(--color-danger-text)]/60 hover:text-[var(--color-danger-text-soft)]">Reset</button>
                     </div>
                   )}
                 </div>
@@ -2920,7 +2920,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                 }
                 setCanvasContextMenu(null);
               }}
-              className="w-full px-4 py-2 text-left text-xs text-red-300 hover:bg-red-400/10"
+              className="w-full px-4 py-2 text-left text-xs text-[var(--color-danger-text-soft)] hover:bg-[var(--color-danger-text)]/10"
             >
               Delete
             </button>
@@ -2947,7 +2947,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
             {contextMenu.draftId && (
               <button
                 onClick={() => { handleDelete(contextMenu.draftId!); setContextMenu(null); }}
-                className="w-full px-4 py-2 text-left text-xs text-red-300 hover:bg-red-400/10"
+                className="w-full px-4 py-2 text-left text-xs text-[var(--color-danger-text-soft)] hover:bg-[var(--color-danger-text)]/10"
               >Delete</button>
             )}
           </div>

@@ -75,7 +75,7 @@ function NodeActions({ nodeId, color, onDeleteRequested }: NodeActionsProps) {
         ref={deleteButtonRef}
         onClick={handleDelete}
         title="Delete"
-        className="flex items-center justify-center w-5 h-5 rounded hover:bg-red-500/20 transition-colors text-red-400"
+        className="flex items-center justify-center w-5 h-5 rounded hover:bg-[var(--color-danger)]/20 transition-colors text-[var(--color-danger-text)]"
       >
         <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
           <path d="M3 4h10M5.5 4V3a1 1 0 011-1h3a1 1 0 011 1v1M6 7v4M10 7v4M4 4l.8 9a1 1 0 001 .9h4.4a1 1 0 001-.9L12 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />

@@ -18,9 +18,9 @@ export function chatStatusActive(status: ChatStatus): boolean {
  *  chat fold button, so both surfaces state the signal identically. */
 export function chatStatusButtonClass(status: ChatStatus): string {
   return status === 'success' || status === 'awaiting'
-    ? 'bg-green-600 text-white hover:bg-green-700'
+    ? 'bg-[var(--color-success-strong)] text-white hover:bg-[var(--color-success-hover)]'
     : status === 'error'
-      ? 'bg-red-600 text-white hover:bg-red-700'
+      ? 'bg-[var(--color-danger-strong)] text-white hover:bg-[var(--color-danger-hover)]'
       : '';
 }
 

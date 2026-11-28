@@ -273,8 +273,8 @@ export default function OpenFromPiDialog({ onClose }: OpenFromPiDialogProps) {
         {/* Status message */}
         {message && (
           <div className={`px-4 py-2 text-xs ${
-            status === 'error' ? 'text-red-400' :
-            status === 'success' ? 'text-green-400' :
+            status === 'error' ? 'text-[var(--color-danger-text)]' :
+            status === 'success' ? 'text-[var(--color-success-text)]' :
             'text-[var(--color-text-secondary)]'
           }`}>
             {message}

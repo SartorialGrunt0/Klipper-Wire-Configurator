@@ -452,8 +452,8 @@ export default function ImportDialog({ onClose }: ImportDialogProps) {
               </div>
               {/* Overwrite confirmation — a selected file already exists in the project */}
               {overwriteConfirm && (
-                <div className="mt-3 p-3 rounded-lg bg-amber-500/10 border border-amber-500/30">
-                  <p className="text-xs text-amber-400 font-medium mb-1.5">
+                <div className="mt-3 p-3 rounded-lg bg-[var(--color-warning)]/10 border border-[var(--color-warning)]/30">
+                  <p className="text-xs text-[var(--color-warning-text)] font-medium mb-1.5">
                     {overwriteConfirm.overlaps.length} file{overwriteConfirm.overlaps.length !== 1 ? 's' : ''} already exist in this project and will be overwritten:
                   </p>
                   <div className="max-h-24 overflow-y-auto space-y-0.5">
@@ -479,7 +479,7 @@ export default function ImportDialog({ onClose }: ImportDialogProps) {
                     </button>
                     <button
                       onClick={confirmOverwrite}
-                      className="px-4 py-2 rounded-lg text-xs font-medium bg-amber-500 text-white hover:bg-amber-600 transition-colors"
+                      className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--color-warning)] text-white hover:bg-[var(--color-warning-strong)] transition-colors"
                     >
                       Overwrite {overwriteConfirm.overlaps.length} & Import
                     </button>

@@ -69,8 +69,8 @@ const ChangeSetBar: React.FC<ChangeSetBarProps> = ({
           <span className="rounded-full bg-[var(--color-warning)]/20 px-2 py-0.5 font-medium normal-case tracking-normal text-[var(--color-warning)]">
             {totalRuns} unreviewed
           </span>
-          {totals.added > 0 && <span className="normal-case text-green-400">+{totals.added}</span>}
-          {totals.removed > 0 && <span className="normal-case text-red-400">−{totals.removed}</span>}
+          {totals.added > 0 && <span className="normal-case text-[var(--color-success-text)]">+{totals.added}</span>}
+          {totals.removed > 0 && <span className="normal-case text-[var(--color-danger-text)]">−{totals.removed}</span>}
         </button>
         <div className="flex-1" />
         <button
@@ -105,8 +105,8 @@ const ChangeSetBar: React.FC<ChangeSetBarProps> = ({
                   {file.file}
                   {file.created && <span className="ml-1 italic text-[var(--color-text-secondary)]">(new file)</span>}
                 </button>
-                {file.added > 0 && <span className="text-green-400">+{file.added}</span>}
-                {file.removed > 0 && <span className="text-red-400">−{file.removed}</span>}
+                {file.added > 0 && <span className="text-[var(--color-success-text)]">+{file.added}</span>}
+                {file.removed > 0 && <span className="text-[var(--color-danger-text)]">−{file.removed}</span>}
                 <EditDecisionPair
                   busy={false}
                   keepLabel="Keep file"
@@ -140,8 +140,8 @@ const ChangeSetBar: React.FC<ChangeSetBarProps> = ({
                       <span className="ml-2 font-mono text-[var(--color-text-primary)]">{run.preview}</span>
                     )}
                   </span>
-                  {run.added > 0 && <span className="text-green-400">+{run.added}</span>}
-                  {run.removed > 0 && <span className="text-red-400">−{run.removed}</span>}
+                  {run.added > 0 && <span className="text-[var(--color-success-text)]">+{run.added}</span>}
+                  {run.removed > 0 && <span className="text-[var(--color-danger-text)]">−{run.removed}</span>}
                   <span onClick={(event) => event.stopPropagation()} className="flex shrink-0">
                     <EditDecisionPair
                       busy={false}

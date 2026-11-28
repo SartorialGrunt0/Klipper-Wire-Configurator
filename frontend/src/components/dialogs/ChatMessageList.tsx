@@ -90,9 +90,9 @@ function MarkdownCode({ children, className, inline }: CodeProps) {
                 key={index}
                 className={
                   kind === 'removal'
-                    ? 'w-max min-w-full bg-red-500/15 px-3 text-red-400'
+                    ? 'w-max min-w-full bg-[var(--color-danger)]/15 px-3 text-[var(--color-danger-text)]'
                     : kind === 'addition'
-                      ? 'w-max min-w-full bg-green-500/15 px-3 text-green-400'
+                      ? 'w-max min-w-full bg-[var(--color-success)]/15 px-3 text-[var(--color-success-text)]'
                       : 'w-max min-w-full px-3 text-[var(--color-text-primary)]'
                 }
               >
@@ -209,7 +209,7 @@ const ToolCallDetailsPopup: React.FC<{ calls: AiToolCallDetail[]; onClose: () =>
               className="mb-3 overflow-hidden rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)]"
             >
               <div className="flex items-center justify-between border-b border-[var(--color-bg-tertiary)] px-3 py-1.5">
-                <span className="text-[11px] font-semibold text-emerald-300">{call.name}</span>
+                <span className="text-[11px] font-semibold text-[var(--color-emerald-300)]">{call.name}</span>
                 {call.outputTruncated && (
                   <span className="text-[9px] uppercase tracking-wide text-[var(--color-text-secondary)]">output truncated</span>
                 )}
@@ -386,9 +386,9 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
                       }
                     }}
                     disabled={!Array.isArray(msg.toolCalls) || msg.toolCalls.length === 0}
-                    className={`inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[10px] font-medium text-emerald-300 ${
+                    className={`inline-flex items-center gap-1 rounded-full border border-[var(--color-emerald-500)]/30 bg-[var(--color-emerald-500)]/10 px-2 py-1 text-[10px] font-medium text-[var(--color-emerald-300)] ${
                       Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0
-                        ? 'cursor-pointer transition-colors hover:bg-emerald-500/20'
+                        ? 'cursor-pointer transition-colors hover:bg-[var(--color-emerald-500)]/20'
                         : 'cursor-default'
                     }`}
                     title={
@@ -416,7 +416,7 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
                 return (
                   <div className="mt-2 flex flex-wrap gap-2">
                     <span
-                      className="inline-flex items-center rounded-full border border-red-500/30 bg-red-500/10 px-2 py-1 text-[10px] font-medium text-red-300"
+                      className="inline-flex items-center rounded-full border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-2 py-1 text-[10px] font-medium text-[var(--color-danger-text-soft)]"
                       title="The app auto-repaired the draft and/or the model needed retries before this reply was accepted"
                     >
                       {parts.join(' · ')}
@@ -497,7 +497,7 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
                   {msg.role === 'assistant' && hasPrinterMemBlock && (
                     <button
                       onClick={() => onReviewPrinterMemory(msg.content)}
-                      className="rounded-md border border-[var(--color-bg-tertiary)] px-2 py-1 text-[10px] font-medium text-[var(--color-text-secondary)] transition-colors hover:border-blue-500 hover:text-blue-400"
+                      className="rounded-md border border-[var(--color-bg-tertiary)] px-2 py-1 text-[10px] font-medium text-[var(--color-text-secondary)] transition-colors hover:border-[var(--color-info)] hover:text-[var(--color-info-text)]"
                       title="Review proposed printer memory changes"
                     >
                       Review Printer Memory
@@ -548,7 +548,7 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
                     <ul className="text-[10px] text-[var(--color-text-secondary)]">
                       {progress.tools.map((name) => (
                         <li key={name} className="flex items-center gap-1">
-                          <span className="text-green-500/80">✓</span>
+                          <span className="text-[var(--color-success)]/80">✓</span>
                           <code className="font-mono">{name}</code>
                         </li>
                       ))}
@@ -563,7 +563,7 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
 
       {/* Error banner */}
       {error && (
-        <div className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2.5 mb-2">
+        <div className="flex items-start gap-2 rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-2.5 mb-2">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" className="mt-0.5 shrink-0 text-[var(--color-error)]" aria-hidden="true">
             <circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeWidth="1.3"/>
             <path d="M8 4.5v4M8 11v.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
@@ -576,7 +576,7 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
             <button
               type="button"
               onClick={onRetry}
-              className="shrink-0 px-2.5 py-1 rounded text-[10px] font-medium bg-red-500/20 text-red-400 hover:bg-red-500/30 transition-colors"
+              className="shrink-0 px-2.5 py-1 rounded text-[10px] font-medium bg-[var(--color-danger)]/20 text-[var(--color-danger-text)] hover:bg-[var(--color-danger)]/30 transition-colors"
               title="Resend the last question with the full conversation and config context"
             >
               Retry

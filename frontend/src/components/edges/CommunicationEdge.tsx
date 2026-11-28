@@ -68,7 +68,7 @@ function CommunicationEdge(props: EdgeProps) {
   }, [allNodes, allEdges, source, target]);
 
   const activeColor = COMM_COLORS[commType] || COMM_COLORS.usb;
-  const color = isNotIncluded ? '#475569' : activeColor;
+  const color = isNotIncluded ? 'var(--color-edge-inactive)' : activeColor;
   const label = COMM_LABELS[commType] || 'USB';
   const description = COMM_DESCRIPTIONS[commType] || '';
 
@@ -141,15 +141,15 @@ function CommunicationEdge(props: EdgeProps) {
       >
         <div
           style={{
-            background: isNotIncluded ? '#1e293b' : color,
-            color: isNotIncluded ? '#94a3b8' : '#0f172a',
+            background: isNotIncluded ? 'var(--color-bg-secondary)' : color,
+            color: isNotIncluded ? 'var(--color-text-secondary)' : 'var(--color-bg-primary)',
             fontSize: 9,
             fontWeight: 700,
             padding: '2px 6px',
             borderRadius: 4,
             textAlign: 'center',
             lineHeight: '14px',
-            border: isNotIncluded ? '1px dashed #475569' : 'none',
+            border: isNotIncluded ? '1px dashed var(--color-edge-inactive)' : 'none',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -171,19 +171,19 @@ function CommunicationEdge(props: EdgeProps) {
         >
           <div
             style={{
-              background: '#0f172a',
-              border: '1px solid #ef4444',
+              background: 'var(--color-bg-primary)',
+              border: '1px solid var(--color-danger)',
               borderRadius: 6,
               padding: '5px 8px',
               fontSize: 10,
-              color: '#fca5a5',
+              color: 'var(--color-danger-text-soft)',
               lineHeight: '14px',
               textAlign: 'center',
               boxShadow: '0 4px 12px rgba(0,0,0,0.5)',
               whiteSpace: 'normal',
             }}
           >
-            <strong style={{ color: '#ef4444' }}>Not active</strong> — no trace line to primary config.<br />
+            <strong style={{ color: 'var(--color-danger)' }}>Not active</strong> — no trace line to primary config.<br />
             Draw a trace line to activate this {label} link.
           </div>
         </foreignObject>

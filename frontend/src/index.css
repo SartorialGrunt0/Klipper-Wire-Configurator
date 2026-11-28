@@ -32,6 +32,68 @@
   --color-usb: #22c55e;
   --color-canbus: #eab308;
   --color-uart: #a855f7;
+
+  /* ── Theme discipline ─────────────────────────────────────────────────
+     :root IS the default theme ("current"), so no per-id block exists yet.
+     A new theme = one [data-theme='<id>'] block overriding the ROLE and
+     GRAPH-HUE names below (never raw palette values at call sites), plus
+     the id added to THEME_IDS in utils/theme.ts. Components may only
+     reference tokens; state colors go through roles, identity colors
+     through hues. */
+
+  /* Roles — "how a thing is". Values point at the Tailwind palette they
+     replace, so the swap is pixel-identical; hover:/opacity modifiers keep
+     the same computed values (Tailwind v4 mixes these vars the same way). */
+  --color-danger: var(--color-red-500);
+  --color-danger-strong: var(--color-red-600);
+  --color-danger-hover: var(--color-red-700);
+  --color-danger-deep: var(--color-red-800);
+  --color-danger-text: var(--color-red-400);
+  --color-danger-text-soft: var(--color-red-300);
+  --color-danger-text-faint: var(--color-red-200);
+  --color-success: var(--color-green-500);
+  --color-success-strong: var(--color-green-600);
+  --color-success-hover: var(--color-green-700);
+  --color-success-text: var(--color-green-400);
+  --color-warning: var(--color-amber-500);
+  --color-warning-strong: var(--color-amber-600);
+  --color-warning-text: var(--color-amber-400);
+  --color-warning-text-soft: var(--color-amber-300);
+  --color-warning-text-faint: var(--color-amber-100);
+  --color-warning-alt: var(--color-yellow-500);  /* advisory prose on cards */
+  --color-info: var(--color-blue-500);
+  --color-info-text: var(--color-blue-400);
+  --color-edge-inactive: #475569;                /* not-included graph edge */
+
+  /* Syntax highlight colors (TextEditor overlay emits these as inline
+     styles; hex kept exact — they sit on code text, tuned once). */
+  --color-syntax-section: #22d3ee;
+  --color-syntax-include: #a78bfa;
+  --color-syntax-key: #60a5fa;
+
+  /* Graph identity hues — "what a thing is", not "how a thing is".
+     Node/edge fills reference these via constants/graphColors.ts. Values
+     are the exact hexes the maps carried, so the sweep is pixel-neutral. */
+  --color-graph-hue-blue: #3b82f6;
+  --color-graph-hue-indigo: #6366f1;
+  --color-graph-hue-orange: #f97316;
+  --color-graph-hue-red: #ef4444;
+  --color-graph-hue-cyan: #06b6d4;
+  --color-graph-hue-pink: #ec4899;
+  --color-graph-hue-amber: #f59e0b;
+  --color-graph-hue-lime: #84cc16;
+  --color-graph-hue-purple: #a855f7;
+  --color-graph-hue-teal: #14b8a6;
+  --color-graph-hue-teal-deep: #0f766e;
+  --color-graph-hue-slate: #64748b;
+  --color-graph-hue-gray: #6b7280;
+  --color-graph-hue-violet: #8b5cf6;
+  --color-graph-hue-fuchsia: #d946ef;
+  --color-graph-hue-green: #22c55e;
+  --color-graph-hue-sky: #0ea5e9;
+  --color-graph-hue-violet-light: #a78bfa;
+  --color-graph-hue-sky-light: #38bdf8;
+  --color-graph-hue-pink-light: #f472b6;
 }
 
 body {

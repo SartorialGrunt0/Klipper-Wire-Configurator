@@ -1051,7 +1051,7 @@ export default function SettingsPanel() {
                 }
                 setSelectedEdge(null);
               }}
-              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border border-red-500/30 text-red-400 hover:bg-red-500/10 transition-colors text-xs font-medium"
+              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border border-[var(--color-danger)]/30 text-[var(--color-danger-text)] hover:bg-[var(--color-danger)]/10 transition-colors text-xs font-medium"
             >
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
                 <path d="M3 6h10M6.5 6V4h3v2M5 6l.5 7h5L11 6" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
@@ -1646,7 +1646,7 @@ function ParamField({
         {!isRequired && (
           <button
             onClick={onRemove}
-            className="opacity-0 group-hover:opacity-100 text-[10px] text-[var(--color-error)] hover:text-red-300 transition-opacity"
+            className="opacity-0 group-hover:opacity-100 text-[10px] text-[var(--color-error)] hover:text-[var(--color-danger-text-soft)] transition-opacity"
           >
             ✕
           </button>

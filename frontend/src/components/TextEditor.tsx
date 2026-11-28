@@ -818,7 +818,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
         // the frame.
         const gone = !ghostsShowing && livePending ? livePending.removedAnchors.get(lineNum) : undefined;
         const removedMark = gone
-          ? '<span title="' + escapeAttr((livePending?.removedContents.get(lineNum) ?? []).join('\n')) + '"><span style="color:#ef4444">−' + gone + '</span> </span>'
+          ? '<span title="' + escapeAttr((livePending?.removedContents.get(lineNum) ?? []).join('\n')) + '"><span style="color:var(--color-danger)">−' + gone + '</span> </span>'
           : '';
         const lineIssues = issuesByRow.get(lineNum);
         if (!lineIssues?.length) return removedMark + String(lineNum);
@@ -904,7 +904,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       lineSeverities: displayLineMaps ? displayLineMaps.severities : issueLineSeverities,
       ghost,
       // The marks ARE the text's line boxes now (2026-10-07 inline law):
-      // green rows carry the mini-diff's dominant cue (text-green-400, what
+      // green rows carry the mini-diff's dominant cue (text-[var(--color-success-text)], what
       // DiffLines pairs with the tint) and red rows mark the line an
       // undecided deletion would return to. Both sets come from the same
       // livePendingLines pass, so marks and strip cannot disagree on a hand

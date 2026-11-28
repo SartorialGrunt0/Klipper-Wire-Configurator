@@ -31,7 +31,7 @@ export const FindingsPill = ({ count, errorCount }: { count: number; errorCount:
     <span
       className={`text-[10px] px-1.5 py-0.5 rounded-full ${
         errorCount > 0
-          ? 'bg-red-600 text-white'
+          ? 'bg-[var(--color-danger-strong)] text-white'
           : 'bg-[var(--color-warning)] text-[var(--color-bg-primary)]'
       }`}
     >

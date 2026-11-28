@@ -61,8 +61,8 @@ const EditRow: React.FC<{
         <Badge count={badge.error} glyph="✕" className="text-[var(--color-error)]" title={`${badge.error} error-severity finding(s)`} />
         <Badge count={badge.warning} glyph="⚠" className="text-[var(--color-warning)]" title={`${badge.warning} warning(s)`} />
         <Badge count={badge.other} glyph="ℹ" className="text-[var(--color-text-secondary)]" title={`${badge.other} other finding(s)`} />
-        {row.added > 0 && <span className="shrink-0 text-green-400">+{row.added}</span>}
-        {row.removed > 0 && <span className="shrink-0 text-red-400">−{row.removed}</span>}
+        {row.added > 0 && <span className="shrink-0 text-[var(--color-success-text)]">+{row.added}</span>}
+        {row.removed > 0 && <span className="shrink-0 text-[var(--color-danger-text)]">−{row.removed}</span>}
         {row.superseded && (
           <span className="shrink-0 italic text-[var(--color-text-secondary)]">
             replaced by a later edit

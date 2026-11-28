@@ -25,11 +25,11 @@ export function getSaveButtonClass(
     v.errors.some((e) => e.severity === 'warning'),
   );
   if (textParseError || hasErrors) {
-    return 'bg-red-600 text-white hover:bg-red-700';
+    return 'bg-[var(--color-danger-strong)] text-white hover:bg-[var(--color-danger-hover)]';
   }
   if (hasWarnings) {
     return 'bg-[var(--color-warning)] text-[var(--color-bg-primary)] hover:opacity-90';
   }
   // Valid changes
-  return 'bg-green-600 text-white hover:bg-green-700';
+  return 'bg-[var(--color-success-strong)] text-white hover:bg-[var(--color-success-hover)]';
 }
