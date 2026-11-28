@@ -39,8 +39,12 @@ import {
   resolveFlashMethod,
   resolveMethodDefaultDevice,
 } from '../../utils/flashPanel';
+import { useDialogMotion } from '../../hooks/useDialogMotion';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface FirmwareDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
 }
 
@@ -468,14 +472,16 @@ function FlashDeviceField({
   );
 }
 
-export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
+export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps) {
   const [activeTarget, setActiveTarget] = useState<FlashTargetKey>('klipper');
   const [panels, setPanels] = useState<Record<FlashTargetKey, FlashPanelState>>(() => ({
     klipper: createEmptyPanelState('klipper'),
     katapult: createEmptyPanelState('katapult'),
   }));
   const [profileDialog, setProfileDialog] = useState<FlashProfileDialogState | null>(null);
+  const profileMotion = useDialogMotion(Boolean(profileDialog));
   const [flashConfirm, setFlashConfirm] = useState<FlashConfirmState | null>(null);
+  const flashConfirmMotion = useDialogMotion(Boolean(flashConfirm));
   const [showTargetSettings, setShowTargetSettings] = useState(false);
   const panelsRef = useRef(panels);
   const logContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1465,6 +1471,7 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Flash"
       panelClassName="flex max-h-[92vh] w-[1180px] max-w-[96vw] flex-col overflow-hidden rounded-2xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shadow-2xl"
@@ -1954,8 +1961,9 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
             {panel.message}
           </p>
         </div>
-      {profileDialog && (
+      {profileDialog && profileMotion.mounted && (
         <Modal
+      motion={profileMotion}
           onClose={closeProfileDialog}
           label="Flash configs"
           backdropClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/60"
@@ -2132,8 +2140,9 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
             </div>
         </Modal>
       )}
-      {flashConfirm && (
+      {flashConfirm && flashConfirmMotion.mounted && (
         <Modal
+      motion={flashConfirmMotion}
           onClose={() => setFlashConfirm(null)}
           label="Confirm flash"
           backdropClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/60"

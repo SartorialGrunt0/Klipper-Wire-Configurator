@@ -12,8 +12,11 @@ import * as api from '../../services/api';
 import type { ConfigFile } from '../../types/config';
 import Modal from '../Modal';
 import { StatusPill, FindingsPill } from '../FileStatusPill';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface ApplyDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
   canAnalyzeWithAi?: boolean;
   onAnalyzeWithAi?: (prompt: string) => void;
@@ -182,7 +185,7 @@ function buildRestartAnalysisPrompt(args: {
   return sections.join('\n\n');
 }
 
-export default function ApplyDialog({ onClose, canAnalyzeWithAi = false, onAnalyzeWithAi, onShowTextView }: ApplyDialogProps) {
+export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false, onAnalyzeWithAi, onShowTextView }: ApplyDialogProps) {
   const storeSnapshot = useRef(useConfigStore.getState());
   const { configFiles, originalTexts } = storeSnapshot.current;
   const { configPath } = useNativeStore();
@@ -710,6 +713,7 @@ export default function ApplyDialog({ onClose, canAnalyzeWithAi = false, onAnaly
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Save to Host"
       backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"

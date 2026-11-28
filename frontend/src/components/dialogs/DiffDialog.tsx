@@ -4,8 +4,11 @@ import * as api from '../../services/api';
 import type { ConfigFile } from '../../types/config';
 import { countChangedLines, createConfigPatch, parsePatch } from '../../utils/configDiff';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface DiffDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
 }
 
@@ -13,7 +16,7 @@ async function exportConfigText(cf: ConfigFile): Promise<string> {
   return api.exportConfig(cf);
 }
 
-export default function DiffDialog({ onClose }: DiffDialogProps) {
+export default function DiffDialog({ onClose, motion }: DiffDialogProps) {
   // Snapshot store state once on mount — avoids re-running export on every Zustand update.
   const storeSnapshot = useRef(useConfigStore.getState());
   const { configFiles, originalTexts } = storeSnapshot.current;
@@ -64,6 +67,7 @@ export default function DiffDialog({ onClose }: DiffDialogProps) {
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Diff from Last Save"
       backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50"

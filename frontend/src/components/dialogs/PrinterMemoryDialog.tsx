@@ -9,10 +9,13 @@ import React, { useState, useEffect } from 'react';
 import { usePrinterMemoryStore, type PrinterMemory, isPrinterMemoryBlank } from '../../stores/printerMemoryStore';
 import { getSaveButtonClass } from '../../utils/saveButtonClass';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 // ── Props ───────────────────────────────────────────────────────────
 
 interface PrinterMemoryDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   open: boolean;
   onClose: () => void;
   /** When set, shows a preview of AI-proposed printer memory for review. */
@@ -79,6 +82,7 @@ const FIELDS: FieldConfig[] = [
 const PrinterMemoryDialog: React.FC<PrinterMemoryDialogProps> = ({
   open,
   onClose,
+  motion,
   proposedMemory,
   onAcceptProposal,
 }) => {
@@ -159,7 +163,7 @@ const PrinterMemoryDialog: React.FC<PrinterMemoryDialogProps> = ({
     }
   };
 
-  if (!open) return null;
+  if (!open && !motion) return null;
 
   const blank = isPrinterMemoryBlank(memory);
   // Manual mode: pending edits are whatever differs from the loaded memory —
@@ -171,6 +175,7 @@ const PrinterMemoryDialog: React.FC<PrinterMemoryDialogProps> = ({
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label={proposedMemory ? 'Review Printer Memory' : 'Printer Memory'}
       backdropClassName="fixed inset-0 z-[70] flex items-center justify-center bg-black/50"

@@ -1,7 +1,10 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface McuNameDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   /** Title shown at the top of the dialog. */
   title?: string;
   /** Explanatory message below the title. */
@@ -24,6 +27,7 @@ export default function McuNameDialog({
   initialValue = '',
   onConfirm,
   onCancel,
+  motion,
 }: McuNameDialogProps) {
   const [value, setValue] = useState(initialValue);
   const [error, setError] = useState('');
@@ -64,6 +68,7 @@ export default function McuNameDialog({
 
   return (
     <Modal
+      motion={motion}
       label={title}
       backdropClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/60"
       panelClassName="bg-[var(--color-bg-secondary)] border border-[var(--color-bg-tertiary)] rounded-lg shadow-xl p-6 w-96 max-w-[90vw]"

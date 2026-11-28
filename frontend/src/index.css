@@ -372,6 +372,91 @@ body {
   }
 }
 
+/* Overlay enter/exit motion (plans/2026-11-28 ui-motion). Phases are set by
+   useDialogMotion via data-phase on the animated node; durations arrive as
+   --kl-* custom properties from the same hook's vars, so the CSS transition
+   and the JS unmount timer can never drift (utils/motion.ts is the source).
+   Opacity + transform ONLY — composited, no per-frame layout on Pi hosts.
+   'entering' paints the closed styles with transitions OFF for one frame so
+   the transition to 'open' has a start value (the @starting-style trick
+   without needing @starting-style). A 'closing' node is inert + faded and
+   is unmounted by the hook's timer, not by this CSS. */
+.kl-overlay {
+  opacity: 1;
+  transition: opacity var(--kl-enter-ms, 160ms) var(--kl-enter-ease, ease-out);
+}
+.kl-overlay[data-phase='entering'] {
+  opacity: 0;
+  transition: none;
+}
+.kl-overlay[data-phase='closing'] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--kl-exit-ms, 110ms) var(--kl-exit-ease, ease-in);
+}
+.kl-dialog {
+  transform: none;
+  opacity: 1;
+  transition:
+    transform var(--kl-enter-ms, 160ms) var(--kl-enter-ease, ease-out),
+    opacity var(--kl-enter-ms, 160ms) var(--kl-enter-ease, ease-out);
+}
+.kl-dialog[data-phase='entering'] {
+  transform: scale(0.97);
+  opacity: 0;
+  transition: none;
+}
+.kl-dialog[data-phase='closing'] {
+  transform: scale(0.97);
+  opacity: 0;
+  transition:
+    transform var(--kl-exit-ms, 110ms) var(--kl-exit-ease, ease-in),
+    opacity var(--kl-exit-ms, 110ms) var(--kl-exit-ease, ease-in);
+}
+/* Menus grow out of the corner they were opened from; exit is fade-only
+   (a menu vanishing is correct; scaling away reads sluggish). */
+.kl-menu {
+  transform-origin: top left;
+  opacity: 1;
+  transition:
+    transform var(--kl-enter-ms, 130ms) var(--kl-enter-ease, ease-out),
+    opacity var(--kl-enter-ms, 130ms) var(--kl-enter-ease, ease-out);
+}
+.kl-menu[data-phase='entering'] {
+  transform: scale(0.95);
+  opacity: 0;
+  transition: none;
+}
+.kl-menu[data-phase='closing'] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--kl-exit-ms, 110ms) var(--kl-exit-ease, ease-in);
+}
+/* Surfacing elements (pills, badges appearing on a state change): one-shot
+   pop so the eye catches a thing that wasn't there. */
+@keyframes kl-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.kl-pop {
+  animation: kl-pop-in var(--kl-enter-ms, 160ms) var(--kl-enter-ease, ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .kl-overlay,
+  .kl-dialog,
+  .kl-menu,
+  .kl-pop {
+    animation: none;
+    transition: none;
+  }
+}
+
 /* Native checkboxes/radios inherit the browser's `accent-color`, which on
    most systems is the OS theme colour — so the same checked box read green
    in one menu (native input) and blue in another (the toolbar's custom

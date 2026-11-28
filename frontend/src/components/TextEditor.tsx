@@ -71,6 +71,7 @@ import type { TextIssue } from '../types/editor';
 import type { ExampleConfig, ConfigFile, ConfigSection, ValidationError } from '../types/config';
 import Modal from './Modal';
 import { CategoryChip } from './CategoryChip';
+import { useDialogMotion } from '../hooks/useDialogMotion';
 
 interface SearchResult {
   file: string;
@@ -230,6 +231,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     perFile: Array<{ file: string; count: number }>;
     hitCount: number;
   } | null>(null);
+  const replaceConfirmMotion = useDialogMotion(Boolean(confirmReplace));
   const [replaceNotice, setReplaceNotice] = useState<string | null>(null);
   // ── completion ──────────────────────────────────────────────────────────
   const [completion, setCompletion] = useState<CompletionResult | null>(null);
@@ -256,6 +258,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
   const [showFileSidebar, setShowFileSidebar] = useState(true);
   const [issueStripCollapsed, setIssueStripCollapsed] = useState(() => readIssueStripCollapsed());
   const [showReferenceViewer, setShowReferenceViewer] = useState(false);
+  const referenceViewerMotion = useDialogMotion(showReferenceViewer);
   const [searchQuery, setSearchQuery] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lineNumbersRef = useRef<HTMLDivElement>(null);
@@ -268,8 +271,11 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
   // File management state
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; file: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<{ file: string } | null>(null);
+  const confirmDeleteMotion = useDialogMotion(Boolean(confirmDelete));
   const [renameDialog, setRenameDialog] = useState<{ file: string; value: string } | null>(null);
+  const renameDialogMotion = useDialogMotion(Boolean(renameDialog));
   const [showAddConfig, setShowAddConfig] = useState(false);
+  const addConfigMotion = useDialogMotion(showAddConfig);
   const [addConfigStep, setAddConfigStep] = useState<'choose' | 'blank-name' | 'reference-pick'>('choose');
   const [newFileName, setNewFileName] = useState('');
   const [referenceSearch, setReferenceSearch] = useState('');
@@ -1914,8 +1920,9 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       )}
 
       {/* Delete confirmation dialog */}
-      {confirmDelete && (
+      {confirmDelete && confirmDeleteMotion.mounted && (
         <Modal
+      motion={confirmDeleteMotion}
           onClose={() => setConfirmDelete(null)}
           label="Delete File"
           backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
@@ -1943,8 +1950,9 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       )}
 
       {/* Rename dialog */}
-      {renameDialog && (
+      {renameDialog && renameDialogMotion.mounted && (
         <Modal
+      motion={renameDialogMotion}
           onClose={() => { setRenameDialog(null); setFileError(''); }}
           label="Rename File"
           backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
@@ -1972,8 +1980,9 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       )}
 
       {/* Add Configuration dialog */}
-      {showAddConfig && (
+      {addConfigMotion.mounted && (
         <Modal
+      motion={addConfigMotion}
           onClose={() => { setShowAddConfig(false); setAddConfigStep('choose'); setNewFileName(''); setFileError(''); setReferenceSearch(''); }}
           label="Add Configuration"
           backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
@@ -2319,8 +2328,9 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
         )}
 
         {/* Replace All confirmation — a project-wide rewrite is destructive. */}
-        {confirmReplace && (
+        {confirmReplace && replaceConfirmMotion.mounted && (
           <Modal
+      motion={replaceConfirmMotion}
             onClose={() => setConfirmReplace(null)}
             label="Replace All"
             backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
@@ -2581,8 +2591,8 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
         {/* Removed — text edits apply to the model directly; validation rides
             along and colors the Save button instead of gating anything. */}
 
-        {showReferenceViewer && (
-          <ConfigReferenceDialog onClose={() => setShowReferenceViewer(false)} />
+        {referenceViewerMotion.mounted && (
+          <ConfigReferenceDialog motion={referenceViewerMotion} onClose={() => setShowReferenceViewer(false)} />
         )}
       </div>
 

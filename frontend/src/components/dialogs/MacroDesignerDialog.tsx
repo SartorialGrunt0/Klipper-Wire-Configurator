@@ -44,8 +44,12 @@ import {
 import { logMacroDesignerEvent } from '../../utils/macroDesignerLog';
 import type { TrapezoidalProfile } from '../../utils/gcodeSimulator';
 import Modal from '../Modal';
+import { useDialogMotion } from '../../hooks/useDialogMotion';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface MacroDesignerDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
 }
 
@@ -309,7 +313,7 @@ function createSimulationLogEntry(
   };
 }
 
-export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProps) {
+export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDialogProps) {
   const configFiles = useConfigStore((state) => state.configFiles);
   const activeFile = useConfigStore((state) => state.activeFile);
   const originalTexts = useConfigStore((state) => state.originalTexts);
@@ -334,6 +338,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
   const [search, setSearch] = useState('');
   const [showBuiltIns, setShowBuiltIns] = useState(true);
   const [showExitDialog, setShowExitDialog] = useState(false);
+  const exitDialogMotion = useDialogMotion(showExitDialog);
   const [editMode, setEditMode] = useState(false);
   const [savedConfigFiles, setSavedConfigFiles] = useState<Record<string, ConfigFile>>({});
   const [targetFile, setTargetFile] = useState(() => (configFiles['printer.cfg'] ? 'printer.cfg' : activeFile));
@@ -355,6 +360,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
   const [extrudeFeedRate, setExtrudeFeedRate] = useState('600');
   const [commandSearch, setCommandSearch] = useState('');
   const [showCommandPicker, setShowCommandPicker] = useState(false);
+  const commandPickerMotion = useDialogMotion(showCommandPicker);
   const [moveMode, setMoveMode] = useState<'absolute' | 'relative'>('absolute');
   const runtimeMoveMode: 'absolute' | 'relative' = runtime?.absoluteMoves === false ? 'relative' : 'absolute';
   const activeMoveMode: 'absolute' | 'relative' = editMode ? moveMode : runtimeMoveMode;
@@ -1924,6 +1930,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
 
   return (
     <Modal
+      motion={motion}
       onClose={handleCloseRequest}
       label="G-Code Macro Designer"
       backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/55"
@@ -2669,8 +2676,9 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
           </aside>
         </div>
 
-        {showExitDialog && (
+        {exitDialogMotion.mounted && (
           <Modal
+      motion={exitDialogMotion}
             onClose={() => setShowExitDialog(false)}
             label="Unapplied macro changes"
             backdropClassName="fixed inset-0 z-[68] flex items-center justify-center bg-black/45"
@@ -2744,8 +2752,9 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
           </Modal>
         )}
 
-        {showCommandPicker && (
+        {commandPickerMotion.mounted && (
           <Modal
+      motion={commandPickerMotion}
             onClose={() => setShowCommandPicker(false)}
             label="Supported gcode commands"
             backdropClassName="fixed inset-0 z-[70] flex items-center justify-center bg-black/45"

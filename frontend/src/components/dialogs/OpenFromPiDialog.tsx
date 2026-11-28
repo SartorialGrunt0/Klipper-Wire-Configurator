@@ -10,12 +10,15 @@ import { isBackupConfigFilename } from '../../utils/backupFiles';
 import { discardReview } from '../../services/changeSetReview';
 import type { ConfigFile, ValidationResult } from '../../types/config';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface OpenFromPiDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
 }
 
-export default function OpenFromPiDialog({ onClose }: OpenFromPiDialogProps) {
+export default function OpenFromPiDialog({ onClose, motion }: OpenFromPiDialogProps) {
   const { configPath, setConfigPath } = useNativeStore();
   const [pathInput, setPathInput] = useState(configPath);
   const [files, setFiles] = useState<api.NativeConfigFile[]>([]);
@@ -180,6 +183,7 @@ export default function OpenFromPiDialog({ onClose }: OpenFromPiDialogProps) {
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Open from Host"
       backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"

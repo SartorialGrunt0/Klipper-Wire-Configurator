@@ -11,8 +11,11 @@ import { buildInitialSelection, findOverlappingFiles } from '../../utils/importS
 import { countChangedLines, createConfigPatch } from '../../utils/configDiff';
 import type { ConfigFile } from '../../types/config';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface ImportDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
 }
 
@@ -34,7 +37,7 @@ interface ProjectSummary {
   unresolvedIncludes: string[];
 }
 
-export default function ImportDialog({ onClose }: ImportDialogProps) {
+export default function ImportDialog({ onClose, motion }: ImportDialogProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [status, setStatus] = useState<'idle' | 'loading' | 'selecting' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState('');
@@ -335,6 +338,7 @@ export default function ImportDialog({ onClose }: ImportDialogProps) {
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Import Klipper Configuration"
       backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50"

@@ -3,8 +3,11 @@ import Modal from '../Modal';
 import { useNativeStore } from '../../stores/nativeStore';
 import { copyText } from '../../utils/clipboard';
 import { EXPIRY_PRESETS, expiryFromPreset, type ExpiryPreset } from '../../utils/keyExpiry';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface ApiAccessDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
 }
 
@@ -71,7 +74,7 @@ function FolderTab({ active, onClick, children }: { active: boolean; onClick: ()
   );
 }
 
-export default function ApiAccessDialog({ onClose }: ApiAccessDialogProps) {
+export default function ApiAccessDialog({ onClose, motion }: ApiAccessDialogProps) {
   const [tab, setTab] = useState<'moonraker' | 'kwc'>('moonraker');
 
   const moonrakerKeySet = useNativeStore((s) => s.moonrakerKeySet);
@@ -169,6 +172,7 @@ export default function ApiAccessDialog({ onClose }: ApiAccessDialogProps) {
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="API Access"
       backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"

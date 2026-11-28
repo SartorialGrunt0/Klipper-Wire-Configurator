@@ -5,6 +5,7 @@ import * as api from '../../services/api';
 import { extractHeadings, slugifyHeading } from '../../utils/referenceDoc';
 import { buildReferenceIndex, searchReference, hitHeadings } from '../../utils/referenceSearch';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 const LIVE_REFERENCE_URL = 'https://raw.githubusercontent.com/Klipper3d/klipper/master/docs/Config_Reference.md';
 const LOCAL_REFERENCE_URL = '/reference/docs/Config_Reference.md';
@@ -13,6 +14,8 @@ const FETCH_TIMEOUT_MS = 10_000;
 type ReferenceSource = 'live' | 'mirror';
 
 interface ConfigReferenceDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
 }
 
@@ -50,7 +53,7 @@ const headingIdsPlugin = () => (tree: unknown) => {
   walkAssignHeadingIds(tree as HastNode, new Map());
 };
 
-export default function ConfigReferenceDialog({ onClose }: ConfigReferenceDialogProps) {
+export default function ConfigReferenceDialog({ onClose, motion }: ConfigReferenceDialogProps) {
   const [content, setContent] = useState('');
   const [source, setSource] = useState<ReferenceSource | null>(null);
   const [error, setError] = useState('');
@@ -137,6 +140,7 @@ export default function ConfigReferenceDialog({ onClose }: ConfigReferenceDialog
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Configuration Reference"
       backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50"

@@ -83,6 +83,7 @@ import { buildChangeSetView, rowsForRequest, type ChangeSetRow } from '../../uti
 import type { PendingAiChatRequest } from '../../types/ai';
 import type { AiChatRole } from '../../services/api';
 import type { SavedConversation } from '../../stores/chatHistoryStore';
+import { useDialogMotion } from '../../hooks/useDialogMotion';
 
 /**
  * Heuristic for failures worth auto-recovering from: network drops and
@@ -232,6 +233,12 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
   const [showChatHistory, setShowChatHistory] = useState(false);
   const [showCarryOverPrompt, setShowCarryOverPrompt] = useState(false);
   const [showPrinterMemory, setShowPrinterMemory] = useState(false);
+  // Enter/exit motion for the overlays this component mounts internally.
+  const overlayMotion = useDialogMotion(open);
+  const chatHistoryMotion = useDialogMotion(showChatHistory);
+  const printerMemoryMotion = useDialogMotion(showPrinterMemory);
+  const approvalDiffMotion = useDialogMotion(Boolean(approvalDiffPreview));
+  const carryOverMotion = useDialogMotion(Boolean(showCarryOverPrompt));
   const [proposedMemory, setProposedMemory] = useState<PrinterMemory | null>(null);
 
   // ── Settings Editing State (single source of truth) ─────────────
@@ -1371,7 +1378,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
   // Folding the dock behaves the same way: `docked` going false renders
   // nothing, but the instance — and therefore the streaming request, the
   // draft and any pending approval card — survives untouched.
-  if (!open && !docked) {
+  if (!overlayMotion.mounted && !docked) {
     return null;
   }
 
@@ -1382,6 +1389,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
   if (!isConfigured()) {
     return (
       <Modal
+      motion={overlayMotion}
         onClose={onClose}
         label="AI Chat"
         panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[600px] overflow-hidden"
@@ -1640,8 +1648,9 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
   const overlays = (
     <>
       {/* Chat History Dialog */}
-      {showChatHistory && (
+      {chatHistoryMotion.mounted && (
         <ChatHistoryDialog
+          motion={chatHistoryMotion}
           onClose={() => setShowChatHistory(false)}
           onLoadConversation={handleLoadConversation}
           currentMessageCount={messages.length}
@@ -1649,8 +1658,9 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
       )}
 
       {/* Printer Memory Dialog */}
-      {showPrinterMemory && (
+      {printerMemoryMotion.mounted && (
         <PrinterMemoryDialog
+          motion={printerMemoryMotion}
           open={showPrinterMemory}
           onClose={() => { setShowPrinterMemory(false); setProposedMemory(null); }}
           proposedMemory={proposedMemory}
@@ -1659,16 +1669,18 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
       )}
 
       {/* Full-file diff preview for a pending approval card */}
-      {approvalDiffPreview && (
+      {approvalDiffPreview && approvalDiffMotion.mounted && (
         <ApprovalDiffPreview
+          motion={approvalDiffMotion}
           card={approvalDiffPreview}
           onClose={() => setApprovalDiffPreview(null)}
         />
       )}
 
       {/* Interrupted-conversation carry-over prompt */}
-      {showCarryOverPrompt && (
+      {carryOverMotion.mounted && (
         <Modal
+      motion={carryOverMotion}
           onClose={() => setShowCarryOverPrompt(false)}
           label="Unanswered message"
           backdropClassName="fixed inset-0 z-[70] flex items-center justify-center bg-black/50"
@@ -1721,6 +1733,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
   // ── Modal shell (unchanged) ─────────────────────────────────────
   return (
     <Modal
+      motion={overlayMotion}
       onClose={onClose}
       label="AI Chat"
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[620px] overflow-hidden flex flex-col"

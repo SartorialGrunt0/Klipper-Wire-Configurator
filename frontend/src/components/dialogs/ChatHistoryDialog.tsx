@@ -1,8 +1,11 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { useChatHistoryStore, type SavedConversation, type ConversationMeta } from '../../stores/chatHistoryStore';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface ChatHistoryDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
   onLoadConversation: (conversation: SavedConversation) => void;
   currentMessageCount: number;
@@ -34,6 +37,7 @@ function getMessageSummary(conversation: ConversationMeta): string {
 
 const ChatHistoryDialog: React.FC<ChatHistoryDialogProps> = ({
   onClose,
+  motion,
   onLoadConversation,
   currentMessageCount,
 }) => {
@@ -92,6 +96,7 @@ const ChatHistoryDialog: React.FC<ChatHistoryDialogProps> = ({
 
   return (
     <Modal
+      motion={motion}
       onClose={handleClickOutside}
       label="Chat History"
       backdropClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/50"

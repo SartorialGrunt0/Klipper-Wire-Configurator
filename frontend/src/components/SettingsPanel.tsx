@@ -17,6 +17,7 @@ import { ackKindForSection, GCODE_REGISTRY_CODES } from '../utils/warningAcknowl
 import { acknowledgeWarning, acknowledgeDuplicateWarning, acknowledgeWarningsBulk } from '../services/api';
 import WarningBadge from './nodes/WarningBadge';
 import McuNameDialog from './dialogs/McuNameDialog';
+import { useDialogMotion } from '../hooks/useDialogMotion';
 
 // Pin param names that should be unique
 const PIN_PARAM_NAMES = new Set(['pin', 'sensor_pin', 'heater_pin', 'step_pin', 'dir_pin', 'enable_pin', 'endstop_pin', 'uart_pin', 'tx_pin', 'cs_pin', 'en_pin', 'a_pin', 'b_pin', 'click_pin', 'pwm_pin']);
@@ -129,6 +130,7 @@ export default function SettingsPanel() {
     nodeId: string;
     purpose: 'demote';  // old primary needs a name
   } | null>(null);
+  const mcuNameMotion = useDialogMotion(Boolean(mcuNamePrompt));
 
   // Find the selected node
   const selectedNode = useMemo(() => {
@@ -803,8 +805,9 @@ export default function SettingsPanel() {
   }, [section, sectionConfigFile, sectionAckKind, sectionIssues, sectionHeader, revalidateFile]);
 
   // MCU name dialog overlay (rendered above all other content)
-  const mcuNameDialog = mcuNamePrompt ? (
+  const mcuNameDialog = mcuNameMotion.mounted ? (
     <McuNameDialog
+      motion={mcuNameMotion}
       title="Name this MCU"
       message="This board is no longer primary. Give it an MCU name for section headers (e.g., [mcu EBBCan]) and pin prefixes (e.g., EBBCan:gpio13)."
       onConfirm={handleMcuNameConfirm}

@@ -20,6 +20,7 @@ import ChatDialog from './dialogs/ChatDialog';
 import FirmwareDialog from './dialogs/FirmwareDialog';
 import AcknowledgementsDialog from './dialogs/AcknowledgementsDialog';
 import ApiAccessDialog from './dialogs/ApiAccessDialog';
+import { useDialogMotion } from '../hooks/useDialogMotion';
 
 interface ToolbarProps {
   showTextView: boolean;
@@ -137,6 +138,16 @@ export default function Toolbar({
   const wideViewport = useMediaQuery(WIDE_VIEWPORT_QUERY);
   const dockUsable = showTextView && wideViewport && aiConfigured;
   const [showFlash, setShowFlash] = useState(false);
+  // Enter/exit motion for the conditionally-mounted dialogs below.
+  const importDlg = useDialogMotion(showImport);
+  const exportDlg = useDialogMotion(showExport);
+  const diffDlg = useDialogMotion(showDiff);
+  const openFromPiDlg = useDialogMotion(showOpenFromPi);
+  const applyDlg = useDialogMotion(showApply);
+  const revertDlg = useDialogMotion(showRevert);
+  const firmwareDlg = useDialogMotion(showFlash);
+  const ackDlg = useDialogMotion(showAcknowledgements);
+  const apiAccessDlg = useDialogMotion(showApiAccess);
   const hasOriginals = Object.keys(useConfigStore((s) => s.originalTexts)).length > 0;
   const hasConfig = Object.keys(useConfigStore((s) => s.configFiles)).length > 0;
   const isConfigDirty = useConfigStore((s) => s.isDirty);
@@ -691,22 +702,23 @@ export default function Toolbar({
       )}
 
       {/* Dialogs */}
-      {showImport && <ImportDialog onClose={() => setShowImport(false)} />}
-      {showExport && <ExportDialog onClose={() => setShowExport(false)} onShowTextView={onShowTextView} />}
-      {showDiff && <DiffDialog onClose={() => setShowDiff(false)} />}
-      {showOpenFromPi && <OpenFromPiDialog onClose={() => setShowOpenFromPi(false)} />}
-      {showApply && (
+      {importDlg.mounted && <ImportDialog motion={importDlg} onClose={() => setShowImport(false)} />}
+      {exportDlg.mounted && <ExportDialog motion={exportDlg} onClose={() => setShowExport(false)} onShowTextView={onShowTextView} />}
+      {diffDlg.mounted && <DiffDialog motion={diffDlg} onClose={() => setShowDiff(false)} />}
+      {openFromPiDlg.mounted && <OpenFromPiDialog motion={openFromPiDlg} onClose={() => setShowOpenFromPi(false)} />}
+      {applyDlg.mounted && (
         <ApplyDialog
+          motion={applyDlg}
           onClose={() => setShowApply(false)}
           canAnalyzeWithAi={aiConfigured && showAiChatButton}
           onAnalyzeWithAi={queueAiAnalyzeRequest}
           onShowTextView={onShowTextView}
         />
       )}
-      {showFlash && <FirmwareDialog onClose={() => setShowFlash(false)} />}
-      {showRevert && <RevertDialog onClose={() => setShowRevert(false)} />}
-      {showAcknowledgements && <AcknowledgementsDialog onClose={() => setShowAcknowledgements(false)} />}
-      {showApiAccess && <ApiAccessDialog onClose={() => setShowApiAccess(false)} />}
+      {firmwareDlg.mounted && <FirmwareDialog motion={firmwareDlg} onClose={() => setShowFlash(false)} />}
+      {revertDlg.mounted && <RevertDialog motion={revertDlg} onClose={() => setShowRevert(false)} />}
+      {ackDlg.mounted && <AcknowledgementsDialog motion={ackDlg} onClose={() => setShowAcknowledgements(false)} />}
+      {apiAccessDlg.mounted && <ApiAccessDialog motion={apiAccessDlg} onClose={() => setShowApiAccess(false)} />}
       {/* ChatDialog stays mounted when closed so an in-flight request keeps
           running; `open` hides/shows the overlay. In the text view the same
           instance renders as the docked column instead of an overlay. */}

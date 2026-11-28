@@ -56,6 +56,7 @@ import {
   readSavedLayout,
 } from './utils/layoutPersistence';
 import { useMacroDesignerStore } from './stores/macroDesignerStore';
+import { useDialogMotion } from './hooks/useDialogMotion';
 
 function getSectionValidationKey(configFile: string | undefined, sectionHeader: string): string {
   return `${configFile || ''}::${sectionHeader}`;
@@ -187,6 +188,9 @@ export default function App() {
   const [showTextView, setShowTextView] = useState(false);
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [showMacroDesigner, setShowMacroDesigner] = useState(false);
+  // Enter/exit motion for the two overlay mounts in the canvas shell.
+  const addMenuMotion = useDialogMotion(showAddMenu);
+  const macroDesignerMotion = useDialogMotion(showMacroDesigner);
   const dragHoverHardwareIdRef = useRef<string | null>(null);
 
   // Load section schemas on mount
@@ -1055,11 +1059,11 @@ export default function App() {
           {!showTextView && <GraphLoadingOverlay active={startupPhase === 'loading'} />}
 
           {/* Add Menu Overlay */}
-          {showAddMenu && (
-            <AddMenu onClose={() => setShowAddMenu(false)} />
+          {addMenuMotion.mounted && (
+            <AddMenu motion={addMenuMotion} onClose={() => setShowAddMenu(false)} />
           )}
-          {showMacroDesigner && (
-            <MacroDesignerDialog onClose={() => setShowMacroDesigner(false)} />
+          {macroDesignerMotion.mounted && (
+            <MacroDesignerDialog motion={macroDesignerMotion} onClose={() => setShowMacroDesigner(false)} />
           )}
         </div>
 

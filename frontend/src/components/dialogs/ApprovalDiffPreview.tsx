@@ -2,8 +2,11 @@ import { useMemo, useState } from 'react';
 import type { ApprovalCard } from '../../services/api';
 import { createConfigPatch, parsePatch } from '../../utils/configDiff';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface Props {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   card: ApprovalCard;
   onClose: () => void;
 }
@@ -16,7 +19,7 @@ interface Props {
  * Severity badges come from the delta-validation findings attached to the
  * approval payload.
  */
-export default function ApprovalDiffPreview({ card, onClose }: Props) {
+export default function ApprovalDiffPreview({ card, onClose, motion }: Props) {
   const before = card.diff?.before ?? '';
   const after = card.diff?.after ?? '';
   const diffLines = useMemo(() => {
@@ -41,6 +44,7 @@ export default function ApprovalDiffPreview({ card, onClose }: Props) {
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Proposed change"
       backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50"

@@ -9,12 +9,15 @@ import { buildLayoutPayload, restoreLayoutAfterRebuild } from '../../utils/layou
 import { discardReview } from '../../services/changeSetReview';
 import type { ConfigFile, ValidationResult } from '../../types/config';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface RevertDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
 }
 
-export default function RevertDialog({ onClose }: RevertDialogProps) {
+export default function RevertDialog({ onClose, motion }: RevertDialogProps) {
   const configPath = useNativeStore((s) => s.configPath);
   const [status, setStatus] = useState<'idle' | 'reverting' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState('');
@@ -100,6 +103,7 @@ export default function RevertDialog({ onClose }: RevertDialogProps) {
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Revert Changes"
       backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"

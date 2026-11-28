@@ -9,8 +9,11 @@ import type { ConfigSection, CommunicationType, ExampleConfig, HardwareType } fr
 import McuNameDialog from './dialogs/McuNameDialog';
 import Modal from './Modal';
 import { CategoryChip } from './CategoryChip';
+import { useDialogMotion, type DialogMotion } from '../hooks/useDialogMotion';
 
 interface AddMenuProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
 }
 
@@ -86,7 +89,7 @@ function detectCommunicationType(mcuSection?: ConfigSection): CommunicationType 
   return 'usb';
 }
 
-export default function AddMenu({ onClose }: AddMenuProps) {
+export default function AddMenu({ onClose, motion }: AddMenuProps) {
   const [tab, setTab] = useState<MenuTab>('hardware');
   const [selectedParent, setSelectedParent] = useState<string | null>(null);
   const [hwPickerStep, setHwPickerStep] = useState<{ hwType: HardwareType; label: string } | null>(null);
@@ -101,6 +104,7 @@ export default function AddMenu({ onClose }: AddMenuProps) {
     label: string;
     templateFilename?: string;
   } | null>(null);
+  const mcuNameMotion = useDialogMotion(Boolean(mcuNamePrompt));
 
   const { schemas } = useConfigStore();
   const { addHardwareNode, addSubComponentNode, addFeatureNode, nodes } = useGraphStore();
@@ -428,13 +432,15 @@ export default function AddMenu({ onClose }: AddMenuProps) {
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Add Configuration"
       backdropClassName="fixed inset-0 z-50 flex items-start justify-center pt-16 bg-black/50"
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[600px] max-h-[70vh] overflow-hidden"
     >
-      {mcuNamePrompt && (
+      {mcuNamePrompt && mcuNameMotion.mounted && (
         <McuNameDialog
+          motion={mcuNameMotion}
           title="Name this MCU"
           message="Non-primary boards need an MCU name for section headers (e.g., [mcu EBBCan]) and pin prefixes (e.g., EBBCan:gpio13)."
           onConfirm={(name) => {

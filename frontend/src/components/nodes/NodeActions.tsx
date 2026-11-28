@@ -1,6 +1,7 @@
 import { memo, useCallback, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useGraphStore } from '../../stores/graphStore';
+import { useDialogMotion } from '../../hooks/useDialogMotion';
 
 interface NodeActionsProps {
   nodeId: string;
@@ -24,6 +25,7 @@ const CONFIRM_Z_INDEX = 1000;
 function NodeActions({ nodeId, color, onDeleteRequested }: NodeActionsProps) {
   const { removeNode, duplicateNode, nodes } = useGraphStore();
   const [showConfirm, setShowConfirm] = useState(false);
+  const confirmMotion = useDialogMotion(showConfirm);
   const deleteButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const nodeType = nodes.find((n) => n.id === nodeId)?.type;
@@ -82,10 +84,11 @@ function NodeActions({ nodeId, color, onDeleteRequested }: NodeActionsProps) {
         </svg>
       </button>
 
-      {showConfirm && createPortal(
+      {confirmMotion.mounted && createPortal(
         <div
-          className="fixed rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] p-3 shadow-2xl"
-          style={confirmStyle}
+          className="kl-menu fixed rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] p-3 shadow-2xl"
+          style={{ ...confirmStyle, ...confirmMotion.vars }}
+          data-phase={confirmMotion.phase}
           onClick={(event) => event.stopPropagation()}
         >
           <p className="text-[11px] leading-5 text-[var(--color-text-primary)]">

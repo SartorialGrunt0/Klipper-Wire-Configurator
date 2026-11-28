@@ -9,8 +9,11 @@ import * as api from '../../services/api';
 import type { ConfigFile } from '../../types/config';
 import Modal from '../Modal';
 import { StatusPill, FindingsPill } from '../FileStatusPill';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface ExportDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
   /** Switch the main view to the text editor so a findings click can land on
    *  the file/line (the text editor consumes the store's pending line jump
@@ -181,7 +184,7 @@ const ReviewItem = ({
   );
 };
 
-export default function ExportDialog({ onClose, onShowTextView }: ExportDialogProps) {
+export default function ExportDialog({ onClose, motion, onShowTextView }: ExportDialogProps) {
   const storeSnapshot = useRef(useConfigStore.getState());
   const { configFiles, originalTexts } = storeSnapshot.current;
 
@@ -336,6 +339,7 @@ export default function ExportDialog({ onClose, onShowTextView }: ExportDialogPr
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Export Configuration"
       backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"

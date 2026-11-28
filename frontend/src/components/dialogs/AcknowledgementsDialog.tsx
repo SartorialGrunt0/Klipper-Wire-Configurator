@@ -3,8 +3,11 @@ import * as api from '../../services/api';
 import type { AcknowledgementKind, AcknowledgementList } from '../../services/api';
 import { useConfigStore } from '../../stores/configStore';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface AcknowledgementsDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
 }
 
@@ -47,7 +50,7 @@ function describeRow(kind: AcknowledgementKind, key: string): Row {
   };
 }
 
-export default function AcknowledgementsDialog({ onClose }: AcknowledgementsDialogProps) {
+export default function AcknowledgementsDialog({ onClose, motion }: AcknowledgementsDialogProps) {
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -126,6 +129,7 @@ export default function AcknowledgementsDialog({ onClose }: AcknowledgementsDial
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Acknowledgements"
       backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
