@@ -14,6 +14,8 @@
  * when the dock is out, grey when it is folded.
  */
 import { useEffect, useRef } from 'react';
+import { useDialogMotion } from '../hooks/useDialogMotion';
+import { MOTION } from '../utils/motion';
 
 export interface ChatDockProps {
   /** Rail (true) or expanded column (false). */
@@ -27,6 +29,11 @@ export interface ChatDockProps {
 function ChatDock({ collapsed, configured, onRegisterHost }: ChatDockProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const showPanel = !collapsed && configured;
+  // Fold animation: the column node survives the closing window so the
+  // width visibly collapses, but host registration stays keyed on
+  // showPanel — the portal detaches at the START of the fold, exactly
+  // like today's snap (a stale-host law, not motion's to bend).
+  const motion = useDialogMotion(showPanel, { enterMs: MOTION.panelMs, exitMs: MOTION.panelMs });
 
   // Publish the host element the chat shell portals into, and un-publish it
   // the moment the column goes away (folding, view switch, unmount). A stale
@@ -40,12 +47,15 @@ function ChatDock({ collapsed, configured, onRegisterHost }: ChatDockProps) {
     return () => onRegisterHost(null);
   }, [onRegisterHost, showPanel]);
 
-  if (!showPanel) return null;
+  if (!motion.mounted) return null;
+  const shrinking = motion.phase === 'entering' || motion.phase === 'closing';
 
   return (
     <div
       ref={hostRef}
-      className="flex w-[360px] shrink-0 flex-col border-l border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] xl:w-[420px]"
+      className="kl-dock flex w-[360px] shrink-0 flex-col border-l border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] xl:w-[420px]"
+      data-phase={motion.phase}
+      style={{ ...motion.vars, width: shrinking ? 0 : undefined }}
     />
   );
 }

@@ -432,6 +432,41 @@ body {
   pointer-events: none;
   transition: opacity var(--kl-exit-ms, 110ms) var(--kl-exit-ease, ease-in);
 }
+/* Dock fold: width transition on the host column (the one deliberate
+   non-composited motion — small, bounded layout; fallback is deleting the
+   transition line, which restores today's instant fold). 'closing' keeps
+   the node for its window with the content portal already detached. */
+.kl-dock {
+  overflow: hidden;
+  transition: width var(--kl-enter-ms, 220ms) var(--kl-enter-ease, ease-out);
+}
+.kl-dock[data-phase='entering'] {
+  transition: none;
+}
+.kl-dock[data-phase='closing'] {
+  border-left-color: transparent;
+  transition:
+    width var(--kl-exit-ms, 220ms) var(--kl-exit-ease, ease-in),
+    border-color var(--kl-exit-ms, 220ms) var(--kl-exit-ease, ease-in);
+}
+/* Graph/text swap: two absolutely-stacked layers, both mounted (the graph
+   viewport/zoom preservation law — only paint/interaction flip). Hiding
+   lands visibility behind the opacity fade; showing lifts it instantly. */
+.kl-view {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity var(--kl-enter-ms, 220ms) var(--kl-enter-ease, ease-out),
+    visibility 0s linear 0s;
+}
+.kl-view[data-hidden='true'] {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--kl-exit-ms, 110ms) var(--kl-exit-ease, ease-in),
+    visibility 0s linear var(--kl-exit-ms, 110ms);
+}
+
 /* Surfacing elements (pills, badges appearing on a state change): one-shot
    pop so the eye catches a thing that wasn't there. */
 @keyframes kl-pop-in {
@@ -451,7 +486,9 @@ body {
   .kl-overlay,
   .kl-dialog,
   .kl-menu,
-  .kl-pop {
+  .kl-pop,
+  .kl-dock,
+  .kl-view {
     animation: none;
     transition: none;
   }

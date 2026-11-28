@@ -21,6 +21,7 @@ import FirmwareDialog from './dialogs/FirmwareDialog';
 import AcknowledgementsDialog from './dialogs/AcknowledgementsDialog';
 import ApiAccessDialog from './dialogs/ApiAccessDialog';
 import { useDialogMotion } from '../hooks/useDialogMotion';
+import { MOTION } from '../utils/motion';
 
 interface ToolbarProps {
   showTextView: boolean;
@@ -121,6 +122,7 @@ export default function Toolbar({
   const [pendingAiRequest, setPendingAiRequest] = useState<PendingAiChatRequest | null>(null);
   const [hiddenItems, setHiddenItems] = useState<ToolbarHiddenState>(() => loadHiddenItems());
   const [showVisibilityMenu, setShowVisibilityMenu] = useState(false);
+  const visibilityMenuMotion = useDialogMotion(showVisibilityMenu, { enterMs: MOTION.menuMs });
   const [visibilityMenuPosition, setVisibilityMenuPosition] = useState({ top: 0, left: 0 });
   const [showAcknowledgements, setShowAcknowledgements] = useState(false);
   const [showApiAccess, setShowApiAccess] = useState(false);
@@ -518,11 +520,12 @@ export default function Toolbar({
         </svg>
       </button>
 
-      {showVisibilityMenu && (
+      {visibilityMenuMotion.mounted && (
         <div
           ref={settingsMenuRef}
-          className="fixed z-50 w-60 rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shadow-2xl shadow-black/30"
-          style={{ top: visibilityMenuPosition.top, left: visibilityMenuPosition.left }}
+          className="kl-menu fixed z-50 w-60 rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shadow-2xl shadow-black/30"
+          style={{ top: visibilityMenuPosition.top, left: visibilityMenuPosition.left, ...visibilityMenuMotion.vars }}
+          data-phase={visibilityMenuMotion.phase}
         >
           <div className="flex items-start justify-between gap-3 px-3 py-2 border-b border-[var(--color-bg-tertiary)]">
             <div>

@@ -57,6 +57,8 @@ import {
 } from './utils/layoutPersistence';
 import { useMacroDesignerStore } from './stores/macroDesignerStore';
 import { useDialogMotion } from './hooks/useDialogMotion';
+import { MOTION, motionVars } from './utils/motion';
+import type { CSSProperties } from 'react';
 
 function getSectionValidationKey(configFile: string | undefined, sectionHeader: string): string {
   return `${configFile || ''}::${sectionHeader}`;
@@ -186,6 +188,9 @@ export default function App() {
   const macroDesignerDockPosition = useMacroDesignerStore((state) => state.dockPosition);
   const macroDesignerRotation = useMacroDesignerStore((state) => state.rotation);
   const [showTextView, setShowTextView] = useState(false);
+  // View swap is a cross-fade between two absolutely-stacked layers; both
+  // stay mounted, exactly as the hidden-class swap did (viewport law, below).
+  const viewMotionVars = motionVars(MOTION.panelMs, MOTION.panelMs) as CSSProperties;
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [showMacroDesigner, setShowMacroDesigner] = useState(false);
   // Enter/exit motion for the two overlay mounts in the canvas shell.
@@ -978,7 +983,11 @@ export default function App() {
         {/* Graph or Text view — both stay mounted so ReactFlow keeps its
             viewport/zoom/selection across toggles; only visibility flips. */}
         <div className="flex-1 relative">
-          <div className={showTextView ? 'hidden' : 'h-full w-full'}>
+          <div
+            className="kl-view absolute inset-0"
+            data-hidden={showTextView}
+            style={viewMotionVars}
+          >
             <ReactFlow
               nodes={nodes}
               edges={edges}
@@ -1049,7 +1058,11 @@ export default function App() {
               </Panel>
             </ReactFlow>
           </div>
-          <div className={showTextView ? 'h-full w-full' : 'hidden'}>
+          <div
+            className="kl-view absolute inset-0"
+            data-hidden={!showTextView}
+            style={viewMotionVars}
+          >
             <TextEditor isActive={showTextView} />
           </div>
 

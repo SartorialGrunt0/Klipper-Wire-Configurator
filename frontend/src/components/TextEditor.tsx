@@ -72,6 +72,7 @@ import type { ExampleConfig, ConfigFile, ConfigSection, ValidationError } from '
 import Modal from './Modal';
 import { CategoryChip } from './CategoryChip';
 import { useDialogMotion } from '../hooks/useDialogMotion';
+import { MOTION } from '../utils/motion';
 
 interface SearchResult {
   file: string;
@@ -236,6 +237,8 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
   // ── completion ──────────────────────────────────────────────────────────
   const [completion, setCompletion] = useState<CompletionResult | null>(null);
   const [completionListOpen, setCompletionListOpen] = useState(false);
+  // Autocomplete list: enter-only (exitMs 0) — a lingering ghost list while typing is noise.
+  const completionMotion = useDialogMotion(Boolean(completionListOpen), { enterMs: MOTION.menuMs, exitMs: 0 });
   /** The token the user dismissed with Esc (line + the token's start column).
    *  Keyed to the token rather than to the caret offset: moving inside the word
    *  keeps it dismissed, typing or deleting in it brings the ghost back. */
@@ -270,6 +273,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
 
   // File management state
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; file: string } | null>(null);
+  const contextMenuMotion = useDialogMotion(Boolean(contextMenu), { enterMs: MOTION.menuMs });
   const [confirmDelete, setConfirmDelete] = useState<{ file: string } | null>(null);
   const confirmDeleteMotion = useDialogMotion(Boolean(confirmDelete));
   const [renameDialog, setRenameDialog] = useState<{ file: string; value: string } | null>(null);
@@ -1885,10 +1889,11 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       />
 
       {/* File context menu */}
-      {contextMenu && (
+      {contextMenu && contextMenuMotion.mounted && (
         <div
-          className="fixed z-50 bg-[var(--color-bg-secondary)] border border-[var(--color-bg-tertiary)] rounded-lg shadow-xl py-1 min-w-[140px]"
+          className="kl-menu fixed z-50 bg-[var(--color-bg-secondary)] border border-[var(--color-bg-tertiary)] rounded-lg shadow-xl py-1 min-w-[140px]"
           style={{ left: contextMenu.x, top: contextMenu.y }}
+          data-phase={contextMenuMotion.phase}
           onClick={(e) => e.stopPropagation()}
         >
           <button
@@ -2493,10 +2498,12 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                 {/* Candidate list, anchored at the caret. Fixed positioning so
                     the editor's overflow can't clip it; rows take their own
                     index so a click accepts what it points at. */}
-                {completionListOpen && completion && completionAnchor && (
+                {completionListOpen && completion && completionAnchor && completionMotion.mounted && (
                   <div
-                    className="fixed z-40 max-h-64 w-80 overflow-y-auto rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shadow-2xl"
+                    className="kl-menu fixed z-40 max-h-64 w-80 overflow-y-auto rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shadow-2xl"
+                    data-phase={completionMotion.phase}
                     style={{
+                      ...completionMotion.vars,
                       left: Math.max(8, completionAnchor.x),
                       top: Math.min(
                         completionAnchor.y + completionAnchor.height,
