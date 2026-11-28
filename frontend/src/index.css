@@ -157,6 +157,13 @@
   --color-info-text: var(--color-blue-700);
   --color-edge-inactive: #64748b;  /* dark enough to read as a stroke on white */
 
+  /* Comm-line colors ride strokes AND chip fills; the dark-first shades
+     are too light on slate-200. Yellow deepens to gold (identity kept:
+     CAN is the yellow family), green/purple step one shade down. */
+  --color-usb: #15803d;
+  --color-canbus: #a16207;
+  --color-uart: #7c3aed;
+
   --color-syntax-section: #0e7490;
   --color-syntax-include: #6d28d9;
   --color-syntax-key: #2563eb;
