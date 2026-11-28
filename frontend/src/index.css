@@ -158,10 +158,14 @@
   --color-edge-inactive: #64748b;  /* dark enough to read as a stroke on white */
 
   /* Comm-line colors ride strokes AND chip fills; the dark-first shades
-     are too light on slate-200. Yellow deepens to gold (identity kept:
-     CAN is the yellow family), green/purple step one shade down. */
+     are too light on slate-200. CANbus moves yellow -> brick red per Sir
+     (light-first palette call; CAN yellow survives only in dark). Red
+     was free in the *line* vocabulary — the red/pink hues elsewhere are
+     node-category borders (heaters, probes), never edges. Deepened to
+     red-700 so it can't be mistaken for the danger chip (red-600) or a
+     heater border (red-500). Green/purple step one shade down. */
   --color-usb: #15803d;
-  --color-canbus: #a16207;
+  --color-canbus: #b91c1c;
   --color-uart: #7c3aed;
 
   --color-syntax-section: #0e7490;
