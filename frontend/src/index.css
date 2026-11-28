@@ -51,11 +51,11 @@
   --color-danger-text: var(--color-red-400);
   --color-danger-text-soft: var(--color-red-300);
   --color-danger-text-faint: var(--color-red-200);
-  --color-success: var(--color-green-500);
+  --color-success: #34d399;  /* main's exact value; first sweep pass also crossed hue families */
   --color-success-strong: var(--color-green-600);
   --color-success-hover: var(--color-green-700);
   --color-success-text: var(--color-green-400);
-  --color-warning: var(--color-amber-500);
+  --color-warning: #fbbf24;  /* main's exact value; first sweep pass drifted +1 step */
   --color-warning-strong: var(--color-amber-600);
   --color-warning-text: var(--color-amber-400);
   --color-warning-text-soft: var(--color-amber-300);
