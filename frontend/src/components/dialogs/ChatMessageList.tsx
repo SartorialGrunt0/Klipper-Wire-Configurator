@@ -209,7 +209,7 @@ const ToolCallDetailsPopup: React.FC<{ calls: AiToolCallDetail[]; onClose: () =>
               className="mb-3 overflow-hidden rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)]"
             >
               <div className="flex items-center justify-between border-b border-[var(--color-bg-tertiary)] px-3 py-1.5">
-                <span className="text-[11px] font-semibold text-[var(--color-emerald-300)]">{call.name}</span>
+                <span className="text-[11px] font-semibold text-[var(--color-chat-tool-text)]">{call.name}</span>
                 {call.outputTruncated && (
                   <span className="text-[9px] uppercase tracking-wide text-[var(--color-text-secondary)]">output truncated</span>
                 )}
@@ -386,9 +386,9 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
                       }
                     }}
                     disabled={!Array.isArray(msg.toolCalls) || msg.toolCalls.length === 0}
-                    className={`inline-flex items-center gap-1 rounded-full border border-[var(--color-emerald-500)]/30 bg-[var(--color-emerald-500)]/10 px-2 py-1 text-[10px] font-medium text-[var(--color-emerald-300)] ${
+                    className={`inline-flex items-center gap-1 rounded-full border border-[var(--color-chat-tool-surface)]/30 bg-[var(--color-chat-tool-surface)]/10 px-2 py-1 text-[10px] font-medium text-[var(--color-chat-tool-text)] ${
                       Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0
-                        ? 'cursor-pointer transition-colors hover:bg-[var(--color-emerald-500)]/20'
+                        ? 'cursor-pointer transition-colors hover:bg-[var(--color-chat-tool-surface)]/20'
                         : 'cursor-default'
                     }`}
                     title={

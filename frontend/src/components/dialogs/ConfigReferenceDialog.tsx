@@ -235,7 +235,7 @@ export default function ConfigReferenceDialog({ onClose }: ConfigReferenceDialog
                     </div>
                     <div className="truncate font-mono text-[10px] text-[var(--color-text-secondary)]">
                       {hit.text.slice(Math.max(0, hit.matchStart - 24), hit.matchStart)}
-                      <mark className="rounded-sm bg-[var(--color-accent)] not-italic text-[var(--color-bg-primary)]">
+                      <mark className="rounded-sm bg-[var(--color-accent)] not-italic text-[var(--color-on-accent)]">
                         {hit.text.slice(hit.matchStart, hit.matchEnd)}
                       </mark>
                       {hit.text.slice(hit.matchEnd, hit.matchEnd + 40)}

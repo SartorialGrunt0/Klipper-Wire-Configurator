@@ -921,7 +921,7 @@ export default function SettingsPanel() {
                     }}
                     className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg border transition-all ${
                       commType === type
-                        ? 'border-transparent text-[var(--color-bg-primary)]'
+                        ? 'border-transparent text-[var(--color-on-accent)]'
                         : 'border-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:border-[var(--color-accent)]'
                     }`}
                     style={commType === type ? { backgroundColor: COLORS[type] } : {}}
@@ -1194,7 +1194,7 @@ export default function SettingsPanel() {
             {sectionTextDirty && (
               <button
                 onClick={handleApplySectionText}
-                className="text-xs px-2 py-1 rounded bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] transition-colors"
+                className="text-xs px-2 py-1 rounded bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] transition-colors"
               >
                 Apply
               </button>
@@ -1280,7 +1280,7 @@ export default function SettingsPanel() {
           {hasAcknowledgeableWarning && (
             <button
               onClick={() => { void handleAcknowledgeWarning(); }}
-              className="text-xs px-2 py-1 rounded bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-warning)] hover:text-[var(--color-bg-primary)] transition-colors"
+              className="text-xs px-2 py-1 rounded bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-warning)] hover:text-[var(--color-on-accent)] transition-colors"
               title={sectionAckKind === 'duplicate'
                 ? 'Acknowledge this duplicate section and stop flagging the save button'
                 : sectionAckKind === 'registry'
@@ -1295,8 +1295,8 @@ export default function SettingsPanel() {
               onClick={handleToggleSuppress}
               className={`text-xs px-2 py-1 rounded transition-colors ${
                 nodeIsSuppressed
-                  ? 'bg-[var(--color-warning)] text-[var(--color-bg-primary)]'
-                  : 'bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-warning)] hover:text-[var(--color-bg-primary)]'
+                  ? 'bg-[var(--color-warning)] text-[var(--color-on-accent)]'
+                  : 'bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-warning)] hover:text-[var(--color-on-accent)]'
               }`}
               title={nodeIsSuppressed ? 'Enable this section' : 'Comment out / suppress this section'}
             >
@@ -2106,15 +2106,15 @@ function HardwareOverviewPanel({
             onClick={onTogglePrimary}
             className={`text-xs px-3 py-1 rounded transition-colors ${
               (hwData as Record<string, unknown>).isPrimary
-                ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]'
-                : 'bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)] text-[var(--color-text-secondary)]'
+                ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
+                : 'bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] text-[var(--color-text-secondary)]'
             }`}
           >
             {(hwData as Record<string, unknown>).isPrimary ? '★ Primary (printer.cfg)' : 'Set as Primary'}
           </button>
           <button
             onClick={onOpenCommunication}
-            className="text-xs px-3 py-1 rounded transition-colors bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)] text-[var(--color-text-secondary)]"
+            className="text-xs px-3 py-1 rounded transition-colors bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] text-[var(--color-text-secondary)]"
             title="View and edit MCU communication settings"
           >
             Communications
@@ -2124,8 +2124,8 @@ function HardwareOverviewPanel({
               onClick={onToggleMcu}
               className={`text-xs px-3 py-1 rounded transition-colors ${
                 isMcu
-                  ? 'bg-[var(--color-sbc)] text-[var(--color-bg-primary)]'
-                  : 'bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-sbc)] hover:text-[var(--color-bg-primary)] text-[var(--color-text-secondary)]'
+                  ? 'bg-[var(--color-sbc)] text-[var(--color-on-accent)]'
+                  : 'bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-sbc)] hover:text-[var(--color-on-accent)] text-[var(--color-text-secondary)]'
               }`}
               title={isMcu ? 'Disable MCU — SBC acts as comms hub only' : 'Enable MCU — allows GPIO sub-components on this SBC'}
             >
@@ -2191,8 +2191,8 @@ function HardwareOverviewPanel({
                 !canAddSubComponents
                   ? 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] opacity-40 cursor-not-allowed'
                   : addingType === 'sub'
-                  ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]'
-                  : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)]'
+                  ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
+                  : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]'
               }`}
             >
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
@@ -2204,8 +2204,8 @@ function HardwareOverviewPanel({
               onClick={() => setAddingType(addingType === 'feature' ? null : 'feature')}
               className={`flex-1 flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
                 addingType === 'feature'
-                  ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]'
-                  : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)]'
+                  ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
+                  : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]'
               }`}
             >
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none">

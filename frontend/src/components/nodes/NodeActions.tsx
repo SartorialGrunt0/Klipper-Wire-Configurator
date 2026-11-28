@@ -100,7 +100,7 @@ function NodeActions({ nodeId, color, onDeleteRequested }: NodeActionsProps) {
             </button>
             <button
               onClick={handleConfirmDelete}
-              className="rounded-md bg-[var(--color-error)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-bg-primary)] hover:opacity-90"
+              className="rounded-md bg-[var(--color-error)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-on-accent)] hover:opacity-90"
             >
               Delete
             </button>

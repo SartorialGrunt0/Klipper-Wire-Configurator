@@ -9,8 +9,8 @@ import { installChunkReloadGuard } from './utils/chunkReload';
 import { applyTheme } from './utils/theme';
 
 // Resolve the stored color theme onto <html data-theme> before the first
-// paint (see utils/theme.ts — :root is the default theme, so this is a
-// no-op styling-wise until a second palette ships).
+// paint (see utils/theme.ts; :root is the default palette so the default
+// theme needs no attribute match).
 applyTheme();
 
 // A bundle rebuild (installer or update-triggered restart) re-hashes the

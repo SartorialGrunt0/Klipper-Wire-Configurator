@@ -1419,7 +1419,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
   const settingsGearClass = (active: boolean) =>
     `rounded p-1 transition-colors ${
       active
-        ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]'
+        ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
         : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)]'
     }`;
 
@@ -1689,7 +1689,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
               </button>
               <button
                 onClick={handleCarryOverContext}
-                className="px-3 py-1.5 rounded text-xs font-medium bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] transition-colors"
+                className="px-3 py-1.5 rounded text-xs font-medium bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] transition-colors"
               >
                 Keep Context &amp; Continue
               </button>

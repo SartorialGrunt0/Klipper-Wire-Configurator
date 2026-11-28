@@ -456,7 +456,7 @@ export default function ExportDialog({ onClose, onShowTextView }: ExportDialogPr
           <button
             onClick={handleExport}
             disabled={exportableCount === 0 || selectedFiles.size === 0 || exportStatus === 'loading'}
-            className="px-4 py-1.5 rounded-md text-xs font-medium bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className="px-4 py-1.5 rounded-md text-xs font-medium bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {exportStatus === 'loading'
               ? 'Exporting...'

@@ -1933,7 +1933,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                   setConfirmDelete(null);
                   void doDeleteFile(file);
                 }}
-                className="px-3 py-1.5 rounded text-xs bg-[var(--color-error)] text-[var(--color-bg-primary)] hover:opacity-90 transition-opacity"
+                className="px-3 py-1.5 rounded text-xs bg-[var(--color-error)] text-[var(--color-on-accent)] hover:opacity-90 transition-opacity"
               >
                 Delete
               </button>
@@ -1965,7 +1965,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
             {fileError && <p className="text-xs text-[var(--color-error)] mt-2">{fileError}</p>}
             <div className="flex justify-end gap-2 mt-4">
               <button onClick={() => { setRenameDialog(null); setFileError(''); }} className="px-3 py-1.5 rounded text-xs bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-primary)] transition-colors">Cancel</button>
-              <button onClick={handleRenameConfirm} className="px-3 py-1.5 rounded text-xs bg-[var(--color-accent)] text-[var(--color-bg-primary)]">Rename</button>
+              <button onClick={handleRenameConfirm} className="px-3 py-1.5 rounded text-xs bg-[var(--color-accent)] text-[var(--color-on-accent)]">Rename</button>
             </div>
           
         </Modal>
@@ -2041,7 +2041,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                   <button
                     onClick={handleAddConfigBlank}
                     disabled={!newFileName.trim()}
-                    className="mt-4 w-full py-2 rounded-lg text-sm font-semibold bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="mt-4 w-full py-2 rounded-lg text-sm font-semibold bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     Create
                   </button>
@@ -2109,8 +2109,8 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
               aria-pressed={showFileSidebar}
               className={`flex h-6 shrink-0 items-center justify-center rounded px-2 transition-colors ${
                 showFileSidebar
-                  ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]'
-                  : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)]'
+                  ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
+                  : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]'
               }`}
             >
               <FileTreeIcon />
@@ -2122,7 +2122,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => setShowReferenceViewer(true)}
-              className="px-2 py-1 rounded text-xs font-medium bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)]"
+              className="px-2 py-1 rounded text-xs font-medium bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]"
             >
               Configuration Reference
             </button>
@@ -2131,8 +2131,8 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
               title="Search all files (Ctrl+F)"
               className={`flex items-center gap-1.5 px-2 py-1 rounded text-xs font-medium transition-colors ${
                 showSearch
-                  ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]'
-                  : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)]'
+                  ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
+                  : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]'
               }`}
             >
               <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
@@ -2163,8 +2163,8 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                     : !showChatDock && chatStatusActive(chatStatus)
                       ? chatStatusButtonClass(chatStatus)
                       : showChatDock
-                        ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]'
-                        : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)]'
+                        ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
+                        : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]'
                 }`}
               >
                 <ChatBubbleIcon />
@@ -2225,7 +2225,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                 title="Show find and replace"
                 className={`shrink-0 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
                   showReplace
-                    ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]'
+                    ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
                     : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
                 }`}
               >
@@ -2301,7 +2301,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                     <span className="text-[var(--color-text-secondary)] shrink-0">:{r.line}</span>
                     <span className="font-mono text-[var(--color-text-primary)] truncate">
                       {r.lineText.slice(0, r.matchStart)}
-                      <mark className="bg-[var(--color-accent)] text-[var(--color-bg-primary)] rounded-sm not-italic">
+                      <mark className="bg-[var(--color-accent)] text-[var(--color-on-accent)] rounded-sm not-italic">
                         {r.lineText.slice(r.matchStart, r.matchEnd)}
                       </mark>
                       {r.lineText.slice(r.matchEnd)}
@@ -2351,7 +2351,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                 </button>
                 <button
                   onClick={() => void applyReplaceAll()}
-                  className="px-3 py-1.5 rounded text-xs bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] transition-colors"
+                  className="px-3 py-1.5 rounded text-xs bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] transition-colors"
                 >
                   Replace All
                 </button>

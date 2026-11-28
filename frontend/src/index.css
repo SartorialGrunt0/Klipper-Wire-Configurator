@@ -65,6 +65,24 @@
   --color-info-text: var(--color-blue-400);
   --color-edge-inactive: #475569;                /* not-included graph edge */
 
+  /* Ink that sits ON a filled accent/warning/error surface. Historically
+     written as text-[var(--color-bg-primary)] ("opposite of the page"),
+     which only holds while accents are lighter than text; a theme must
+     set it deliberately. */
+  --color-on-accent: #0f172a;
+
+  /* Surface-identity colors (NOT state): chat tool-call chips, the
+     MacroDesigner motion canvas legend, neutral category chips. Default
+     to the palette values the sites carried; themes retune them here. */
+  --color-chat-tool-text: var(--color-emerald-300);
+  --color-chat-tool-surface: var(--color-emerald-500);
+  --color-canvas-buildplate: var(--color-sky-400);
+  --color-canvas-travel: var(--color-gray-400);
+  --color-canvas-probe: var(--color-orange-400);
+  --color-canvas-dock: var(--color-emerald-400);
+  --color-chip-neutral-text: var(--color-gray-400);
+  --color-chip-neutral-surface: var(--color-gray-500);
+
   /* Syntax highlight colors (TextEditor overlay emits these as inline
      styles; hex kept exact — they sit on code text, tuned once). */
   --color-syntax-section: #22d3ee;
@@ -94,6 +112,77 @@
   --color-graph-hue-violet-light: #a78bfa;
   --color-graph-hue-sky-light: #38bdf8;
   --color-graph-hue-pink-light: #f472b6;
+}
+
+/* ── Theme: light ───────────────────────────────────────────────────────
+   Overrides ROLE / SURFACE / IDENTITY token NAMES only — never raw
+   call-site values. Text shades deepen, surfaces invert, hues darken
+   where they carry text. Accents go dark-on-light so --color-on-accent
+   flips to near-white instead of relying on the bg inversion. */
+[data-theme='light'] {
+  --color-bg-primary: #f8fafc;
+  --color-bg-secondary: #ffffff;
+  --color-bg-tertiary: #cbd5e1;
+  --color-text-primary: #0f172a;
+  --color-text-secondary: #475569;
+  --color-accent: #0369a1;
+  --color-accent-hover: #075985;
+  --color-error: #dc2626;
+  --color-warning: #b45309;
+  --color-success: #15803d;
+  --color-on-accent: #f8fafc;
+
+  --color-danger: var(--color-red-600);
+  --color-danger-strong: var(--color-red-700);
+  --color-danger-hover: var(--color-red-800);
+  --color-danger-deep: var(--color-red-900);
+  --color-danger-text: var(--color-red-700);
+  --color-danger-text-soft: var(--color-red-800);
+  --color-danger-text-faint: var(--color-red-900);
+  --color-success-strong: var(--color-green-700);
+  --color-success-hover: var(--color-green-800);
+  --color-success-text: var(--color-green-700);
+  --color-warning-strong: var(--color-amber-700);
+  --color-warning-text: var(--color-amber-700);
+  --color-warning-text-soft: var(--color-amber-800);
+  --color-warning-text-faint: var(--color-amber-900);
+  --color-warning-alt: var(--color-amber-600);
+  --color-info: var(--color-blue-600);
+  --color-info-text: var(--color-blue-700);
+  --color-edge-inactive: #64748b;  /* dark enough to read as a stroke on white */
+
+  --color-syntax-section: #0e7490;
+  --color-syntax-include: #6d28d9;
+  --color-syntax-key: #2563eb;
+
+  --color-chat-tool-text: #047857;
+  --color-chat-tool-surface: #059669;
+  --color-canvas-buildplate: #0284c7;
+  --color-canvas-travel: #6b7280;
+  --color-canvas-probe: #ea580c;
+  --color-canvas-dock: #059669;
+  --color-chip-neutral-text: #4b5563;
+  --color-chip-neutral-surface: #9ca3af;
+
+  --color-graph-hue-blue: #2563eb;
+  --color-graph-hue-indigo: #4f46e5;
+  --color-graph-hue-orange: #ea580c;
+  --color-graph-hue-red: #dc2626;
+  --color-graph-hue-cyan: #0891b2;
+  --color-graph-hue-pink: #db2777;
+  --color-graph-hue-amber: #b45309;
+  --color-graph-hue-lime: #4d7c0f;
+  --color-graph-hue-purple: #7c3aed;
+  --color-graph-hue-teal: #0d9488;
+  --color-graph-hue-slate: #64748b;
+  --color-graph-hue-gray: #6b7280;
+  --color-graph-hue-violet: #6d28d9;
+  --color-graph-hue-fuchsia: #a21caf;
+  --color-graph-hue-green: #16a34a;
+  --color-graph-hue-sky: #0369a1;
+  --color-graph-hue-violet-light: #7c3aed;
+  --color-graph-hue-sky-light: #0284c7;
+  --color-graph-hue-pink-light: #be185d;
 }
 
 body {

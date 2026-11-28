@@ -215,7 +215,7 @@ export default function OpenFromPiDialog({ onClose }: OpenFromPiDialogProps) {
             />
             <button
               onClick={handlePathChange}
-              className="px-3 py-1.5 rounded-md text-xs font-medium bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)] transition-colors"
+              className="px-3 py-1.5 rounded-md text-xs font-medium bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] transition-colors"
             >
               Refresh
             </button>
@@ -314,7 +314,7 @@ export default function OpenFromPiDialog({ onClose }: OpenFromPiDialogProps) {
               <button
                 onClick={handleImport}
                 disabled={status === 'importing' || selectedCount === 0}
-                className="px-4 py-1.5 rounded-md text-xs font-medium bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:opacity-90 transition-colors disabled:opacity-50"
+                className="px-4 py-1.5 rounded-md text-xs font-medium bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:opacity-90 transition-colors disabled:opacity-50"
               >
                 {status === 'importing' ? 'Reading...' : `Open ${selectedCount} File${selectedCount !== 1 ? 's' : ''}`}
               </button>

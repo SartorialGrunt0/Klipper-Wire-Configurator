@@ -14,7 +14,7 @@ const CATEGORY_TONE: Record<string, string> = {
   generic: 'bg-[var(--color-info)]/20 text-[var(--color-info-text)]',
   example: 'bg-[var(--color-success)]/20 text-[var(--color-success-text)]',
 };
-const DEFAULT_TONE = 'bg-[var(--color-gray-500)]/20 text-[var(--color-gray-400)]';
+const DEFAULT_TONE = 'bg-[var(--color-chip-neutral-surface)]/20 text-[var(--color-chip-neutral-text)]';
 
 /** hasOwnProperty guard: a category literally named 'constructor'/'toString'
  *  must not resolve to an inherited Object.prototype member. */

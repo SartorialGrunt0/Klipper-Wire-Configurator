@@ -142,7 +142,7 @@ function CommunicationEdge(props: EdgeProps) {
         <div
           style={{
             background: isNotIncluded ? 'var(--color-bg-secondary)' : color,
-            color: isNotIncluded ? 'var(--color-text-secondary)' : 'var(--color-bg-primary)',
+            color: isNotIncluded ? 'var(--color-text-secondary)' : 'var(--color-on-accent)',
             fontSize: 9,
             fontWeight: 700,
             padding: '2px 6px',
@@ -171,7 +171,7 @@ function CommunicationEdge(props: EdgeProps) {
         >
           <div
             style={{
-              background: 'var(--color-bg-primary)',
+              background: 'var(--color-on-accent)',
               border: '1px solid var(--color-danger)',
               borderRadius: 6,
               padding: '5px 8px',

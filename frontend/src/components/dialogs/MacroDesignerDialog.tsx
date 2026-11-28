@@ -1947,7 +1947,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                 <option key={filename} value={filename}>{filename}</option>
               ))}
             </select>
-            <button onClick={handleAddToConfiguration} disabled={addToConfigurationState.disabled} className="rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] disabled:opacity-40">{addToConfigurationState.label}</button>
+            <button onClick={handleAddToConfiguration} disabled={addToConfigurationState.disabled} className="rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-40">{addToConfigurationState.label}</button>
             <button aria-label="Close" onClick={handleCloseRequest} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                 <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
@@ -1963,7 +1963,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
               <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search macros" className="w-full rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-3 py-2 text-xs text-[var(--color-text-primary)] focus:border-[var(--color-accent)] focus:outline-none" />
             </div>
             <div className="mb-3 grid grid-cols-2 gap-2">
-              <button onClick={handleCreateDraft} className="w-full rounded-md bg-[var(--color-accent)] px-3 py-2 text-xs font-semibold text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)]">New</button>
+              <button onClick={handleCreateDraft} className="w-full rounded-md bg-[var(--color-accent)] px-3 py-2 text-xs font-semibold text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)]">New</button>
               <button onClick={handleLoadPlaybackClick} className="w-full rounded-md border border-[var(--color-bg-tertiary)] px-3 py-2 text-xs font-semibold text-[var(--color-text-primary)] hover:border-[var(--color-accent)]">Load G-code</button>
             </div>
 
@@ -2104,12 +2104,12 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                 <div className="flex-1 rounded-lg border border-[var(--color-bg-tertiary)] bg-[rgba(15,23,42,0.72)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)]">
                   <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.16em]">Legend</div>
                   <div className="flex flex-wrap gap-x-4 gap-y-1">
-                    <div className="flex items-center gap-1"><span className="inline-block h-2 w-3 border border-[var(--color-sky-400)] bg-[var(--color-sky-400)]/15" /> Build plate</div>
-                    <div className="flex items-center gap-1"><span className="inline-block h-2 w-3 border border-[var(--color-gray-400)] border-dashed bg-[var(--color-gray-400)]/10" /> Travel area</div>
+                    <div className="flex items-center gap-1"><span className="inline-block h-2 w-3 border border-[var(--color-canvas-buildplate)] bg-[var(--color-canvas-buildplate)]/15" /> Build plate</div>
+                    <div className="flex items-center gap-1"><span className="inline-block h-2 w-3 border border-[var(--color-canvas-travel)] border-dashed bg-[var(--color-canvas-travel)]/10" /> Travel area</div>
                     <div className="flex items-center gap-1"><span className="inline-block h-2 w-3 border border-[var(--color-danger-text)] bg-[var(--color-danger-text)]/20" /> No-go zone</div>
-                    <div className="flex items-center gap-1"><span className="inline-block h-2 w-2 bg-[var(--color-sky-400)]" /> Toolhead</div>
-                    {machineProfile.hasProbe && <div className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-[var(--color-orange-400)]" /> Probe</div>}
-                    <div className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-[var(--color-emerald-400)]" /> Dock</div>
+                    <div className="flex items-center gap-1"><span className="inline-block h-2 w-2 bg-[var(--color-canvas-buildplate)]" /> Toolhead</div>
+                    {machineProfile.hasProbe && <div className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-[var(--color-canvas-probe)]" /> Probe</div>}
+                    <div className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-[var(--color-canvas-dock)]" /> Dock</div>
                   </div>
                 </div>
                 <div className="min-w-[360px] basis-[24rem] flex-shrink-0 rounded-lg border border-[var(--color-bg-tertiary)] bg-[rgba(15,23,42,0.72)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)]">
@@ -2130,7 +2130,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                           type="button"
                           disabled={!editMode || !displayedItem}
                           onClick={() => handleSetMoveMode('absolute')}
-                        className={`px-2.5 py-0.5 text-[10px] font-semibold transition-colors disabled:opacity-60 ${activeMoveMode === 'absolute' ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]' : 'text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)]'}`}
+                        className={`px-2.5 py-0.5 text-[10px] font-semibold transition-colors disabled:opacity-60 ${activeMoveMode === 'absolute' ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]' : 'text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)]'}`}
                       >
                         Absolute
                       </button>
@@ -2138,7 +2138,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                         type="button"
                         disabled={!editMode || !displayedItem}
                         onClick={() => handleSetMoveMode('relative')}
-                        className={`border-l border-[var(--color-bg-tertiary)] px-2.5 py-0.5 text-[10px] font-semibold transition-colors disabled:opacity-60 ${activeMoveMode === 'relative' ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]' : 'text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)]'}`}
+                        className={`border-l border-[var(--color-bg-tertiary)] px-2.5 py-0.5 text-[10px] font-semibold transition-colors disabled:opacity-60 ${activeMoveMode === 'relative' ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]' : 'text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)]'}`}
                       >
                         Relative
                       </button>
@@ -2164,7 +2164,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                         <input value={goToX} onChange={(e) => setGoToX(e.target.value)} placeholder="X" className="w-14 rounded border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-primary)]" />
                         <input value={goToY} onChange={(e) => setGoToY(e.target.value)} placeholder="Y" className="w-14 rounded border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-primary)]" />
                         <input value={goToZ} onChange={(e) => setGoToZ(e.target.value)} placeholder="Z" className="w-14 rounded border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-primary)]" />
-                        <button onClick={handleGoTo} className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[10px] font-semibold text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)]">Move</button>
+                        <button onClick={handleGoTo} className="rounded bg-[var(--color-accent)] px-2 py-0.5 text-[10px] font-semibold text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)]">Move</button>
                       </div>
                     </div>
                   )}
@@ -2445,7 +2445,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                       placeholder="Seed a command, e.g. G28 or M104 S200"
                       className="min-w-0 flex-1 rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] px-2 py-1.5 font-mono text-[11px] text-[var(--color-text-primary)] disabled:opacity-40"
                     />
-                    <button onClick={handleSeedCommand} disabled={isRunning || !seedInput.trim()} className="shrink-0 rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-[11px] font-semibold text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] disabled:opacity-40">Send</button>
+                    <button onClick={handleSeedCommand} disabled={isRunning || !seedInput.trim()} className="shrink-0 rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-[11px] font-semibold text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-40">Send</button>
                   </div>
                   {seededRuntime && (
                     <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-[var(--color-text-secondary)]">
@@ -2466,7 +2466,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
             {selectedItem ? (
               <div className="flex flex-col gap-4">
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
-                  <button onClick={handleToggleEdit} disabled={selectedItem.source === 'playback'} className={`rounded-md px-3 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${editMode ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)]' : 'border border-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:border-[var(--color-accent)]'}`}>{editMode ? 'Save' : 'Edit'}</button>
+                  <button onClick={handleToggleEdit} disabled={selectedItem.source === 'playback'} className={`rounded-md px-3 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${editMode ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)]' : 'border border-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:border-[var(--color-accent)]'}`}>{editMode ? 'Save' : 'Edit'}</button>
                   <button onClick={handleCancelEdit} disabled={!editMode} className="rounded-md border border-[var(--color-bg-tertiary)] px-3 py-2 text-xs text-[var(--color-text-primary)] hover:border-[var(--color-accent)] disabled:opacity-40">Cancel</button>
                 </div>
                 <div>
@@ -2536,7 +2536,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                       <span className="mb-1 block text-[var(--color-text-secondary)]">Feedrate</span>
                       <input disabled={!editMode} value={moveFeedRate} onChange={(event) => setMoveFeedRate(event.target.value)} placeholder="Optional" className="w-full rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] px-2 py-1.5 text-[var(--color-text-primary)] disabled:opacity-40" />
                     </label>
-                    <button disabled={!editMode} onClick={() => appendGcode('G28')} className="rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] disabled:opacity-40">Home all</button>
+                    <button disabled={!editMode} onClick={() => appendGcode('G28')} className="rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-40">Home all</button>
                     <button disabled={!editMode} onClick={() => appendGcode('M84')} className="rounded-md border border-[var(--color-bg-tertiary)] px-3 py-1.5 text-xs text-[var(--color-text-primary)] hover:border-[var(--color-accent)] disabled:opacity-40">M84</button>
                   </div>
                   <div className="space-y-2 text-xs">
@@ -2544,7 +2544,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                       <button disabled={!editMode} onClick={() => handleAxisJog('X', -100)} className="border-r border-[var(--color-bg-tertiary)] px-2 py-2 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] disabled:opacity-40">-100</button>
                       <button disabled={!editMode} onClick={() => handleAxisJog('X', -10)} className="border-r border-[var(--color-bg-tertiary)] px-2 py-2 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] disabled:opacity-40">-10</button>
                       <button disabled={!editMode} onClick={() => handleAxisJog('X', -1)} className="border-r border-[var(--color-bg-tertiary)] px-2 py-2 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] disabled:opacity-40">-1</button>
-                      <button disabled={!editMode} onClick={() => appendGcode('G28 X')} className="border-r border-[var(--color-accent)] bg-[var(--color-accent)] px-2 py-2 font-semibold text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] disabled:opacity-40">X</button>
+                      <button disabled={!editMode} onClick={() => appendGcode('G28 X')} className="border-r border-[var(--color-accent)] bg-[var(--color-accent)] px-2 py-2 font-semibold text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-40">X</button>
                       <button disabled={!editMode} onClick={() => handleAxisJog('X', 1)} className="border-r border-[var(--color-bg-tertiary)] px-2 py-2 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] disabled:opacity-40">+1</button>
                       <button disabled={!editMode} onClick={() => handleAxisJog('X', 10)} className="border-r border-[var(--color-bg-tertiary)] px-2 py-2 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] disabled:opacity-40">+10</button>
                       <button disabled={!editMode} onClick={() => handleAxisJog('X', 100)} className="px-2 py-2 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] disabled:opacity-40">+100</button>
@@ -2553,7 +2553,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                       <button disabled={!editMode} onClick={() => handleAxisJog('Y', -100)} className="border-r border-[var(--color-bg-tertiary)] px-2 py-2 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] disabled:opacity-40">-100</button>
                       <button disabled={!editMode} onClick={() => handleAxisJog('Y', -10)} className="border-r border-[var(--color-bg-tertiary)] px-2 py-2 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] disabled:opacity-40">-10</button>
                       <button disabled={!editMode} onClick={() => handleAxisJog('Y', -1)} className="border-r border-[var(--color-bg-tertiary)] px-2 py-2 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] disabled:opacity-40">-1</button>
-                      <button disabled={!editMode} onClick={() => appendGcode('G28 Y')} className="border-r border-[var(--color-accent)] bg-[var(--color-accent)] px-2 py-2 font-semibold text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] disabled:opacity-40">Y</button>
+                      <button disabled={!editMode} onClick={() => appendGcode('G28 Y')} className="border-r border-[var(--color-accent)] bg-[var(--color-accent)] px-2 py-2 font-semibold text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-40">Y</button>
                       <button disabled={!editMode} onClick={() => handleAxisJog('Y', 1)} className="border-r border-[var(--color-bg-tertiary)] px-2 py-2 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] disabled:opacity-40">+1</button>
                       <button disabled={!editMode} onClick={() => handleAxisJog('Y', 10)} className="border-r border-[var(--color-bg-tertiary)] px-2 py-2 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] disabled:opacity-40">+10</button>
                       <button disabled={!editMode} onClick={() => handleAxisJog('Y', 100)} className="px-2 py-2 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] disabled:opacity-40">+100</button>
@@ -2562,7 +2562,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                       <button disabled={!editMode} onClick={() => handleAxisJog('Z', -25)} className="border-r border-[var(--color-bg-tertiary)] px-2 py-2 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] disabled:opacity-40">-25</button>
                       <button disabled={!editMode} onClick={() => handleAxisJog('Z', -1)} className="border-r border-[var(--color-bg-tertiary)] px-2 py-2 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] disabled:opacity-40">-1</button>
                       <button disabled={!editMode} onClick={() => handleAxisJog('Z', -0.1)} className="border-r border-[var(--color-bg-tertiary)] px-2 py-2 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] disabled:opacity-40">-0.1</button>
-                      <button disabled={!editMode} onClick={() => appendGcode('G28 Z')} className="border-r border-[var(--color-accent)] bg-[var(--color-accent)] px-2 py-2 font-semibold text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] disabled:opacity-40">Z</button>
+                      <button disabled={!editMode} onClick={() => appendGcode('G28 Z')} className="border-r border-[var(--color-accent)] bg-[var(--color-accent)] px-2 py-2 font-semibold text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-40">Z</button>
                       <button disabled={!editMode} onClick={() => handleAxisJog('Z', 0.1)} className="border-r border-[var(--color-bg-tertiary)] px-2 py-2 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] disabled:opacity-40">+0.1</button>
                       <button disabled={!editMode} onClick={() => handleAxisJog('Z', 1)} className="border-r border-[var(--color-bg-tertiary)] px-2 py-2 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] disabled:opacity-40">+1</button>
                       <button disabled={!editMode} onClick={() => handleAxisJog('Z', 25)} className="px-2 py-2 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] disabled:opacity-40">+25</button>
@@ -2714,7 +2714,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                           applyMacroItemToConfiguration(item, destinationFile);
                         }}
                         disabled={actionState.disabled}
-                        className="rounded-md bg-[var(--color-accent)] px-3 py-2 text-xs font-semibold text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] disabled:opacity-40"
+                        className="rounded-md bg-[var(--color-accent)] px-3 py-2 text-xs font-semibold text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-40"
                       >
                         {actionState.label}
                       </button>
@@ -2735,7 +2735,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
                     setShowExitDialog(false);
                     onClose();
                   }}
-                  className="rounded-md bg-[var(--color-bg-tertiary)] px-3 py-1.5 text-xs font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)]"
+                  className="rounded-md bg-[var(--color-bg-tertiary)] px-3 py-1.5 text-xs font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]"
                 >
                   Close and keep drafts
                 </button>
@@ -2851,7 +2851,7 @@ export default function MacroDesignerDialog({ onClose }: MacroDesignerDialogProp
               </div>
               <div className="mt-4 flex justify-end gap-2">
                 <button type="button" onClick={() => setExactPositionDialog(null)} className="rounded-md border border-[var(--color-bg-tertiary)] px-3 py-1.5 text-xs text-[var(--color-text-primary)] hover:border-[var(--color-accent)]">Cancel</button>
-                <button type="submit" className="rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)]">Apply</button>
+                <button type="submit" className="rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)]">Apply</button>
               </div>
             </form>
           </div>

@@ -112,7 +112,7 @@ function EditorIssueStrip({
                     event.stopPropagation();
                     onAcknowledge(issue);
                   }}
-                  className="shrink-0 rounded border border-[var(--color-warning)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-warning)] hover:bg-[var(--color-warning)] hover:text-[var(--color-bg-primary)] transition-colors"
+                  className="shrink-0 rounded border border-[var(--color-warning)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-warning)] hover:bg-[var(--color-warning)] hover:text-[var(--color-on-accent)] transition-colors"
                   title={
                     issue.acknowledgeKind === 'duplicate'
                       ? 'Acknowledge this duplicate section warning and stop flagging the save button'

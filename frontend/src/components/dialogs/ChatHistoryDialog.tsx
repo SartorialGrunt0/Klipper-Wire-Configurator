@@ -159,7 +159,7 @@ const ChatHistoryDialog: React.FC<ChatHistoryDialogProps> = ({
                     onClick={(e) => handleDelete(e, conversation.id)}
                     className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
                       confirmDeleteId === conversation.id
-                        ? 'bg-[var(--color-error)] text-[var(--color-bg-primary)]'
+                        ? 'bg-[var(--color-error)] text-[var(--color-on-accent)]'
                         : 'text-[var(--color-text-secondary)] opacity-0 group-hover:opacity-100 hover:text-[var(--color-error)]'
                     }`}
                     title="Delete conversation"

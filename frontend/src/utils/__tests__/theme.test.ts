@@ -3,6 +3,7 @@ import {
   applyTheme,
   cssVar,
   readTheme,
+  setTheme,
   DEFAULT_THEME,
   THEME_IDS,
   THEME_STORAGE_KEY,
@@ -27,7 +28,8 @@ function fakeDoc(): { documentElement: { dataset: Record<string, string> } } {
 describe('theme plumbing', () => {
   it('defaults to the only shipping theme', () => {
     expect(readTheme(memoryStorage())).toBe(DEFAULT_THEME);
-    expect(THEME_IDS).toEqual([DEFAULT_THEME]);
+    expect(THEME_IDS).toContain(DEFAULT_THEME);
+    expect(THEME_IDS).toContain('light');
   });
 
   it('reads a stored known theme', () => {
@@ -37,6 +39,7 @@ describe('theme plumbing', () => {
   it('an unknown stored id degrades to the default, never to none', () => {
     // A theme removed in a later build must not leave the app un-themed.
     expect(readTheme(memoryStorage({ [THEME_STORAGE_KEY]: 'retired-theme' }))).toBe(DEFAULT_THEME);
+    expect(readTheme(memoryStorage({ [THEME_STORAGE_KEY]: 'light' }))).toBe('light');
   });
 
   it('a throwing storage degrades to the default', () => {
@@ -50,6 +53,15 @@ describe('theme plumbing', () => {
     // Always set: a [data-theme] block added later must apply without a
     // code change telling us the default theme "wasn't set".
     expect((doc as unknown as ReturnType<typeof fakeDoc>).documentElement.dataset.theme).toBe('current');
+  });
+
+  it('setTheme persists the choice for the next boot', () => {
+    const storage = memoryStorage();
+    // Node environment: applyTheme is a no-op without a document; the
+    // persistence half is what the boot path reads back.
+    setTheme('light', storage);
+    expect(storage.getItem(THEME_STORAGE_KEY)).toBe('light');
+    expect(readTheme(storage)).toBe('light');
   });
 
   it('cssVar falls back when the document cannot answer', () => {

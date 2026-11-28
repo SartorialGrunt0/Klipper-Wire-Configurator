@@ -2,11 +2,11 @@
  * Theme selection plumbing — the structural half of color theming.
  *
  * The palettes live in `index.css`: `:root` IS the default theme
- * ("current"), which is why no CSS block keyed by the id exists — the
- * attribute is set unconditionally and simply matches nothing until a
- * second theme ships. Adding a theme = one `[data-theme='<id>']` token
- * block in index.css + the id added to THEME_IDS here. Nothing in the
- * components changes: they reference token names only.
+ * ("current"), so it needs no attribute-keyed block; every other theme
+ * (e.g. 'light') is one `[data-theme='<id>']` token block + an id in
+ * THEME_IDS below. The attribute is set unconditionally at boot. Nothing
+ * in the components changes between themes: they reference token names
+ * only (roles, identity hues, surfaces — never raw palette values).
  *
  * Storage follows the uiStore house convention (`kwc.ui.*` keys,
  * safeStorage, read-once-at-boot); the theme must not depend on the
@@ -14,11 +14,17 @@
  * printer host's.
  */
 
-export const THEME_IDS = ['current'] as const;
+export const THEME_IDS = ['current', 'light'] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
 
 export const THEME_STORAGE_KEY = 'kwc.ui.theme';
 export const DEFAULT_THEME: ThemeId = 'current';
+
+/** The label each theme shows in the settings menu (selection surface only). */
+export const THEME_LABELS: Record<ThemeId, string> = {
+  current: 'Dark',
+  light: 'Light',
+};
 
 function safeStorage(): Storage | null {
   try {
@@ -51,6 +57,18 @@ export function applyTheme(
   doc: Document | null = typeof document !== 'undefined' ? document : null,
 ): void {
   if (doc) doc.documentElement.dataset.theme = id;
+}
+
+/** User-facing switch: persist, then apply. A storage failure still
+ *  applies the theme for this session (the next boot just falls back to
+ *  the default) — theming must never hard-fail. */
+export function setTheme(id: ThemeId, storage: Storage | null = safeStorage()): void {
+  try {
+    storage?.setItem(THEME_STORAGE_KEY, id);
+  } catch {
+    // best-effort persistence
+  }
+  applyTheme(id);
 }
 
 /** Read a CSS custom property's computed value (for the few call sites

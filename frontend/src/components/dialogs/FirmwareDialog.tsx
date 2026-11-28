@@ -1432,7 +1432,7 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
   const flashStatusLabel = flashOutcomeLabel(panel.status, panel.commandResult);
   const flashStatusTone =
     flashStatusLabel === 'failed' ? 'text-[var(--color-danger-text)]'
-    : flashStatusLabel === 'succeeded' ? 'text-[var(--color-emerald-400)]'
+    : flashStatusLabel === 'succeeded' ? 'text-[var(--color-success-text)]'
     : flashStatusLabel === 'idle' ? 'text-[var(--color-text-secondary)]'
     : 'text-[var(--color-accent)]';
   const saveLabel = panel.status === 'saving' ? 'Saving...' : 'Save';
@@ -1486,7 +1486,7 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
               title="Flash checkout settings"
               className={`rounded p-1 transition-colors ${
                 showTargetSettings
-                  ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]'
+                  ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
                   : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)]'
               }`}
             >
@@ -1520,7 +1520,7 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
                   type="button"
                   onClick={() => void applyCheckoutSettings()}
                   disabled={anyPanelBusy}
-                  className="rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-bg-primary)] transition-colors hover:opacity-90 disabled:opacity-50"
+                  className="rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-accent)] transition-colors hover:opacity-90 disabled:opacity-50"
                 >
                   Save
                 </button>
@@ -1700,14 +1700,14 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
             <button
                 onClick={() => void openLoadDialog(activeTarget)}
                 disabled={actionBusy}
-                className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)] disabled:opacity-50"
+                className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] disabled:opacity-50"
               >
                 Load
               </button>
               <button
                 onClick={() => void handleSaveAction(activeTarget)}
                 disabled={actionBusy || !panel.flashState?.available}
-                className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)] disabled:opacity-50"
+                className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] disabled:opacity-50"
               >
                 {saveLabel}
               </button>
@@ -1911,7 +1911,7 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
                         </button>
                         <button
                           onClick={() => void handleDownload(activeTarget, artifact)}
-                          className="flex items-center gap-1.5 rounded-md bg-[var(--color-bg-tertiary)] px-3 py-1.5 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)]"
+                          className="flex items-center gap-1.5 rounded-md bg-[var(--color-bg-tertiary)] px-3 py-1.5 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]"
                         >
                           <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
                             <path d="M2 10v3a1 1 0 001 1h10a1 1 0 001-1v-3M8 11V2M5 5l3-3 3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
@@ -2010,7 +2010,7 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
                           type="button"
                           onClick={() => void handleLoadActiveConfig(profileDialog.target)}
                           disabled={profileDialog.loading}
-                          className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)] disabled:opacity-50"
+                          className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] disabled:opacity-50"
                         >
                           {profileDialog.loading ? 'Loading...' : 'Load Active Config'}
                         </button>
@@ -2056,7 +2056,7 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
                               type="button"
                               onClick={() => void handleLoadSavedProfile(profile.name)}
                               disabled={profileDialog.loading}
-                              className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)] disabled:opacity-50"
+                              className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] disabled:opacity-50"
                             >
                               {profileDialog.loading ? 'Loading...' : 'Load'}
                             </button>

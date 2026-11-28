@@ -216,7 +216,7 @@ export default function ApiAccessDialog({ onClose }: ApiAccessDialogProps) {
                 type="button"
                 onClick={() => void save()}
                 disabled={busy}
-                className={`px-3 rounded-lg font-medium bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:opacity-90 disabled:opacity-50 whitespace-nowrap transition-opacity ${CONTROL} ${BUTTON_BORDER_FIX}`}
+                className={`px-3 rounded-lg font-medium bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:opacity-90 disabled:opacity-50 whitespace-nowrap transition-opacity ${CONTROL} ${BUTTON_BORDER_FIX}`}
               >
                 {busy ? 'Saving…' : 'Save'}
               </button>
@@ -305,7 +305,7 @@ export default function ApiAccessDialog({ onClose }: ApiAccessDialogProps) {
                   <button
                     type="button"
                     onClick={() => copy(freshKey, 'new')}
-                    className={`px-3 rounded-lg font-medium bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:opacity-90 whitespace-nowrap transition-opacity ${CONTROL} ${BUTTON_BORDER_FIX}`}
+                    className={`px-3 rounded-lg font-medium bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:opacity-90 whitespace-nowrap transition-opacity ${CONTROL} ${BUTTON_BORDER_FIX}`}
                   >
                     {copiedId === 'new' ? 'Copied' : 'Copy'}
                   </button>
@@ -353,7 +353,7 @@ export default function ApiAccessDialog({ onClose }: ApiAccessDialogProps) {
                   <button
                     type="button"
                     onClick={() => void addKey()}
-                    className={`px-3 rounded-lg font-medium bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:opacity-90 whitespace-nowrap transition-opacity ${CONTROL} ${BUTTON_BORDER_FIX}`}
+                    className={`px-3 rounded-lg font-medium bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:opacity-90 whitespace-nowrap transition-opacity ${CONTROL} ${BUTTON_BORDER_FIX}`}
                   >
                     Create key
                   </button>
