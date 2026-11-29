@@ -218,7 +218,7 @@ const ChatInputBar: React.FC<ChatInputBarProps> = ({
       <div className={`flex items-center gap-2 ${compact ? 'px-3 py-2' : 'p-4 pt-2'}`}>
         <div className="relative flex-1 min-w-0">
           {mention && (
-            <div className="absolute bottom-full left-0 z-30 mb-1 max-h-56 w-full overflow-y-auto rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] py-1 shadow-2xl">
+            <div className="kl-pop absolute bottom-full left-0 z-30 mb-1 max-h-56 w-full overflow-y-auto rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] py-1 shadow-2xl" style={{ transformOrigin: 'bottom left' }}>
               {mention.items.map((source, index) => (
                 <button
                   key={`${source.kind}:${source.file}:${source.label}`}

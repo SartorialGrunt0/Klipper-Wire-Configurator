@@ -195,6 +195,12 @@ export default function App() {
   const [showMacroDesigner, setShowMacroDesigner] = useState(false);
   // Enter/exit motion for the two overlay mounts in the canvas shell.
   const addMenuMotion = useDialogMotion(showAddMenu);
+  // Inspector fold: the shell node rides the fold (width), the panel inside
+  // keeps its fixed w-96 so the content clips rather than squashing.
+  const inspectorMotion = useDialogMotion(
+    !showTextView && Boolean(selectedNodeId || selectedEdgeId),
+    { enterMs: MOTION.panelMs, exitMs: MOTION.panelMs },
+  );
   const macroDesignerMotion = useDialogMotion(showMacroDesigner);
   const dragHoverHardwareIdRef = useRef<string | null>(null);
 
@@ -1080,9 +1086,16 @@ export default function App() {
           )}
         </div>
 
-        {/* Settings Panel (right sidebar) — hidden when text view is active */}
-        {!showTextView && (selectedNodeId || selectedEdgeId) && (
-          <SettingsPanel />
+        {/* Settings Panel (right sidebar) — hidden when text view is active;
+            folds by width so the canvas resizes fluidly (same law as the dock) */}
+        {inspectorMotion.mounted && (
+          <div
+            className="kl-inspector shrink-0"
+            data-phase={inspectorMotion.phase}
+            style={inspectorMotion.vars}
+          >
+            <SettingsPanel />
+          </div>
         )}
       </div>
 

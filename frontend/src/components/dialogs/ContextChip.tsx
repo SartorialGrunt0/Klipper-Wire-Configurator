@@ -142,7 +142,8 @@ const ContextChip: React.FC<ContextChipProps> = ({ usage, toolCalls }) => {
       {open && (
         <div
           role="tooltip"
-          className="absolute bottom-full right-0 z-20 mb-1 min-w-[168px] rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] px-2 py-1.5 text-[10px] shadow-lg"
+          className="kl-pop absolute bottom-full right-0 z-20 mb-1 min-w-[168px] rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] px-2 py-1.5 text-[10px] shadow-lg"
+          style={{ transformOrigin: 'bottom right' }}
           data-testid="context-chip-panel"
         >
           {details.map((detail) => (

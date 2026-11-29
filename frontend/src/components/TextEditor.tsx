@@ -2214,7 +2214,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
 
         {/* Search / replace panel */}
         {showSearch && (
-          <div className="shrink-0 bg-[var(--color-bg-secondary)] border-b border-[var(--color-bg-tertiary)]">
+          <div className="kl-bar shrink-0 bg-[var(--color-bg-secondary)] border-b border-[var(--color-bg-tertiary)]">
             <div className="flex items-center gap-2 px-3 py-2">
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" className="shrink-0 text-[var(--color-text-secondary)]">
                 <circle cx="6.5" cy="6.5" r="4" stroke="currentColor" strokeWidth="1.5" />
@@ -2248,7 +2248,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
             </div>
 
             {showReplace && (
-              <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
+              <div className="kl-bar flex flex-wrap items-center gap-2 px-3 pb-2">
                 <input
                   type="text"
                   placeholder="Replace with…"

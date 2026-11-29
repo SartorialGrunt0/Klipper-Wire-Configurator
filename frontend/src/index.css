@@ -467,6 +467,37 @@ body {
     visibility 0s linear var(--kl-exit-ms, 110ms);
 }
 
+/* Graph inspector fold: width on the shell (same deliberate exception as
+   the dock; the fixed-width panel inside clips, never squashes). */
+.kl-inspector {
+  width: 24rem;
+  overflow: hidden;
+  transition: width var(--kl-enter-ms, 220ms) var(--kl-enter-ease, ease-out);
+}
+.kl-inspector[data-phase='entering'] {
+  width: 0;
+  transition: none;
+}
+.kl-inspector[data-phase='closing'] {
+  width: 0;
+  transition: width var(--kl-exit-ms, 220ms) var(--kl-exit-ease, ease-in);
+}
+/* Mounted bars (search bar, inline panels): one-shot slide-down. The layout
+   push is instant (height animation would be the worse lie); the fade makes
+   the push read as motion instead of a jump. */
+@keyframes kl-bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.kl-bar {
+  animation: kl-bar-in 130ms var(--kl-enter-ease, ease-out);
+}
 /* Surfacing elements (pills, badges appearing on a state change): one-shot
    pop so the eye catches a thing that wasn't there. */
 @keyframes kl-pop-in {
@@ -487,6 +518,8 @@ body {
   .kl-dialog,
   .kl-menu,
   .kl-pop,
+  .kl-bar,
+  .kl-inspector,
   .kl-dock,
   .kl-view {
     animation: none;

@@ -1546,7 +1546,9 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
 
       {/* Inline Settings Panel */}
       {showSettings && (
-        <ChatSettingsPanel standalone={false} {...settingsPanelProps} />
+        <div className="kl-bar">
+          <ChatSettingsPanel standalone={false} {...settingsPanelProps} />
+        </div>
       )}
 
       {/* Messages area */}
