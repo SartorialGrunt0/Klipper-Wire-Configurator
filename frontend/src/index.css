@@ -483,7 +483,15 @@ body {
 .kl-inspector {
   width: 24rem;
   overflow: hidden;
+  /* flex, not block: the panel inside stretches to full height as a flex
+     item. As a block child it would stop at its content's bottom and the
+     shell's remaining strip would show bare app background. */
+  display: flex;
   transition: width var(--kl-enter-ms, 220ms) var(--kl-enter-ease, ease-out);
+}
+/* Fixed-width panel must not shrink with the folding shell — it clips. */
+.kl-inspector > * {
+  flex: none;
 }
 .kl-inspector[data-phase='entering'] {
   width: 0;
