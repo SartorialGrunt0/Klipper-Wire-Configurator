@@ -1892,7 +1892,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       {contextMenu && contextMenuMotion.mounted && (
         <div
           className="kl-menu fixed z-50 bg-[var(--color-bg-secondary)] border border-[var(--color-bg-tertiary)] rounded-lg shadow-xl py-1 min-w-[140px]"
-          style={{ left: contextMenu.x, top: contextMenu.y }}
+          style={{ left: contextMenu.x, top: contextMenu.y, ...contextMenuMotion.vars }}
           data-phase={contextMenuMotion.phase}
           onClick={(e) => e.stopPropagation()}
         >

@@ -416,6 +416,12 @@ body {
 /* Menus grow out of the corner they were opened from; exit is fade-only
    (a menu vanishing is correct; scaling away reads sluggish). */
 .kl-menu {
+  /* Own tempo declared on the consumer itself: an ancestor that publishes
+     --kl-* tokens (a fold shell, a view layer) can no longer leak its
+     duration into an inherited-var-only descendant. Hook-published inline
+     vars still override. */
+  --kl-enter-ms: 130ms;
+  --kl-exit-ms: 110ms;
   transform-origin: top left;
   opacity: 1;
   transition:
@@ -453,18 +459,23 @@ body {
    viewport/zoom preservation law — only paint/interaction flip). Hiding
    lands visibility behind the opacity fade; showing lifts it instantly. */
 .kl-view {
+  /* Dedicated token names: a full-screen view layer must never publish the
+     generic duration vars — descendants (context menus, pills) would read
+     220ms through inheritance instead of their own tempo. */
+  --kl-view-ms: 220ms;
+  --kl-view-exit-ms: 220ms;
   opacity: 1;
   visibility: visible;
   transition:
-    opacity var(--kl-enter-ms, 220ms) var(--kl-enter-ease, ease-out),
+    opacity var(--kl-view-ms, 220ms) var(--kl-enter-ease, ease-out),
     visibility 0s linear 0s;
 }
 .kl-view[data-hidden='true'] {
   opacity: 0;
   visibility: hidden;
   transition:
-    opacity var(--kl-exit-ms, 110ms) var(--kl-exit-ease, ease-in),
-    visibility 0s linear var(--kl-exit-ms, 110ms);
+    opacity var(--kl-view-exit-ms, 220ms) var(--kl-exit-ease, ease-in),
+    visibility 0s linear var(--kl-view-exit-ms, 220ms);
 }
 
 /* Graph inspector fold: width on the shell (same deliberate exception as
@@ -511,6 +522,7 @@ body {
   }
 }
 .kl-pop {
+  --kl-enter-ms: 160ms;
   animation: kl-pop-in var(--kl-enter-ms, 160ms) var(--kl-enter-ease, ease-out);
 }
 @media (prefers-reduced-motion: reduce) {

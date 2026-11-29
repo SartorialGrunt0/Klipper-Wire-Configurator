@@ -57,7 +57,7 @@ import {
 } from './utils/layoutPersistence';
 import { useMacroDesignerStore } from './stores/macroDesignerStore';
 import { useDialogMotion } from './hooks/useDialogMotion';
-import { MOTION, motionVars } from './utils/motion';
+import { MOTION } from './utils/motion';
 import type { CSSProperties } from 'react';
 
 function getSectionValidationKey(configFile: string | undefined, sectionHeader: string): string {
@@ -190,7 +190,7 @@ export default function App() {
   const [showTextView, setShowTextView] = useState(false);
   // View swap is a cross-fade between two absolutely-stacked layers; both
   // stay mounted, exactly as the hidden-class swap did (viewport law, below).
-  const viewMotionVars = motionVars(MOTION.panelMs, MOTION.panelMs) as CSSProperties;
+  const viewMotionVars = { '--kl-view-ms': `${MOTION.panelMs}ms`, '--kl-view-exit-ms': `${MOTION.panelMs}ms` } as CSSProperties;
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [showMacroDesigner, setShowMacroDesigner] = useState(false);
   // Enter/exit motion for the two overlay mounts in the canvas shell.
