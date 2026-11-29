@@ -505,7 +505,7 @@ export default function Toolbar({
         ref={settingsButtonRef}
         type="button"
         onClick={toggleVisibilityMenu}
-        aria-label="Customize top bar"
+        aria-label="Settings"
         aria-haspopup="dialog"
         aria-expanded={showVisibilityMenu}
         className={`flex items-center justify-center p-1.5 rounded-md transition-colors ${
@@ -527,54 +527,77 @@ export default function Toolbar({
           style={{ top: visibilityMenuPosition.top, left: visibilityMenuPosition.left, ...visibilityMenuMotion.vars }}
           data-phase={visibilityMenuMotion.phase}
         >
-          <div className="flex items-start justify-between gap-3 px-3 py-2 border-b border-[var(--color-bg-tertiary)]">
-            <div>
-              <p className="text-xs font-semibold text-[var(--color-text-primary)]">Top bar items</p>
-              <p className="text-[11px] text-[var(--color-text-secondary)] mt-0.5">
-                Uncheck buttons you want to hide.
-              </p>
-            </div>
-            {hasHiddenItems && (
-              <button
-                type="button"
-                onClick={resetHiddenItems}
-                className="text-[11px] px-2 py-1 rounded bg-[var(--color-bg-primary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors"
-              >
-                Reset
-              </button>
-            )}
+          <div className="px-3 py-2 border-b border-[var(--color-bg-tertiary)]">
+            <p className="text-xs font-semibold text-[var(--color-text-primary)]">Settings</p>
           </div>
 
-          <div className="p-2 space-y-1">
-            {toolbarVisibilityOptions.map((item) => {
-              const isVisible = !hiddenItems[item.id];
-
-              return (
-                <label
-                  key={item.id}
-                  className="flex items-center justify-between gap-3 px-2 py-1.5 rounded-lg cursor-pointer hover:bg-[var(--color-bg-primary)] transition-colors"
+          {/* Appearance: color theme + top bar item visibility (theme: utils/theme.ts + index.css) */}
+          <div className="p-2">
+            <p className="px-2 pt-1 text-[11px] font-semibold text-[var(--color-text-secondary)] uppercase tracking-wide">
+              Appearance
+            </p>
+            <div className="flex gap-1 px-1 pt-1">
+              {(Object.keys(THEME_LABELS) as ThemeId[]).map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={theme === id}
+                  onClick={() => { setTheme(id); setThemeState(id); }}
+                  className={`flex-1 px-2 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                    theme === id
+                      ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
+                      : 'border border-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-primary)] hover:text-[var(--color-text-primary)]'
+                  }`}
                 >
-                  <span className="text-xs text-[var(--color-text-primary)]">{item.label}</span>
-                  <span
-                    className={`flex h-4 w-4 items-center justify-center rounded border transition-colors ${
-                      isVisible
-                        ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-on-accent)]'
-                        : 'border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] text-transparent'
-                    }`}
+                  {THEME_LABELS[id]}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center justify-between gap-2 px-2 pt-2">
+              <p className="text-[11px] font-semibold text-[var(--color-text-secondary)] uppercase tracking-wide">
+                Top bar items
+              </p>
+              {hasHiddenItems && (
+                <button
+                  type="button"
+                  onClick={resetHiddenItems}
+                  className="text-[11px] px-2 py-1 rounded bg-[var(--color-bg-primary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+            <div className="mt-1 space-y-1">
+              {toolbarVisibilityOptions.map((item) => {
+                const isVisible = !hiddenItems[item.id];
+
+                return (
+                  <label
+                    key={item.id}
+                    className="flex items-center justify-between gap-3 px-2 py-1.5 rounded-lg cursor-pointer hover:bg-[var(--color-bg-primary)] transition-colors"
                   >
-                    <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-                      <path d="M2 5.25L4.1 7.35 8 3.45" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  </span>
-                  <input
-                    type="checkbox"
-                    className="sr-only"
-                    checked={isVisible}
-                    onChange={() => toggleToolbarItem(item.id)}
-                  />
-                </label>
-              );
-            })}
+                    <span className="text-xs text-[var(--color-text-primary)]">{item.label}</span>
+                    <span
+                      className={`flex h-4 w-4 items-center justify-center rounded border transition-colors ${
+                        isVisible
+                          ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-on-accent)]'
+                          : 'border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] text-transparent'
+                      }`}
+                    >
+                      <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                        <path d="M2 5.25L4.1 7.35 8 3.45" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    </span>
+                    <input
+                      type="checkbox"
+                      className="sr-only"
+                      checked={isVisible}
+                      onChange={() => toggleToolbarItem(item.id)}
+                    />
+                  </label>
+                );
+              })}
+            </div>
           </div>
 
           {/* Validation display settings */}
@@ -657,30 +680,6 @@ export default function Toolbar({
             )}
           </div>
 
-          {/* Appearance: color theme (see utils/theme.ts + index.css) */}
-          <div className="border-t border-[var(--color-bg-tertiary)] p-2">
-            <p className="px-2 pt-1 text-[11px] font-semibold text-[var(--color-text-secondary)] uppercase tracking-wide">
-              Appearance
-            </p>
-            <div className="flex gap-1 px-1 pt-1">
-              {(Object.keys(THEME_LABELS) as ThemeId[]).map((id) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={theme === id}
-                  onClick={() => { setTheme(id); setThemeState(id); }}
-                  className={`flex-1 px-2 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                    theme === id
-                      ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
-                      : 'border border-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-primary)] hover:text-[var(--color-text-primary)]'
-                  }`}
-                >
-                  {THEME_LABELS[id]}
-                </button>
-              ))}
-            </div>
-          </div>
-
           {/* Security (feature/security-work): server-side API tokens */}
           <div className="border-t border-[var(--color-bg-tertiary)] p-2">
             <p className="px-2 pt-1 text-[11px] font-semibold text-[var(--color-text-secondary)] uppercase tracking-wide">
@@ -696,10 +695,6 @@ export default function Toolbar({
             >
               Manage Keys…
             </button>
-          </div>
-
-          <div className="px-3 py-2 border-t border-[var(--color-bg-tertiary)] text-[11px] text-[var(--color-text-secondary)]">
-            Text view and the settings button stay visible so this menu is always reachable.
           </div>
         </div>
       )}
