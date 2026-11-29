@@ -2046,9 +2046,12 @@ function HardwareOverviewPanel({
   // SBC without MCU mode can only receive comm lines — no sub-components
   const canAddSubComponents = !isSbc || isMcu;
 
-  // Add pickers fold in/out vertically instead of snap-expanding (kl-fold-v).
-  const subPickerMotion = useDialogMotion(addingType === 'sub');
-  const featurePickerMotion = useDialogMotion(addingType === 'feature');
+  // Add pickers share ONE fold shell (kl-fold-v): folding happens only
+  // against the closed state. Switching sub<->feature while unfolded is a
+  // plain content swap — two racing folds read as a weird tab-slide.
+  const adderMotion = useDialogMotion(addingType !== null);
+  const lastAdderType = useRef<'sub' | 'feature'>('sub');
+  if (addingType) lastAdderType.current = addingType;
 
   const handleRenameSubmit = () => {
     if (renameValue.trim() && renameValue.trim() !== hwData.label) {
@@ -2222,10 +2225,11 @@ function HardwareOverviewPanel({
             </button>
           </div>
 
-          {/* Sub-Component picker */}
-          {subPickerMotion.mounted && (
-            <div className="kl-fold-v" data-phase={subPickerMotion.phase} style={subPickerMotion.vars}>
+          {/* Add pickers: one fold shell; sub<->feature swap in place. */}
+          {adderMotion.mounted && (
+            <div className="kl-fold-v" data-phase={adderMotion.phase} style={adderMotion.vars}>
               <div>
+                {(addingType ?? lastAdderType.current) === 'sub' ? (
                 <div className="border border-[var(--color-bg-tertiary)] rounded-lg p-3 space-y-3">
               {subComponentQuick.map((group) => (
                 <div key={group.group}>
@@ -2245,15 +2249,8 @@ function HardwareOverviewPanel({
                   </div>
                 </div>
               ))}
-              </div>
-            </div>
-            </div>
-          )}
-
-          {/* Feature picker */}
-          {featurePickerMotion.mounted && (
-            <div className="kl-fold-v" data-phase={featurePickerMotion.phase} style={featurePickerMotion.vars}>
-              <div>
+                </div>
+                ) : (
                 <div className="border border-[var(--color-bg-tertiary)] rounded-lg p-3 space-y-3">
               {FEATURE_QUICK.map((group) => (
                 <div key={group.group}>
@@ -2283,8 +2280,9 @@ function HardwareOverviewPanel({
                   </div>
                 </div>
               ))}
+                </div>
+                )}
               </div>
-            </div>
             </div>
           )}
         </div>
