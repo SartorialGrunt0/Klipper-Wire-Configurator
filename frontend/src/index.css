@@ -493,6 +493,29 @@ body {
   width: 0;
   transition: width var(--kl-exit-ms, 220ms) var(--kl-fold-ease, cubic-bezier(0.4, 0, 0.2, 1));
 }
+
+/* In-panel picker fold: the width fold turned 90 degrees. fr-interpolation
+   on grid-template-rows animates an unknown-height list without measuring;
+   the content child clips, never squashes (min-height:0 unlocks the
+   min-content floor). Same phase convention as .kl-inspector: entering
+   pins the start frame, open animates. */
+.kl-fold-v {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--kl-enter-ms, 160ms) var(--kl-fold-ease, cubic-bezier(0.4, 0, 0.2, 1));
+}
+.kl-fold-v[data-phase='entering'] {
+  grid-template-rows: 0fr;
+  transition: none;
+}
+.kl-fold-v[data-phase='closing'] {
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--kl-exit-ms, 110ms) var(--kl-fold-ease, cubic-bezier(0.4, 0, 0.2, 1));
+}
+.kl-fold-v > * {
+  overflow: hidden;
+  min-height: 0;
+}
 /* Mounted bars (search bar, inline panels): one-shot slide-down. The layout
    push is instant (height animation would be the worse lie); the fade makes
    the push read as motion instead of a jump. */
@@ -533,6 +556,7 @@ body {
   .kl-bar,
   .kl-inspector,
   .kl-dock,
+  .kl-fold-v,
   .kl-view {
     animation: none;
     transition: none;

@@ -2046,6 +2046,10 @@ function HardwareOverviewPanel({
   // SBC without MCU mode can only receive comm lines — no sub-components
   const canAddSubComponents = !isSbc || isMcu;
 
+  // Add pickers fold in/out vertically instead of snap-expanding (kl-fold-v).
+  const subPickerMotion = useDialogMotion(addingType === 'sub');
+  const featurePickerMotion = useDialogMotion(addingType === 'feature');
+
   const handleRenameSubmit = () => {
     if (renameValue.trim() && renameValue.trim() !== hwData.label) {
       onRename(renameValue.trim());
@@ -2219,8 +2223,10 @@ function HardwareOverviewPanel({
           </div>
 
           {/* Sub-Component picker */}
-          {addingType === 'sub' && (
-            <div className="border border-[var(--color-bg-tertiary)] rounded-lg p-3 space-y-3">
+          {subPickerMotion.mounted && (
+            <div className="kl-fold-v" data-phase={subPickerMotion.phase} style={subPickerMotion.vars}>
+              <div>
+                <div className="border border-[var(--color-bg-tertiary)] rounded-lg p-3 space-y-3">
               {subComponentQuick.map((group) => (
                 <div key={group.group}>
                   <h4 className="text-[10px] font-semibold text-[var(--color-text-secondary)] uppercase tracking-wider mb-1">
@@ -2239,12 +2245,16 @@ function HardwareOverviewPanel({
                   </div>
                 </div>
               ))}
+              </div>
+            </div>
             </div>
           )}
 
           {/* Feature picker */}
-          {addingType === 'feature' && (
-            <div className="border border-[var(--color-bg-tertiary)] rounded-lg p-3 space-y-3">
+          {featurePickerMotion.mounted && (
+            <div className="kl-fold-v" data-phase={featurePickerMotion.phase} style={featurePickerMotion.vars}>
+              <div>
+                <div className="border border-[var(--color-bg-tertiary)] rounded-lg p-3 space-y-3">
               {FEATURE_QUICK.map((group) => (
                 <div key={group.group}>
                   <h4 className="text-[10px] font-semibold text-[var(--color-text-secondary)] uppercase tracking-wider mb-1">
@@ -2273,6 +2283,8 @@ function HardwareOverviewPanel({
                   </div>
                 </div>
               ))}
+              </div>
+            </div>
             </div>
           )}
         </div>
