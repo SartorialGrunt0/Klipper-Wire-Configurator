@@ -199,7 +199,7 @@ export default function App() {
   // keeps its fixed w-96 so the content clips rather than squashing.
   const inspectorMotion = useDialogMotion(
     !showTextView && Boolean(selectedNodeId || selectedEdgeId),
-    { enterMs: MOTION.panelMs, exitMs: MOTION.panelMs },
+    { enterMs: MOTION.panelMs, exitMs: MOTION.panelExitMs },
   );
   const macroDesignerMotion = useDialogMotion(showMacroDesigner);
   const dragHoverHardwareIdRef = useRef<string | null>(null);

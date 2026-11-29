@@ -108,7 +108,7 @@ function ConfigTree({
   // collapses, and the fixed-w-64 content inside clips instead of squashing.
   const motion = useDialogMotion(!collapsed, {
     enterMs: MOTION.panelMs,
-    exitMs: MOTION.panelMs,
+    exitMs: MOTION.panelExitMs,
   });
   if (!motion.mounted) {
     return null;

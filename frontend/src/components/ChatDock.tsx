@@ -33,7 +33,7 @@ function ChatDock({ collapsed, configured, onRegisterHost }: ChatDockProps) {
   // width visibly collapses, but host registration stays keyed on
   // showPanel — the portal detaches at the START of the fold, exactly
   // like today's snap (a stale-host law, not motion's to bend).
-  const motion = useDialogMotion(showPanel, { enterMs: MOTION.panelMs, exitMs: MOTION.panelMs });
+  const motion = useDialogMotion(showPanel, { enterMs: MOTION.panelMs, exitMs: MOTION.panelExitMs });
 
   // Publish the host element the chat shell portals into, and un-publish it
   // the moment the column goes away (folding, view switch, unmount). A stale

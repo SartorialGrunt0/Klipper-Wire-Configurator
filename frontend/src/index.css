@@ -446,7 +446,7 @@ body {
 .kl-dock[data-phase='closing'] {
   border-left-color: transparent;
   transition:
-    width var(--kl-exit-ms, 220ms) var(--kl-exit-ease, ease-in),
+    width var(--kl-exit-ms, 220ms) var(--kl-fold-ease, cubic-bezier(0.4, 0, 0.2, 1)),
     border-color var(--kl-exit-ms, 220ms) var(--kl-exit-ease, ease-in);
 }
 /* Graph/text swap: two absolutely-stacked layers, both mounted (the graph
@@ -480,7 +480,7 @@ body {
 }
 .kl-inspector[data-phase='closing'] {
   width: 0;
-  transition: width var(--kl-exit-ms, 220ms) var(--kl-exit-ease, ease-in);
+  transition: width var(--kl-exit-ms, 220ms) var(--kl-fold-ease, cubic-bezier(0.4, 0, 0.2, 1));
 }
 /* Mounted bars (search bar, inline panels): one-shot slide-down. The layout
    push is instant (height animation would be the worse lie); the fade makes
