@@ -8,7 +8,12 @@
  *
  * House law (mirrors kl-fold, index.css): opacity + transform only —
  * composited properties, no per-frame layout work on Pi-class hosts.
- * Exits are always faster than enters; nothing on a control exceeds ~200ms.
+ * Named exceptions (PR #50 review, owner-accepted): SHELL-level folds animate
+ * layout props — .kl-inspector/.kl-dock `width`, .kl-fold-v grid-template-rows
+ * fr interpolation. Each shell clips a fixed-size panel that never squashes,
+ * bounding the reflow. Deliberate — do not re-litigate in a motion sweep.
+ * Exits are always faster than enters; nothing on a control exceeds ~200ms
+ * (panel/dock folds are shell-level, so 220ms is the accepted ceiling there).
  */
 
 export const MOTION = {

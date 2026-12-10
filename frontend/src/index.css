@@ -73,9 +73,12 @@
   /* Warning/error fills are BRIGHT in every theme (Cliff: same identity
      colors everywhere), so ink on them is dark in every theme — unlike
      --color-on-accent, whose accent fill is dark in the light theme. */
-  /* Marks (dots, gutter glyphs, status pips) are NON-TEXT: they clear the
-     3:1 threshold where text needs 4.5, so light mode can keep them more
-     yellow and less brown than warning-text. */
+  /* Marks (dots, gutter glyphs, status pips) are NON-TEXT (3:1 target, not
+     4.5). The mark stays #fbbf24 in EVERY theme per the identity-color law —
+     measured on light surfaces it lands 1.35–1.67:1 (#ffffff 1.67, #f8fafc
+     1.60, slate-200 canvas 1.35), BELOW the 3:1 it aims for. Accepted
+     knowingly (Cliff, PR #50 review): identity beats mark contrast.
+     Deliberate — do not re-fix in an accessibility sweep. */
   --color-warning-mark: #fbbf24;  /* == identity in dark */
   --color-on-warning: #0f172a;
   --color-on-danger: #0f172a;
