@@ -1863,8 +1863,7 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
           y={ry}
           width={Math.max(1, w)}
           height={Math.max(1, h)}
-          fill="rgba(248, 113, 113, 0.18)"
-          stroke={selectedZoneId === zone.id ? 'rgba(248, 113, 113, 1)' : 'rgba(248, 113, 113, 0.9)'}
+          style={{ fill: 'var(--color-sim-nogo-fill)', stroke: selectedZoneId === zone.id ? 'var(--color-sim-nogo-selected)' : 'var(--color-sim-nogo)' }}
           strokeWidth={selectedZoneId === zone.id ? '0.9' : '0.5'}
           className="cursor-move"
           onContextMenu={(event) => handleCanvasContextMenu(event, 'zone', zone.id)}
@@ -1882,7 +1881,7 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
               y={svgPos.y - handleSize}
               width={handleSize * 2}
               height={handleSize * 2}
-              fill="rgba(248, 113, 113, 0.95)"
+              style={{ fill: 'var(--color-sim-nogo-dot)' }}
               stroke="white"
               strokeWidth="0.2"
               className="cursor-nwse-resize"
@@ -1908,11 +1907,10 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
           cx={d.x}
           cy={d.y}
           r={dotR}
-          fill="rgba(52,211,153,0.95)"
-          stroke={isDockSelected ? 'rgba(250,204,21,0.95)' : 'white'}
+          style={{ fill: 'var(--color-sim-dock)', stroke: isDockSelected ? 'var(--color-sim-selection)' : 'white' }}
           strokeWidth={isDockSelected ? '0.8' : '0.3'}
         />
-        <text x={d.x + dotR + 1} y={d.y + 1} fill="rgba(52,211,153,0.95)" fontSize={Math.max(3, dotR * 1.2)}>
+        <text x={d.x + dotR + 1} y={d.y + 1} style={{ fill: 'var(--color-sim-dock)' }} fontSize={Math.max(3, dotR * 1.2)}>
           Dock ({formatNumber(dockPosition.x)}, {formatNumber(dockPosition.y)})
         </text>
       </g>
@@ -2075,7 +2073,7 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
           </aside>
 
           {/* ==================== CENTER: BUILD VOLUME ==================== */}
-          <main className="flex min-h-0 min-w-0 flex-col bg-[linear-gradient(180deg,rgba(15,23,42,0.96),rgba(15,23,42,0.82))]">
+          <main className="flex min-h-0 min-w-0 flex-col bg-[linear-gradient(180deg,var(--color-sim-col-top),var(--color-sim-col-bottom))]">
             <div className="flex flex-shrink-0 items-center justify-between border-b border-[var(--color-bg-tertiary)] px-4 py-2">
               <div>
                 <div className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--color-text-secondary)]">Build volume <span className="ml-2 font-normal normal-case tracking-normal opacity-70">Grid: 1mm</span></div>
@@ -2108,7 +2106,7 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
 
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
               <div className="mx-4 mt-3 flex flex-shrink-0 gap-3">
-                <div className="flex-1 rounded-lg border border-[var(--color-bg-tertiary)] bg-[rgba(15,23,42,0.72)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)]">
+                <div className="flex-1 rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-sim-panel)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)]">
                   <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.16em]">Legend</div>
                   <div className="flex flex-wrap gap-x-4 gap-y-1">
                     <div className="flex items-center gap-1"><span className="inline-block h-2 w-3 border border-[var(--color-canvas-buildplate)] bg-[var(--color-canvas-buildplate)]/15" /> Build plate</div>
@@ -2119,7 +2117,7 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
                     <div className="flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-full bg-[var(--color-canvas-dock)]" /> Dock</div>
                   </div>
                 </div>
-                <div className="min-w-[360px] basis-[24rem] flex-shrink-0 rounded-lg border border-[var(--color-bg-tertiary)] bg-[rgba(15,23,42,0.72)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)]">
+                <div className="min-w-[360px] basis-[24rem] flex-shrink-0 rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-sim-panel)] px-3 py-2 text-[10px] text-[var(--color-text-secondary)]">
                   <div className="mb-1 flex items-center justify-between gap-3">
                     <div className="text-[10px] font-semibold uppercase tracking-[0.16em]">Machine state</div>
                     <div className="flex items-center gap-2">
@@ -2179,7 +2177,7 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
               </div>
 
               {/* SVG Grid */}
-              <div className="relative m-4 mt-2 min-h-[16rem] flex-1 overflow-hidden border border-[var(--color-bg-tertiary)] bg-[linear-gradient(180deg,rgba(15,23,42,0.9),rgba(30,41,59,0.95))]">
+              <div className="relative m-4 mt-2 min-h-[16rem] flex-1 overflow-hidden border border-[var(--color-bg-tertiary)] bg-[linear-gradient(180deg,var(--color-sim-view-top),var(--color-sim-view-bottom))]">
                 <svg
                   ref={svgRef}
                   viewBox={viewBox}
@@ -2191,13 +2189,13 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
                 >
                   <defs>
                     <pattern id="grid-1mm" width="1" height="1" patternUnits="userSpaceOnUse">
-                      <path d="M 1 0 L 0 0 0 1" fill="none" stroke="rgba(148,163,184,0.07)" strokeWidth="0.15" />
+                      <path d="M 1 0 L 0 0 0 1" fill="none" style={{ stroke: 'var(--color-sim-grid-fine)' }} strokeWidth="0.15" />
                     </pattern>
                     <pattern id="grid-10mm" width="10" height="10" patternUnits="userSpaceOnUse">
-                      <path d="M 10 0 L 0 0 0 10" fill="none" stroke="rgba(148,163,184,0.2)" strokeWidth="0.25" />
+                      <path d="M 10 0 L 0 0 0 10" fill="none" style={{ stroke: 'var(--color-sim-grid-major)' }} strokeWidth="0.25" />
                     </pattern>
                     <marker id="toolhead-dir-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="4.8" markerHeight="4.8" orient="auto">
-                      <path d="M 0 0 L 8 4 L 0 8 z" fill="rgba(34,197,94,0.95)" />
+                      <path d="M 0 0 L 8 4 L 0 8 z" style={{ fill: 'var(--color-sim-path)' }} />
                     </marker>
                   </defs>
 
@@ -2210,14 +2208,13 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
                     (() => {
                       const center = toSvg(machineProfile.centerX, machineProfile.centerY);
                       return (
-                        <circle cx={center.x} cy={center.y} r={machineProfile.radius} fill="rgba(56,189,248,0.03)" stroke="rgba(100,160,200,0.4)" strokeWidth="0.5" strokeDasharray="2 1" />
+                        <circle cx={center.x} cy={center.y} r={machineProfile.radius} style={{ fill: 'var(--color-sim-plate-wash)', stroke: 'var(--color-sim-machine)' }} strokeWidth="0.5" strokeDasharray="2 1" />
                       );
                     })()
                   ) : moveCorners && (
                     <polygon
                       points={moveCorners.map(c => `${c.x},${c.y}`).join(' ')}
-                      fill="rgba(100,160,200,0.04)"
-                      stroke="rgba(100,160,200,0.4)"
+                      style={{ fill: 'var(--color-sim-machine-fill)', stroke: 'var(--color-sim-machine)' }}
                       strokeWidth="0.5"
                       strokeDasharray="2 1"
                     />
@@ -2228,14 +2225,13 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
                     (() => {
                       const center = toSvg(machineProfile.centerX, machineProfile.centerY);
                       return (
-                        <circle cx={center.x} cy={center.y} r={machineProfile.radius} fill="rgba(56,189,248,0.06)" stroke="rgba(56,189,248,0.75)" strokeWidth="0.5" />
+                        <circle cx={center.x} cy={center.y} r={machineProfile.radius} style={{ fill: 'var(--color-sim-plate-wash)', stroke: 'var(--color-sim-plate)' }} strokeWidth="0.5" />
                       );
                     })()
                   ) : buildCorners && (
                     <polygon
                       points={buildCorners.map(c => `${c.x},${c.y}`).join(' ')}
-                      fill="rgba(56,189,248,0.06)"
-                      stroke="rgba(56,189,248,0.75)"
+                      style={{ fill: 'var(--color-sim-plate-wash)', stroke: 'var(--color-sim-plate)' }}
                       strokeWidth="0.5"
                     />
                   )}
@@ -2250,7 +2246,7 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
                       y1={movementTraceSvg.from.y}
                       x2={movementTraceSvg.to.x}
                       y2={movementTraceSvg.to.y}
-                      stroke="rgba(34,197,94,0.95)"
+                      style={{ stroke: 'var(--color-sim-path)' }}
                       strokeWidth="0.7"
                       strokeDasharray="2 1"
                     />
@@ -2262,8 +2258,8 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
                   {/* Active probe point */}
                   {probePoint && (
                     <g>
-                      <circle cx={probePoint.x} cy={probePoint.y} r={Math.max(1, toolheadSize * 0.4)} fill="rgba(251,191,36,0.95)" />
-                      <text x={probePoint.x + toolheadSize * 0.6} y={probePoint.y - toolheadSize * 0.6} fill="rgba(251,191,36,0.95)" fontSize={lblSize * 0.8}>Probe point</text>
+                      <circle cx={probePoint.x} cy={probePoint.y} r={Math.max(1, toolheadSize * 0.4)} style={{ fill: 'var(--color-sim-probe)' }} />
+                      <text x={probePoint.x + toolheadSize * 0.6} y={probePoint.y - toolheadSize * 0.6} style={{ fill: 'var(--color-sim-probe)' }} fontSize={lblSize * 0.8}>Probe point</text>
                     </g>
                   )}
 
@@ -2275,7 +2271,7 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
                         y={toolheadSvg.y - toolheadSize}
                         width={toolheadSize * 2}
                         height={toolheadSize * 2}
-                        fill="rgba(56,189,248,0.92)"
+                        style={{ fill: 'var(--color-sim-toolhead)' }}
                         stroke="white"
                         strokeWidth="0.3"
                       />
@@ -2288,8 +2284,7 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
                       cx={probeMarker.x}
                       cy={probeMarker.y}
                       r={Math.max(1, toolheadSize * 0.38)}
-                      fill="rgba(251,146,60,0.98)"
-                      stroke="rgba(255,255,255,0.9)"
+                      style={{ fill: 'var(--color-sim-heat)', stroke: 'white' }}
                       strokeWidth="0.2"
                     />
                   )}
@@ -2303,7 +2298,7 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
                           y1={toolheadSvg.y}
                           x2={toolheadSvg.x + (movementDirection.dx > 0 ? directionArrowLength : -directionArrowLength)}
                           y2={toolheadSvg.y}
-                          stroke="rgba(34,197,94,0.95)"
+                          style={{ stroke: 'var(--color-sim-path)' }}
                           strokeWidth="0.8"
                           markerEnd="url(#toolhead-dir-arrow)"
                         />
@@ -2314,7 +2309,7 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
                           y1={toolheadSvg.y}
                           x2={toolheadSvg.x}
                           y2={toolheadSvg.y + (movementDirection.dy > 0 ? -directionArrowLength : directionArrowLength)}
-                          stroke="rgba(34,197,94,0.95)"
+                          style={{ stroke: 'var(--color-sim-path)' }}
                           strokeWidth="0.8"
                           markerEnd="url(#toolhead-dir-arrow)"
                         />
@@ -2335,10 +2330,10 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
                   )}
 
                   {/* Axis labels */}
-                  <text x={viewBounds.svgX + lblPad} y={viewBounds.svgY + lblSize + lblPad} fill="rgba(241,245,249,0.7)" fontSize={lblSize}>{labels.tl}</text>
-                  <text x={viewBounds.svgX + viewBounds.svgW - lblPad} y={viewBounds.svgY + lblSize + lblPad} fill="rgba(241,245,249,0.7)" fontSize={lblSize} textAnchor="end">{labels.tr}</text>
-                  <text x={viewBounds.svgX + lblPad} y={viewBounds.svgY + viewBounds.svgH - lblPad} fill="rgba(241,245,249,0.7)" fontSize={lblSize}>{labels.bl}</text>
-                  <text x={viewBounds.svgX + viewBounds.svgW - lblPad} y={viewBounds.svgY + viewBounds.svgH - lblPad} fill="rgba(241,245,249,0.7)" fontSize={lblSize} textAnchor="end">{labels.br}</text>
+                  <text x={viewBounds.svgX + lblPad} y={viewBounds.svgY + lblSize + lblPad} style={{ fill: 'var(--color-sim-ink)' }} fontSize={lblSize}>{labels.tl}</text>
+                  <text x={viewBounds.svgX + viewBounds.svgW - lblPad} y={viewBounds.svgY + lblSize + lblPad} style={{ fill: 'var(--color-sim-ink)' }} fontSize={lblSize} textAnchor="end">{labels.tr}</text>
+                  <text x={viewBounds.svgX + lblPad} y={viewBounds.svgY + viewBounds.svgH - lblPad} style={{ fill: 'var(--color-sim-ink)' }} fontSize={lblSize}>{labels.bl}</text>
+                  <text x={viewBounds.svgX + viewBounds.svgW - lblPad} y={viewBounds.svgY + viewBounds.svgH - lblPad} style={{ fill: 'var(--color-sim-ink)' }} fontSize={lblSize} textAnchor="end">{labels.br}</text>
                 </svg>
 
               </div>

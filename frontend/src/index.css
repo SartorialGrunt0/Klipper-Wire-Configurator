@@ -97,6 +97,33 @@
   --color-canvas-travel: var(--color-gray-400);
   --color-canvas-probe: var(--color-orange-400);
   --color-canvas-dock: var(--color-emerald-400);
+
+  /* MacroDesigner simulation column — plot surface, grid, and marks.
+     Dark bytes are the verbatim pre-theme literals (macroSimTheme.test.ts
+     pins them); the light block mirrors the graph canvas — light plate
+     under darker ink, strokes stepped down to clear 3:1. */
+  --color-sim-col-top: rgba(15,23,42,0.96);
+  --color-sim-col-bottom: rgba(15,23,42,0.82);
+  --color-sim-view-top: rgba(15,23,42,0.9);
+  --color-sim-view-bottom: rgba(30,41,59,0.95);
+  --color-sim-panel: rgba(15,23,42,0.72);
+  --color-sim-grid-fine: rgba(148,163,184,0.07);
+  --color-sim-grid-major: rgba(148,163,184,0.2);
+  --color-sim-ink: rgba(241,245,249,0.7);
+  --color-sim-machine: rgba(100,160,200,0.4);
+  --color-sim-machine-fill: rgba(100,160,200,0.04);
+  --color-sim-plate: rgba(56,189,248,0.75);
+  --color-sim-plate-wash: rgba(56,189,248,0.06);
+  --color-sim-path: rgba(34,197,94,0.95);
+  --color-sim-nogo: rgba(248,113,113,0.9);
+  --color-sim-nogo-selected: rgba(248,113,113,1);
+  --color-sim-nogo-fill: rgba(248,113,113,0.18);
+  --color-sim-nogo-dot: rgba(248,113,113,0.95);
+  --color-sim-dock: rgba(52,211,153,0.95);
+  --color-sim-selection: rgba(250,204,21,0.95);
+  --color-sim-probe: rgba(251,191,36,0.95);
+  --color-sim-toolhead: rgba(56,189,248,0.92);
+  --color-sim-heat: rgba(251,146,60,0.98);
   --color-chip-neutral-text: var(--color-gray-400);
   --color-chip-neutral-surface: var(--color-gray-500);
 
@@ -196,6 +223,33 @@
   --color-canvas-travel: #6b7280;
   --color-canvas-probe: #ea580c;
   --color-canvas-dock: #059669;
+
+  /* Sim column light equivalents (PR #50 item 1): the column reads as a
+     cool-gray work surface under white cards; the viewport is a white
+     plate. Marks step to the darkened stroke family the comm-line sweep
+     established, all >=3:1 (pinned in macroSimTheme.test.ts). */
+  --color-sim-col-top: rgba(203,213,225,0.5);
+  --color-sim-col-bottom: rgba(226,232,240,0.35);
+  --color-sim-view-top: rgba(255,255,255,0.95);
+  --color-sim-view-bottom: rgba(248,250,252,0.9);
+  --color-sim-panel: rgba(255,255,255,0.72);
+  --color-sim-grid-fine: rgba(100,116,139,0.12);
+  --color-sim-grid-major: rgba(71,85,105,0.3);
+  --color-sim-ink: rgba(51,65,85,0.9);
+  --color-sim-machine: rgba(71,85,105,0.6);
+  --color-sim-machine-fill: rgba(71,85,105,0.03);
+  --color-sim-plate: #0284c7;
+  --color-sim-plate-wash: rgba(2,132,199,0.06);
+  --color-sim-path: #15803d;
+  --color-sim-nogo: #dc2626;
+  --color-sim-nogo-selected: #dc2626;
+  --color-sim-nogo-fill: rgba(220,38,38,0.12);
+  --color-sim-nogo-dot: #dc2626;
+  --color-sim-dock: #059669;
+  --color-sim-selection: #a16207;
+  --color-sim-probe: #b45309;
+  --color-sim-toolhead: #0284c7;
+  --color-sim-heat: #ea580c;
   --color-chip-neutral-text: #4b5563;
   --color-chip-neutral-surface: #9ca3af;
 
