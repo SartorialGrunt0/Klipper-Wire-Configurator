@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { useConfigStore } from '../stores/configStore';
 import { useGraphStore } from '../stores/graphStore';
 import * as api from '../services/api';
@@ -430,6 +430,11 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
     // Keep menu open for multi-select
   };
 
+  // PR #50 A3: close handlers null these payloads while the exit animation still
+  // needs them — render reads a retained copy, so a dying panel keeps its content.
+  const retainedMcuNamePrompt = useRef(mcuNamePrompt);
+  if (mcuNamePrompt) retainedMcuNamePrompt.current = mcuNamePrompt;
+  const mcuNamePromptView = mcuNamePrompt ?? retainedMcuNamePrompt.current;
   return (
     <Modal
       motion={motion}
@@ -438,13 +443,13 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
       backdropClassName="fixed inset-0 z-50 flex items-start justify-center pt-16 bg-black/50"
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[600px] max-h-[70vh] overflow-hidden"
     >
-      {mcuNamePrompt && mcuNameMotion.mounted && (
+      {mcuNamePromptView && mcuNameMotion.mounted && (
         <McuNameDialog
           motion={mcuNameMotion}
           title="Name this MCU"
           message="Non-primary boards need an MCU name for section headers (e.g., [mcu EBBCan]) and pin prefixes (e.g., EBBCan:gpio13)."
           onConfirm={(name) => {
-            const { hwType, label, templateFilename } = mcuNamePrompt;
+            const { hwType, label, templateFilename } = mcuNamePromptView;
             setMcuNamePrompt(null);
             finishAddHardware(hwType, label, templateFilename, name);
           }}

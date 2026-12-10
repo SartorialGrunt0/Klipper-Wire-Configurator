@@ -1469,6 +1469,16 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
       || (flashDeviceRequired && !trimmedFlashDevice),
   );
 
+  // PR #50 A3: close handlers null these payloads while the exit animation still
+  // needs them — render reads a retained copy, so a dying panel keeps its content.
+  const retainedProfileDialog = useRef(profileDialog);
+  if (profileDialog) retainedProfileDialog.current = profileDialog;
+  const profileDialogView = profileDialog ?? retainedProfileDialog.current;
+  // PR #50 A3: close handlers null these payloads while the exit animation still
+  // needs them — render reads a retained copy, so a dying panel keeps its content.
+  const retainedFlashConfirm = useRef(flashConfirm);
+  if (flashConfirm) retainedFlashConfirm.current = flashConfirm;
+  const flashConfirmView = flashConfirm ?? retainedFlashConfirm.current;
   return (
     <Modal
       motion={motion}
@@ -1961,7 +1971,7 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
             {panel.message}
           </p>
         </div>
-      {profileDialog && profileMotion.mounted && (
+      {profileDialogView && profileMotion.mounted && (
         <Modal
       motion={profileMotion}
           onClose={closeProfileDialog}
@@ -1972,12 +1982,12 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
             <div className="flex items-start justify-between border-b border-[var(--color-bg-tertiary)] px-4 py-4">
               <div>
                 <h3 className="text-base font-semibold text-[var(--color-text-primary)]">
-                  {profileDialog.mode === 'load'
-                    ? `Load ${profileDialog.target === 'klipper' ? 'Klipper' : 'Katapult'} Flash Config`
-                    : `Save ${profileDialog.target === 'klipper' ? 'Klipper' : 'Katapult'} Flash Config`}
+                  {profileDialogView.mode === 'load'
+                    ? `Load ${profileDialogView.target === 'klipper' ? 'Klipper' : 'Katapult'} Flash Config`
+                    : `Save ${profileDialogView.target === 'klipper' ? 'Klipper' : 'Katapult'} Flash Config`}
                 </h3>
                 <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-                  {profileDialog.mode === 'load'
+                  {profileDialogView.mode === 'load'
                     ? 'Load the active checkout config or a saved flash profile from the host, and remove old saved profiles here.'
                     : 'The active .config has been saved. Give this flash configuration a unique name to store it on the host for later reuse.'}
                 </p>
@@ -1994,13 +2004,13 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto p-4">
-              {profileDialog.error && (
+              {profileDialogView.error && (
                 <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 p-3 text-sm text-[var(--color-danger-text-faint)]">
-                  {profileDialog.error}
+                  {profileDialogView.error}
                 </div>
               )}
 
-              {profileDialog.mode === 'load' ? (
+              {profileDialogView.mode === 'load' ? (
                 <>
                   <section className="overflow-hidden rounded-xl border border-[var(--color-bg-tertiary)]">
                     <div className="border-b border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)]/70 px-4 py-3">
@@ -2016,11 +2026,11 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
                         </div>
                         <button
                           type="button"
-                          onClick={() => void handleLoadActiveConfig(profileDialog.target)}
-                          disabled={profileDialog.loading}
+                          onClick={() => void handleLoadActiveConfig(profileDialogView.target)}
+                          disabled={profileDialogView.loading}
                           className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] disabled:opacity-50"
                         >
-                          {profileDialog.loading ? 'Loading...' : 'Load Active Config'}
+                          {profileDialogView.loading ? 'Loading...' : 'Load Active Config'}
                         </button>
                       </div>
                     </div>
@@ -2031,13 +2041,13 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
                       <h4 className="text-sm font-semibold text-[var(--color-text-primary)]">Saved Profiles</h4>
                     </div>
                     <div className="space-y-3 p-4">
-                      {profileDialog.loading && profileDialog.profiles.length === 0 && (
+                      {profileDialogView.loading && profileDialogView.profiles.length === 0 && (
                         <p className="text-sm text-[var(--color-text-secondary)]">Loading saved profiles...</p>
                       )}
-                      {!profileDialog.loading && profileDialog.profiles.length === 0 && (
+                      {!profileDialogView.loading && profileDialogView.profiles.length === 0 && (
                         <p className="text-sm text-[var(--color-text-secondary)]">No saved profiles exist for this target yet.</p>
                       )}
-                      {profileDialog.profiles.map((profile) => (
+                      {profileDialogView.profiles.map((profile) => (
                         <div
                           key={profile.name}
                           className="flex flex-col gap-3 rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)]/50 px-4 py-3 md:flex-row md:items-center md:justify-between"
@@ -2055,18 +2065,18 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
                             <button
                               type="button"
                               onClick={() => void handleDeleteSavedProfile(profile.name)}
-                              disabled={profileDialog.deletingName === profile.name || profileDialog.loading}
+                              disabled={profileDialogView.deletingName === profile.name || profileDialogView.loading}
                               className="rounded-md bg-[var(--color-danger-strong)] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[var(--color-danger-hover)] disabled:opacity-50"
                             >
-                              {profileDialog.deletingName === profile.name ? 'Deleting...' : 'Delete'}
+                              {profileDialogView.deletingName === profile.name ? 'Deleting...' : 'Delete'}
                             </button>
                             <button
                               type="button"
                               onClick={() => void handleLoadSavedProfile(profile.name)}
-                              disabled={profileDialog.loading}
+                              disabled={profileDialogView.loading}
                               className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] disabled:opacity-50"
                             >
-                              {profileDialog.loading ? 'Loading...' : 'Load'}
+                              {profileDialogView.loading ? 'Loading...' : 'Load'}
                             </button>
                           </div>
                         </div>
@@ -2087,7 +2097,7 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
                     <label className="mb-1 block text-xs font-medium text-[var(--color-text-secondary)]">Profile Name</label>
                     <input
                       type="text"
-                      value={profileDialog.name}
+                      value={profileDialogView.name}
                       onChange={(event) => setProfileDialog((current) => current ? { ...current, name: event.target.value, error: '' } : current)}
                       placeholder="Enter a unique profile name"
                       className="w-full rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-3 py-2 text-sm text-[var(--color-text-primary)]"
@@ -2096,13 +2106,13 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
 
                   <div>
                     <p className="mb-2 text-xs font-medium text-[var(--color-text-secondary)]">Existing Saved Profiles</p>
-                    {profileDialog.loading ? (
+                    {profileDialogView.loading ? (
                       <p className="text-sm text-[var(--color-text-secondary)]">Loading existing profile names...</p>
-                    ) : profileDialog.profiles.length === 0 ? (
+                    ) : profileDialogView.profiles.length === 0 ? (
                       <p className="text-sm text-[var(--color-text-secondary)]">No saved profiles exist for this target yet.</p>
                     ) : (
                       <div className="flex flex-wrap gap-2">
-                        {profileDialog.profiles.map((profile) => (
+                        {profileDialogView.profiles.map((profile) => (
                           <span
                             key={profile.name}
                             className="rounded-full border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)]/50 px-3 py-1 text-xs text-[var(--color-text-secondary)]"
@@ -2118,7 +2128,7 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
             </div>
 
             <div className="flex items-center justify-end gap-2 border-t border-[var(--color-bg-tertiary)] px-4 py-3">
-              {profileDialog.mode === 'save' && (
+              {profileDialogView.mode === 'save' && (
                 <>
                   <button
                     type="button"
@@ -2130,17 +2140,17 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
                   <button
                     type="button"
                     onClick={() => void handleSaveNamedProfile()}
-                    disabled={profileDialog.saving || profileDialog.loading}
+                    disabled={profileDialogView.saving || profileDialogView.loading}
                     className={`px-4 py-1.5 rounded-md text-xs font-medium transition-colors disabled:opacity-50 ${getSaveButtonClass(true, {})}`}
                   >
-                    {profileDialog.saving ? 'Saving...' : 'Save Profile'}
+                    {profileDialogView.saving ? 'Saving...' : 'Save Profile'}
                   </button>
                 </>
               )}
             </div>
         </Modal>
       )}
-      {flashConfirm && flashConfirmMotion.mounted && (
+      {flashConfirmView && flashConfirmMotion.mounted && (
         <Modal
       motion={flashConfirmMotion}
           onClose={() => setFlashConfirm(null)}
@@ -2151,7 +2161,7 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
             <div className="flex items-start justify-between border-b border-[var(--color-bg-tertiary)] px-5 py-4">
               <div>
                 <h3 className="text-base font-semibold text-[var(--color-text-primary)]">
-                  Flash {flashConfirm.target === 'klipper' ? 'Klipper' : 'Katapult'}?
+                  Flash {flashConfirmView.target === 'klipper' ? 'Klipper' : 'Katapult'}?
                 </h3>
                 <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
                   Confirm the target device and flash method before proceeding.
@@ -2171,12 +2181,12 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
             <div className="space-y-3 p-5">
               <div className="rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)]/50 p-3">
                 <p className="text-[11px] font-semibold text-[var(--color-text-secondary)] uppercase tracking-wider">Device</p>
-                <p className="mt-1 break-all font-mono text-sm text-[var(--color-text-primary)]">{flashConfirm.device}</p>
+                <p className="mt-1 break-all font-mono text-sm text-[var(--color-text-primary)]">{flashConfirmView.device}</p>
               </div>
               <div className="rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)]/50 p-3">
                 <p className="text-[11px] font-semibold text-[var(--color-text-secondary)] uppercase tracking-wider">Method</p>
-                <p className="mt-1 text-sm font-medium text-[var(--color-text-primary)]">{flashConfirm.methodLabel}</p>
-                <p className="mt-1 text-xs text-[var(--color-text-secondary)]">{flashConfirm.methodDescription}</p>
+                <p className="mt-1 text-sm font-medium text-[var(--color-text-primary)]">{flashConfirmView.methodLabel}</p>
+                <p className="mt-1 text-xs text-[var(--color-text-secondary)]">{flashConfirmView.methodDescription}</p>
               </div>
               <div className="rounded-xl border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 p-3">
                 <p className="text-xs text-[var(--color-warning-text)]">

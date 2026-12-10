@@ -238,6 +238,11 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
   const chatHistoryMotion = useDialogMotion(showChatHistory);
   const printerMemoryMotion = useDialogMotion(showPrinterMemory);
   const approvalDiffMotion = useDialogMotion(Boolean(approvalDiffPreview));
+  // PR #50 A3: close handlers null these payloads while the exit animation still
+  // needs them — render reads a retained copy, so a dying panel keeps its content.
+  const retainedApprovalDiffPreview = useRef(approvalDiffPreview);
+  if (approvalDiffPreview) retainedApprovalDiffPreview.current = approvalDiffPreview;
+  const approvalDiffPreviewView = approvalDiffPreview ?? retainedApprovalDiffPreview.current;
   const carryOverMotion = useDialogMotion(Boolean(showCarryOverPrompt));
   const [proposedMemory, setProposedMemory] = useState<PrinterMemory | null>(null);
 
@@ -1671,10 +1676,10 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
       )}
 
       {/* Full-file diff preview for a pending approval card */}
-      {approvalDiffPreview && approvalDiffMotion.mounted && (
+      {approvalDiffPreviewView && approvalDiffMotion.mounted && (
         <ApprovalDiffPreview
           motion={approvalDiffMotion}
-          card={approvalDiffPreview}
+          card={approvalDiffPreviewView}
           onClose={() => setApprovalDiffPreview(null)}
         />
       )}

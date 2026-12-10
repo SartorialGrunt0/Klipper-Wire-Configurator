@@ -190,7 +190,7 @@ export default function App() {
   const [showTextView, setShowTextView] = useState(false);
   // View swap is a cross-fade between two absolutely-stacked layers; both
   // stay mounted, exactly as the hidden-class swap did (viewport law, below).
-  const viewMotionVars = { '--kl-view-ms': `${MOTION.panelMs}ms`, '--kl-view-exit-ms': `${MOTION.panelMs}ms` } as CSSProperties;
+  const viewMotionVars = { '--kl-view-ms': `${MOTION.panelMs}ms`, '--kl-view-exit-ms': `${MOTION.panelExitMs}ms` } as CSSProperties;
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [showMacroDesigner, setShowMacroDesigner] = useState(false);
   // Enter/exit motion for the two overlay mounts in the canvas shell.
@@ -1092,6 +1092,7 @@ export default function App() {
           <div
             className="kl-inspector shrink-0"
             data-phase={inspectorMotion.phase}
+            inert={inspectorMotion.phase === 'closing'}
             style={inspectorMotion.vars}
           >
             <SettingsPanel />

@@ -89,6 +89,7 @@ function NodeActions({ nodeId, color, onDeleteRequested }: NodeActionsProps) {
           className="kl-menu fixed rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] p-3 shadow-2xl"
           style={{ ...confirmStyle, ...confirmMotion.vars }}
           data-phase={confirmMotion.phase}
+          inert={confirmMotion.phase === 'closing'}
           onClick={(event) => event.stopPropagation()}
         >
           <p className="text-[11px] leading-5 text-[var(--color-text-primary)]">

@@ -530,6 +530,9 @@ body {
 .kl-view[data-hidden='true'] {
   opacity: 0;
   visibility: hidden;
+  /* Hit-testing dies with the FIRST faded frame (visibility lands
+     220ms later; a later sibling layer must never be clickable on top). */
+  pointer-events: none;
   transition:
     opacity var(--kl-view-exit-ms, 220ms) var(--kl-exit-ease, ease-in),
     visibility 0s linear var(--kl-view-exit-ms, 220ms);

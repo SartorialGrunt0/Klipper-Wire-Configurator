@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { MOTION } from '../utils/motion';
 
 /**
  * Full-bleed overlay over the graph canvas while the page-load startup
@@ -25,7 +26,7 @@ export function GraphLoadingOverlay({ active }: { active: boolean }) {
     const t = setTimeout(() => {
       setMounted(false);
       setFading(false);
-    }, 300);
+    }, MOTION.overlayFadeMs);
     return () => clearTimeout(t);
   }, [active, mounted]);
 
@@ -35,7 +36,8 @@ export function GraphLoadingOverlay({ active }: { active: boolean }) {
     <div
       aria-busy="true"
       aria-label="Loading configuration graph"
-      className={`absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[var(--color-bg-primary)] transition-opacity duration-300 pointer-events-none ${fading ? 'opacity-0' : 'opacity-100'}`}
+      className={`absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[var(--color-bg-primary)] transition-opacity pointer-events-none ${fading ? 'opacity-0' : 'opacity-100'}`}
+      style={{ transitionDuration: `${MOTION.overlayFadeMs}ms` }}
     >
       <svg
         className="animate-spin text-[var(--color-text-secondary)]"

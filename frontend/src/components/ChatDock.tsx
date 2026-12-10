@@ -55,6 +55,7 @@ function ChatDock({ collapsed, configured, onRegisterHost }: ChatDockProps) {
       ref={hostRef}
       className="kl-dock flex w-[360px] shrink-0 flex-col border-l border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] xl:w-[420px]"
       data-phase={motion.phase}
+      inert={motion.phase === 'closing'}
       style={{ ...motion.vars, width: shrinking ? 0 : undefined }}
     />
   );

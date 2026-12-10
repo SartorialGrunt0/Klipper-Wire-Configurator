@@ -30,6 +30,10 @@ export const MOTION = {
    *  111ms vs 183ms). 150ms restores the perceptual match — house law:
    *  exits are faster than enters. */
   panelExitMs: 170,
+  /** Loading-veil fade (GraphLoadingOverlay). Not a control — nothing is
+   *  interactive under the veil, so the ~200ms control ceiling doesn't
+   *  apply; keep it out of the dialog/menu families. */
+  overlayFadeMs: 300,
   /** Extra mounted time past the CSS duration: backgrounded tabs silently
    *  drop frames and never fire animationend, so the timer, not an event
    *  listener, is the unmount authority. */

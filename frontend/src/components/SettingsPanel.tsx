@@ -2228,7 +2228,7 @@ function HardwareOverviewPanel({
 
           {/* Add pickers: one fold shell; sub<->feature swap in place. */}
           {adderMotion.mounted && (
-            <div className="kl-fold-v" data-phase={adderMotion.phase} style={adderMotion.vars}>
+            <div className="kl-fold-v" data-phase={adderMotion.phase} inert={adderMotion.phase === 'closing'} style={adderMotion.vars}>
               <div>
                 {(addingType ?? lastAdderType.current) === 'sub' ? (
                 <div className="border border-[var(--color-bg-tertiary)] rounded-lg p-3 space-y-3">

@@ -1864,6 +1864,34 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     setReferenceResults([]);
   };
 
+  // PR #50 A3: close handlers null these payloads while the exit animation still
+  // needs them — render reads a retained copy, so a dying panel keeps its content.
+  const retainedContextMenu = useRef(contextMenu);
+  if (contextMenu) retainedContextMenu.current = contextMenu;
+  const contextMenuView = contextMenu ?? retainedContextMenu.current;
+  // PR #50 A3: close handlers null these payloads while the exit animation still
+  // needs them — render reads a retained copy, so a dying panel keeps its content.
+  const retainedConfirmDelete = useRef(confirmDelete);
+  if (confirmDelete) retainedConfirmDelete.current = confirmDelete;
+  const confirmDeleteView = confirmDelete ?? retainedConfirmDelete.current;
+  // PR #50 A3: close handlers null these payloads while the exit animation still
+  // needs them — render reads a retained copy, so a dying panel keeps its content.
+  const retainedRenameDialog = useRef(renameDialog);
+  if (renameDialog) retainedRenameDialog.current = renameDialog;
+  const renameDialogView = renameDialog ?? retainedRenameDialog.current;
+  // PR #50 A3: close handlers null these payloads while the exit animation still
+  // needs them — render reads a retained copy, so a dying panel keeps its content.
+  const retainedConfirmReplace = useRef(confirmReplace);
+  if (confirmReplace) retainedConfirmReplace.current = confirmReplace;
+  const confirmReplaceView = confirmReplace ?? retainedConfirmReplace.current;
+  // PR #50 A3: close handlers null these payloads while the exit animation still
+  // needs them — render reads a retained copy, so a dying panel keeps its content.
+  const retainedCompletion = useRef(completion);
+  if (completion) retainedCompletion.current = completion;
+  const completionView = completion ?? retainedCompletion.current;
+  const retainedCompletionAnchor = useRef(completionAnchor);
+  if (completionAnchor) retainedCompletionAnchor.current = completionAnchor;
+  const completionAnchorView = completionAnchor ?? retainedCompletionAnchor.current;
   return (
     <div className="flex h-full bg-[var(--color-bg-primary)]">
       {/* One navigation tree: folder (when present) -> file -> section -> param.
@@ -1889,16 +1917,17 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       />
 
       {/* File context menu */}
-      {contextMenu && contextMenuMotion.mounted && (
+      {contextMenuView && contextMenuMotion.mounted && (
         <div
           className="kl-menu fixed z-50 bg-[var(--color-bg-secondary)] border border-[var(--color-bg-tertiary)] rounded-lg shadow-xl py-1 min-w-[140px]"
-          style={{ left: contextMenu.x, top: contextMenu.y, ...contextMenuMotion.vars }}
+          style={{ left: contextMenuView.x, top: contextMenuView.y, ...contextMenuMotion.vars }}
           data-phase={contextMenuMotion.phase}
+          inert={contextMenuMotion.phase === 'closing'}
           onClick={(e) => e.stopPropagation()}
         >
           <button
             onClick={handleRenameFile}
-            disabled={contextMenu.file === 'printer.cfg'}
+            disabled={contextMenuView.file === 'printer.cfg'}
             className="w-full text-left px-3 py-1.5 text-xs hover:bg-[var(--color-bg-tertiary)] transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
           >
             Rename
@@ -1912,11 +1941,11 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
           <div className="h-px bg-[var(--color-bg-tertiary)] my-1" />
           <button
             onClick={() => {
-              if (contextMenu.file === 'printer.cfg') return;
-              setConfirmDelete({ file: contextMenu.file });
+              if (contextMenuView.file === 'printer.cfg') return;
+              setConfirmDelete({ file: contextMenuView.file });
               setContextMenu(null);
             }}
-            disabled={contextMenu.file === 'printer.cfg'}
+            disabled={contextMenuView.file === 'printer.cfg'}
             className="w-full text-left px-3 py-1.5 text-xs text-[var(--color-danger-text)] hover:bg-[var(--color-bg-tertiary)] transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
           >
             Delete
@@ -1925,7 +1954,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       )}
 
       {/* Delete confirmation dialog */}
-      {confirmDelete && confirmDeleteMotion.mounted && (
+      {confirmDeleteView && confirmDeleteMotion.mounted && (
         <Modal
       motion={confirmDeleteMotion}
           onClose={() => setConfirmDelete(null)}
@@ -1935,13 +1964,13 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
         >
             <h3 className="text-sm font-semibold text-[var(--color-text-primary)] mb-2">Delete File</h3>
             <p className="text-xs text-[var(--color-text-secondary)] mb-4">
-              Delete <span className="font-mono text-[var(--color-text-primary)]">{confirmDelete.file}</span> and its graph nodes? This can&apos;t be undone.
+              Delete <span className="font-mono text-[var(--color-text-primary)]">{confirmDeleteView.file}</span> and its graph nodes? This can&apos;t be undone.
             </p>
             <div className="flex justify-end gap-2">
               <button onClick={() => setConfirmDelete(null)} className="px-3 py-1.5 rounded text-xs bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-primary)] transition-colors">Cancel</button>
               <button
                 onClick={() => {
-                  const file = confirmDelete.file;
+                  const file = confirmDeleteView.file;
                   setConfirmDelete(null);
                   void doDeleteFile(file);
                 }}
@@ -1955,7 +1984,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       )}
 
       {/* Rename dialog */}
-      {renameDialog && renameDialogMotion.mounted && (
+      {renameDialogView && renameDialogMotion.mounted && (
         <Modal
       motion={renameDialogMotion}
           onClose={() => { setRenameDialog(null); setFileError(''); }}
@@ -1967,8 +1996,8 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
             <div className="flex items-center gap-1">
               <input
                 type="text"
-                value={renameDialog.value}
-                onChange={(e) => { setRenameDialog({ ...renameDialog, value: e.target.value }); setFileError(''); }}
+                value={renameDialogView.value}
+                onChange={(e) => { setRenameDialog({ ...renameDialogView, value: e.target.value }); setFileError(''); }}
                 onKeyDown={(e) => { if (e.key === 'Enter') handleRenameConfirm(); if (e.key === 'Escape') { setRenameDialog(null); setFileError(''); } }}
                 className="flex-1 px-2 py-1.5 rounded text-sm bg-[var(--color-bg-primary)] border border-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-accent)]"
                 autoFocus
@@ -2333,7 +2362,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
         )}
 
         {/* Replace All confirmation — a project-wide rewrite is destructive. */}
-        {confirmReplace && replaceConfirmMotion.mounted && (
+        {confirmReplaceView && replaceConfirmMotion.mounted && (
           <Modal
       motion={replaceConfirmMotion}
             onClose={() => setConfirmReplace(null)}
@@ -2343,14 +2372,14 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
           >
               <h3 className="text-sm font-semibold text-[var(--color-text-primary)] mb-2">Replace All</h3>
               <p className="text-xs text-[var(--color-text-secondary)] mb-3">
-                Replace <span className="font-mono text-[var(--color-text-primary)]">{confirmReplace.hitCount}</span>{' '}
-                match{confirmReplace.hitCount === 1 ? '' : 'es'} of{' '}
+                Replace <span className="font-mono text-[var(--color-text-primary)]">{confirmReplaceView.hitCount}</span>{' '}
+                match{confirmReplaceView.hitCount === 1 ? '' : 'es'} of{' '}
                 <span className="font-mono text-[var(--color-text-primary)]">{searchQuery}</span> with{' '}
                 <span className="font-mono text-[var(--color-text-primary)]">{replaceQuery || '(nothing)'}</span>
                 {wholeWord ? ' (whole word)' : ''}{matchCase ? ' (match case)' : ''}?
               </p>
               <ul className="mb-4 max-h-40 overflow-y-auto text-xs text-[var(--color-text-secondary)]">
-                {confirmReplace.perFile.map((entry) => (
+                {confirmReplaceView.perFile.map((entry) => (
                   <li key={entry.file} className="flex justify-between gap-3 py-0.5">
                     <span className="font-mono truncate">{entry.file}</span>
                     <span className="shrink-0">{entry.count}</span>
@@ -2498,33 +2527,34 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                 {/* Candidate list, anchored at the caret. Fixed positioning so
                     the editor's overflow can't clip it; rows take their own
                     index so a click accepts what it points at. */}
-                {completionListOpen && completion && completionAnchor && completionMotion.mounted && (
+                {completionListOpen && completionView && completionAnchorView && completionMotion.mounted && (
                   <div
                     className="kl-menu fixed z-40 max-h-64 w-80 overflow-y-auto rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shadow-2xl"
                     data-phase={completionMotion.phase}
+                    inert={completionMotion.phase === 'closing'}
                     style={{
                       ...completionMotion.vars,
-                      left: Math.max(8, completionAnchor.x),
+                      left: Math.max(8, completionAnchorView.x),
                       top: Math.min(
-                        completionAnchor.y + completionAnchor.height,
+                        completionAnchorView.y + completionAnchorView.height,
                         Math.max(8, window.innerHeight - 280),
                       ),
                     }}
                   >
                     <div className="border-b border-[var(--color-bg-tertiary)] px-2 py-1 text-[10px] uppercase tracking-wider text-[var(--color-text-secondary)]">
-                      {completion.context.kind.replace('-', ' ')}
-                      {completion.context.prefix ? ` · ${completion.context.prefix}` : ''}
+                      {completionView.context.kind.replace('-', ' ')}
+                      {completionView.context.prefix ? ` · ${completionView.context.prefix}` : ''}
                       <span className="float-right normal-case tracking-normal opacity-70">
                         → / End or Enter · Esc
                       </span>
                     </div>
-                    {completion.candidates.map((candidate, index) => (
+                    {completionView.candidates.map((candidate, index) => (
                       <button
                         key={`${candidate.kind}-${candidate.label}`}
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={() => acceptCompletion(index)}
                         className={`flex w-full items-baseline gap-2 px-2 py-1 text-left text-xs transition-colors ${
-                          index === completion.index
+                          index === completionView.index
                             ? 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)]'
                             : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)]'
                         }`}
