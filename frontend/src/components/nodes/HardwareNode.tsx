@@ -95,6 +95,9 @@ function HardwareNode({ data, selected, id }: NodeProps) {
         height: '100%',
         boxSizing: 'border-box',
         position: 'relative',
+        // Collapsed: the header is the only in-flow child — a flex column lets
+        // it stretch to fill the card so no flat bg-secondary band shows below.
+        ...(collapsed ? { display: 'flex', flexDirection: 'column' as const } : {}),
       }}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
@@ -219,7 +222,14 @@ function HardwareNode({ data, selected, id }: NodeProps) {
       {/* Header */}
       <div
         className="kwc-node-header"
-        style={{ backgroundColor: withAlpha(color, '22'), borderBottom: `1px solid ${withAlpha(color, '44')}` }}
+        style={{
+          backgroundColor: withAlpha(color, '22'),
+          // Collapsed: fill the card (no grey band below), drop the divider
+          // (it would double up with the card border) and round all corners.
+          ...(collapsed
+            ? { flexGrow: 1, borderBottom: 'none', borderRadius: 10 }
+            : { borderBottom: `1px solid ${withAlpha(color, '44')}` }),
+        }}
       >
         <div className="flex items-start gap-2 min-w-0 flex-1">
           {dotsVisible && <WarningBadge status={validationStatus} />}
