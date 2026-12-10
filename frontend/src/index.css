@@ -83,6 +83,10 @@
   --color-warning-mark: #fbbf24;  /* == identity in dark */
   --color-on-warning: #0f172a;
   --color-on-danger: #0f172a;
+  /* Ink for the IDENTITY error fill (--color-error, #f87171 in EVERY
+     theme): theme-invariant by necessity — light's on-danger is white
+     (right for red-600, wrong here: 2.64). Dark ink on #f87171 = 6.45. */
+  --color-on-error: #0f172a;
 
   /* Graph canvas surface — separate from bg-primary because the canvas
      wants more separation from the chrome than the rest of the page;
@@ -529,7 +533,9 @@ body {
      generic duration vars — descendants (context menus, pills) would read
      220ms through inheritance instead of their own tempo. */
   --kl-view-ms: 220ms;
-  --kl-view-exit-ms: 220ms;
+  /* Fallback == MOTION.panelExitMs (round-2 LOW): a future .kl-view without
+     the inline vars must inherit the law, not the enter duration. */
+  --kl-view-exit-ms: 170ms;
   opacity: 1;
   visibility: visible;
   transition:

@@ -129,10 +129,10 @@ const ContextChip: React.FC<ContextChipProps> = ({ usage, toolCalls }) => {
               cx="8"
               cy="8"
               r={RADIUS}
-              stroke={stroke}
               strokeWidth="1.8"
               strokeLinecap="round"
               strokeDasharray={`${dash} ${CIRCUMFERENCE}`}
+              style={{ stroke }}
               transform="rotate(-90 8 8)"
             />
           )}

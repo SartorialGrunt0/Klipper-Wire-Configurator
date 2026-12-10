@@ -564,7 +564,7 @@ export default function ImportDialog({ onClose, motion }: ImportDialogProps) {
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       {r.isMainFile && (
-                        <span className="text-[9px] px-1 py-0.5 rounded bg-[var(--color-accent)]/20 text-[var(--color-accent)] font-semibold shrink-0">
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-[var(--color-accent)]/20 text-[var(--color-accent-text)] font-semibold shrink-0">
                           MAIN
                         </span>
                       )}
@@ -590,7 +590,7 @@ export default function ImportDialog({ onClose, motion }: ImportDialogProps) {
                         </span>
                       )}
                       {r.warnings > 0 && (
-                        <span className="text-[10px] px-1 py-0.5 rounded bg-[var(--color-warning)]/20 text-[var(--color-warning-text)] font-medium">
+                        <span className="text-[10px] px-1 py-0.5 rounded bg-[var(--color-warning)]/15 text-[var(--color-warning-text)] font-medium">
                           {r.warnings} warning{r.warnings > 1 ? 's' : ''}
                         </span>
                       )}
@@ -605,8 +605,8 @@ export default function ImportDialog({ onClose, motion }: ImportDialogProps) {
                             err.severity === 'error'
                               ? 'bg-[var(--color-error)]/20 text-[var(--color-danger-text)]'
                               : err.severity === 'warning'
-                              ? 'bg-[var(--color-warning)]/20 text-[var(--color-warning-text)]'
-                              : 'bg-[var(--color-accent)]/20 text-[var(--color-accent)]'
+                              ? 'bg-[var(--color-warning)]/15 text-[var(--color-warning-text)]'
+                              : 'bg-[var(--color-accent)]/20 text-[var(--color-accent-text)]'
                           }`}>
                             {err.severity}
                           </span>

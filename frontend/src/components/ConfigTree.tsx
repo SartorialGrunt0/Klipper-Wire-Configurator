@@ -245,6 +245,7 @@ function ConfigTree({
     <div
       className="kl-dock shrink-0 overflow-hidden"
       data-phase={motion.phase}
+      inert={motion.phase === 'closing'}
       style={{ ...motion.vars, width: shrinking ? 0 : '16rem' }}
     >
       <div className="flex h-full w-64 shrink-0 flex-col border-r border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)]">

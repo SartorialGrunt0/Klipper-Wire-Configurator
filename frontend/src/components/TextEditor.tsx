@@ -1974,7 +1974,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                   setConfirmDelete(null);
                   void doDeleteFile(file);
                 }}
-                className="px-3 py-1.5 rounded text-xs bg-[var(--color-error)] text-[var(--color-on-danger)] hover:opacity-90 transition-opacity"
+                className="px-3 py-1.5 rounded text-xs bg-[var(--color-error)] text-[var(--color-on-error)] hover:opacity-90 transition-opacity"
               >
                 Delete
               </button>
