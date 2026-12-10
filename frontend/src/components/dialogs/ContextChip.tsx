@@ -121,8 +121,8 @@ const ContextChip: React.FC<ContextChipProps> = ({ usage, toolCalls }) => {
             cx="8"
             cy="8"
             r={RADIUS}
-            stroke="var(--color-bg-tertiary)"
             strokeWidth="1.8"
+            style={{ stroke: 'var(--color-bg-tertiary)' }}
           />
           {gauge !== null && (
             <circle

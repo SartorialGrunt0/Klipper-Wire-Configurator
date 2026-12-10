@@ -1,4 +1,5 @@
 import { memo, useEffect, useState } from 'react';
+import { withAlpha } from '../../constants/graphColors';
 import { Handle, Position, type NodeProps, useConnection } from '@xyflow/react';
 import type { CustomGroupNodeData } from '../../types/graph';
 import { useGraphStore } from '../../stores/graphStore';
@@ -76,7 +77,7 @@ function CustomGroupNode({ data, selected, id }: NodeProps) {
       {/* Header */}
       <div
         className="kwc-node-header"
-        style={{ backgroundColor: `${color}22`, borderBottom: `1px solid ${color}44` }}
+        style={{ backgroundColor: withAlpha(color, '22'), borderBottom: `1px solid ${withAlpha(color, '44')}` }}
       >
         {nodeData.hasErrors && dotsVisible && <WarningBadge />}
         <span className="text-xs font-semibold" style={{ color }}>
@@ -84,7 +85,7 @@ function CustomGroupNode({ data, selected, id }: NodeProps) {
         </span>
         <span
           className="text-[10px] px-1.5 py-0.5 rounded-full font-bold"
-          style={{ backgroundColor: `${color}33`, color }}
+          style={{ backgroundColor: withAlpha(color, '33'), color }}
         >
           {childCount}
         </span>

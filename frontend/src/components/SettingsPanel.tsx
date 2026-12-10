@@ -1,4 +1,5 @@
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import { withAlpha } from '../constants/graphColors';
 import { useConfigStore } from '../stores/configStore';
 import { useGraphStore } from '../stores/graphStore';
 import { useNativeStore } from '../stores/nativeStore';
@@ -1330,8 +1331,8 @@ export default function SettingsPanel() {
                 key={`${issue.severity}_${i}`}
                 className="px-3 py-2"
                 style={{
-                  backgroundColor: `${color}22`,
-                  borderTop: i === 0 ? 'none' : `1px solid ${color}33`,
+                  backgroundColor: withAlpha(color, '22'),
+                  borderTop: i === 0 ? 'none' : `1px solid ${withAlpha(color, '33')}`,
                 }}
               >
                 <p className="text-xs" style={{ color }}>

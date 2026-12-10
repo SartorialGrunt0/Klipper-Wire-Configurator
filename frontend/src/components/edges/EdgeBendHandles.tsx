@@ -64,10 +64,10 @@ export default function EdgeBendHandles({
               cx={h.x}
               cy={h.y}
               r={5}
-              fill="var(--color-bg-secondary)"
               stroke={color}
               strokeWidth={1.5}
               style={{
+                fill: 'var(--color-bg-secondary)',
                 cursor,
                 pointerEvents: 'none',
                 opacity: visible ? 1 : 0,

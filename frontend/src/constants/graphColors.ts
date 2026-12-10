@@ -135,3 +135,17 @@ export const HARDWARE_HEX_COLORS: Record<string, string> = {
 export function getHardwareHexColor(hwType: string): string {
   return HARDWARE_HEX_COLORS[hwType] || HARDWARE_HEX_COLORS.other;
 }
+
+/**
+ * Alpha wash of a color at the strength of an old literal hex-alpha suffix
+ * ('22' meant 0x22/255 ≈ 13% opacity). Concatenating a suffix onto the color
+ * string (`${color}22`) is only valid while colors are bare hex; the theme
+ * sweep turned them into `var(--…)` references, and `var(--x)22` is an
+ * invalid color browsers silently drop — the wash vanished in both themes.
+ * color-mix() is the composable alpha over a custom property, the same
+ * primitive Tailwind v4's own `/15` modifiers compile to (PR #50 B2).
+ */
+export function withAlpha(color: string, hex2: string): string {
+  const pct = (parseInt(hex2, 16) / 255) * 100;
+  return `color-mix(in srgb, ${color} ${pct.toFixed(1)}%, transparent)`;
+}
