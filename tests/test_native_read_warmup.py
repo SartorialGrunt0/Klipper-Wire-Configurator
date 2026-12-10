@@ -62,3 +62,46 @@ def test_warm_swallows_a_broken_config_dir(tmp_path, monkeypatch):
     (tmp_path / "printer.cfg").write_bytes(b"\x00\x01\x02 not text \xff")
 
     main._warm_native_read_caches()  # must not raise
+
+
+def test_warm_logs_its_failure(tmp_path, monkeypatch, caplog):
+    """A warm-up that stops working must say so (PR #50 C1).
+
+    The thread swallows every exception BY DESIGN (boot must never fail
+    because of it) — but a silent swallow means a broken warm-up is
+    indistinguishable from a machine with nothing to read: the first read
+    is just quietly cold again. The swallow must therefore log.
+    """
+    import logging
+    from api import native_routes
+    import main
+
+    monkeypatch.setattr(
+        native_routes, "_stored_config_root", lambda: (_ for _ in ()).throw(OSError("hostile root"))
+    )
+
+    with caplog.at_level(logging.WARNING):
+        main._warm_native_read_caches()  # must not raise
+
+    assert any("warm" in r.getMessage().lower() for r in caplog.records), (
+        "warm-up failed silently — nothing in the log says the head start is gone"
+    )
+
+
+def test_lifespan_launches_the_warm_thread(monkeypatch):
+    """The warm function being correct is worthless if nothing starts it
+    (PR #50 C2) — pin the lifespan wiring itself."""
+    import time
+    import main
+    from fastapi.testclient import TestClient
+
+    started = []
+    monkeypatch.setattr(main, "_warm_native_read_caches", lambda: started.append(True))
+
+    with TestClient(main.app):  # enters lifespan (startup + shutdown)
+        pass
+
+    deadline = time.time() + 2.0
+    while not started and time.time() < deadline:
+        time.sleep(0.01)
+    assert started, "lifespan never launched the read-cache warm-up thread"

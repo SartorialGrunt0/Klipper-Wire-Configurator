@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useChatHistoryStore } from '@/stores/chatHistoryStore';
 
 vi.mock('@/services/api', () => ({
-  loadAiHistory: vi.fn(),
   saveAiHistory: vi.fn(),
   loadAiState: vi.fn(),
   saveAiState: vi.fn(),
@@ -14,7 +13,6 @@ vi.mock('@/services/api', () => ({
 }));
 
 import {
-  loadAiHistory,
   saveAiHistory,
   loadAiHistoryMeta,
   getAiHistoryConversation,
@@ -23,7 +21,6 @@ import {
   clearAiHistoryFile,
 } from '@/services/api';
 
-const mockedLoadAiHistory = vi.mocked(loadAiHistory);
 const mockedSaveAiHistory = vi.mocked(saveAiHistory);
 const mockedLoadMeta = vi.mocked(loadAiHistoryMeta);
 const mockedGetOne = vi.mocked(getAiHistoryConversation);
@@ -52,7 +49,6 @@ function meta(id: string, title = id, timestamp = 1) {
 beforeEach(() => {
   vi.useFakeTimers();
   installLocalStorage();
-  mockedLoadAiHistory.mockReset();
   mockedSaveAiHistory.mockReset();
   mockedLoadMeta.mockReset();
   mockedGetOne.mockReset();
@@ -91,8 +87,10 @@ describe('chatHistoryStore file persistence', () => {
     expect(conversations.map((c) => c.id)).toEqual(['chat_a']);
     // The list row renders counts without ever touching message bodies.
     expect(conversations[0].messageCount).toBe(2);
-    // Page load must NOT pull the full archive.
-    expect(mockedLoadAiHistory).not.toHaveBeenCalled();
+    // Page load must NOT pull the full archive. The old whole-file loader
+    // (loadAiHistory) is deleted (PR #50 C5) — the positive form of the
+    // same guard: the meta endpoint was the route actually taken.
+    expect(mockedLoadMeta).toHaveBeenCalled();
   });
 
   it('a body-carrying response still works and caches its bodies', async () => {

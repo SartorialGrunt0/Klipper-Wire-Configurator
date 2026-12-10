@@ -5,7 +5,6 @@ import { useAiStore } from '@/stores/aiStore';
 vi.mock('@/services/api', () => ({
   loadAiState: vi.fn(),
   saveAiState: vi.fn(),
-  loadAiHistory: vi.fn(),
   saveAiHistory: vi.fn(),
 }));
 

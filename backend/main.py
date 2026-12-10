@@ -1,6 +1,7 @@
 """Klipper Wire Configurator - Backend Application"""
 import os
 import threading
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 import socket
@@ -65,6 +66,9 @@ async def _app_lifespan(app: FastAPI):
     yield
 
 
+logger = logging.getLogger(__name__)
+
+
 def _warm_native_read_caches() -> None:
     """Parse + validate the stored config root once so caches are warm.
 
@@ -94,7 +98,11 @@ def _warm_native_read_caches() -> None:
         for cfg in configs.values():
             detect_board_from_config(cfg)
     except Exception:
-        pass
+        # Swallowed by design (boot must never fail because of the head
+        # start) but LOGGED: a silent swallow makes a broken warm-up
+        # indistinguishable from an empty host — first read is just quietly
+        # cold again (PR #50 C1).
+        logger.warning("native read cache warm-up failed", exc_info=True)
 
 
 app = FastAPI(title="Klipper Wire Configurator", version="1.0.0", lifespan=_app_lifespan)

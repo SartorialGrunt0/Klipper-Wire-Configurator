@@ -1467,24 +1467,17 @@ export async function loadAiState(): Promise<AiStateFile> {
 /** Persist AI settings + the in-progress conversation to the local file. */
 export async function saveAiState(state: AiStateFile): Promise<void> {
   try {
-    await fetch('/ai/state', {
+    const res = await fetch('/ai/state', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(state),
     });
+    // Best-effort — a failed save must not break the chat UI, but a
+    // rejected POST (500, proxy error) is invisible without this line:
+    // the transcript just never persists (PR #50 C3).
+    if (!res.ok) console.warn(`ai state save rejected: HTTP ${res.status}`);
   } catch {
-    // Best-effort — a failed save shouldn't break the chat UI.
-  }
-}
-
-/** Load the saved chat history from the local file. */
-export async function loadAiHistory(): Promise<AiHistoryFile> {
-  try {
-    const res = await fetch('/ai/history');
-    if (!res.ok) return {};
-    return (await res.json()) as AiHistoryFile;
-  } catch {
-    return {};
+    // transport-level failure — same best-effort posture
   }
 }
 
@@ -1528,11 +1521,14 @@ export async function getAiHistoryConversation(id: string): Promise<unknown | nu
  *  rewrite the whole archive — it does not hold the other bodies). */
 export async function appendAiHistoryConversation(conversation: unknown): Promise<void> {
   try {
-    await fetch('/ai/history/append', {
+    const res = await fetch('/ai/history/append', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ conversation }),
     });
+    // A silently rejected append loses a whole conversation at reload
+    // (PR #50 C3) — same best-effort posture, but say so.
+    if (!res.ok) console.warn(`ai history append rejected: HTTP ${res.status}`);
   } catch {
     // Best-effort — a failed save shouldn't break the chat UI.
   }
