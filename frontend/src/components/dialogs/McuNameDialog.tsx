@@ -1,7 +1,10 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface McuNameDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   /** Title shown at the top of the dialog. */
   title?: string;
   /** Explanatory message below the title. */
@@ -24,6 +27,7 @@ export default function McuNameDialog({
   initialValue = '',
   onConfirm,
   onCancel,
+  motion,
 }: McuNameDialogProps) {
   const [value, setValue] = useState(initialValue);
   const [error, setError] = useState('');
@@ -64,6 +68,7 @@ export default function McuNameDialog({
 
   return (
     <Modal
+      motion={motion}
       label={title}
       backdropClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/60"
       panelClassName="bg-[var(--color-bg-secondary)] border border-[var(--color-bg-tertiary)] rounded-lg shadow-xl p-6 w-96 max-w-[90vw]"
@@ -92,7 +97,7 @@ export default function McuNameDialog({
         />
 
         {error && (
-          <p className="text-xs text-[var(--color-error)] mt-1">{error}</p>
+          <p className="text-xs text-[var(--color-danger-text)] mt-1">{error}</p>
         )}
 
         <div className="flex justify-end gap-2 mt-4">
@@ -104,7 +109,7 @@ export default function McuNameDialog({
           </button>
           <button
             onClick={handleSubmit}
-            className="px-4 py-1.5 rounded text-sm bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] transition-colors"
+            className="px-4 py-1.5 rounded text-sm bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] transition-colors"
           >
             Confirm
           </button>

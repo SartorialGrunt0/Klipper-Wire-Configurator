@@ -1,5 +1,6 @@
 import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { isTabbable, nextTrapIndex, probeElement } from '../utils/focusTrap';
+import type { DialogMotion } from '../hooks/useDialogMotion';
 
 /**
  * Shared modal wrapper: backdrop + panel with role="dialog", aria-modal,
@@ -37,6 +38,9 @@ export interface ModalProps {
   panelStyle?: CSSProperties;
   /** Set false when the dialog manages its own initial focus entirely. */
   claimFocus?: boolean;
+  /** Enter/exit motion from the parent's useDialogMotion. Absent = today's
+   *  snap-in/snap-out (every unwired call site keeps working unchanged). */
+  motion?: DialogMotion;
 }
 
 const DEFAULT_BACKDROP = 'fixed inset-0 z-50 flex items-center justify-center bg-black/50';
@@ -50,9 +54,11 @@ export default function Modal({
   panelClassName = '',
   panelStyle,
   claimFocus = true,
+  motion,
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
+  const phase = motion?.phase ?? 'open';
 
   useEffect(() => {
     restoreRef.current =
@@ -81,6 +87,18 @@ export default function Modal({
     };
   }, [claimFocus]);
 
+  // Focus returns to the trigger at the START of the exit, not at unmount:
+  // the dying panel is inert for its ~110ms window, so a Tab or an
+  // AT pass during the fade must already be talking to the real page,
+  // not a corpse. The unmount cleanup below stays for the non-animated
+  // paths (restoreRef cleared here, so no double-restore).
+  useEffect(() => {
+    if (phase !== 'closing') return;
+    const prev = restoreRef.current;
+    if (prev && document.contains(prev)) prev.focus({ preventScroll: true });
+    restoreRef.current = null;
+  }, [phase]);
+
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'Tab') return;
     // A control inside the dialog already handled this Tab (e.g. the chat
@@ -99,7 +117,14 @@ export default function Modal({
   };
 
   return (
-    <div className={backdropClassName} onClick={onClose} onKeyDown={handleKeyDown}>
+    <div
+      className={`kl-overlay ${backdropClassName}`}
+      style={motion?.vars}
+      data-phase={phase}
+      inert={phase === 'closing'}
+      onClick={onClose}
+      onKeyDown={handleKeyDown}
+    >
       <div
         ref={panelRef}
         role="dialog"
@@ -107,7 +132,8 @@ export default function Modal({
         aria-labelledby={labelledBy}
         aria-label={label}
         tabIndex={-1}
-        className={panelClassName}
+        className={`kl-dialog ${panelClassName}`}
+        data-phase={phase}
         style={panelStyle}
         onClick={(e) => e.stopPropagation()}
       >

@@ -1,6 +1,7 @@
 import { memo, useCallback, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useGraphStore } from '../../stores/graphStore';
+import { useDialogMotion } from '../../hooks/useDialogMotion';
 
 interface NodeActionsProps {
   nodeId: string;
@@ -24,6 +25,7 @@ const CONFIRM_Z_INDEX = 1000;
 function NodeActions({ nodeId, color, onDeleteRequested }: NodeActionsProps) {
   const { removeNode, duplicateNode, nodes } = useGraphStore();
   const [showConfirm, setShowConfirm] = useState(false);
+  const confirmMotion = useDialogMotion(showConfirm);
   const deleteButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const nodeType = nodes.find((n) => n.id === nodeId)?.type;
@@ -75,17 +77,19 @@ function NodeActions({ nodeId, color, onDeleteRequested }: NodeActionsProps) {
         ref={deleteButtonRef}
         onClick={handleDelete}
         title="Delete"
-        className="flex items-center justify-center w-5 h-5 rounded hover:bg-red-500/20 transition-colors text-red-400"
+        className="flex items-center justify-center w-5 h-5 rounded hover:bg-[var(--color-danger)]/20 transition-colors text-[var(--color-danger-text)]"
       >
         <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
           <path d="M3 4h10M5.5 4V3a1 1 0 011-1h3a1 1 0 011 1v1M6 7v4M10 7v4M4 4l.8 9a1 1 0 001 .9h4.4a1 1 0 001-.9L12 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
 
-      {showConfirm && createPortal(
+      {confirmMotion.mounted && createPortal(
         <div
-          className="fixed rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] p-3 shadow-2xl"
-          style={confirmStyle}
+          className="kl-menu fixed rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] p-3 shadow-2xl"
+          style={{ ...confirmStyle, ...confirmMotion.vars }}
+          data-phase={confirmMotion.phase}
+          inert={confirmMotion.phase === 'closing'}
           onClick={(event) => event.stopPropagation()}
         >
           <p className="text-[11px] leading-5 text-[var(--color-text-primary)]">
@@ -100,7 +104,7 @@ function NodeActions({ nodeId, color, onDeleteRequested }: NodeActionsProps) {
             </button>
             <button
               onClick={handleConfirmDelete}
-              className="rounded-md bg-[var(--color-error)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-bg-primary)] hover:opacity-90"
+              className="rounded-md bg-[var(--color-error)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-on-error)] hover:opacity-90"
             >
               Delete
             </button>

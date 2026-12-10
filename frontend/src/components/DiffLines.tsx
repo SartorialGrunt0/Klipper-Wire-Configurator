@@ -23,9 +23,9 @@ import type React from 'react';
  * 2026-10-09: the 8px row padding read as a coloured box around each number).
  */
 const ROW_CLASS: Record<DiffLine['type'], string> = {
-  added: 'w-max min-w-full bg-green-500/15 text-green-400',
-  removed: 'w-max min-w-full bg-red-500/15 text-red-400',
-  header: 'w-max min-w-full bg-blue-500/10 text-blue-400',
+  added: 'w-max min-w-full bg-[var(--color-success)]/15 text-[var(--color-success-text)]',
+  removed: 'w-max min-w-full bg-[var(--color-danger)]/15 text-[var(--color-danger-text)]',
+  header: 'w-max min-w-full bg-[var(--color-info)]/10 text-[var(--color-info-text)]',
   context: 'w-max min-w-full text-[var(--color-text-secondary)]',
 };
 

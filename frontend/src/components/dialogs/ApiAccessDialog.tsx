@@ -3,8 +3,11 @@ import Modal from '../Modal';
 import { useNativeStore } from '../../stores/nativeStore';
 import { copyText } from '../../utils/clipboard';
 import { EXPIRY_PRESETS, expiryFromPreset, type ExpiryPreset } from '../../utils/keyExpiry';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface ApiAccessDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
 }
 
@@ -71,7 +74,7 @@ function FolderTab({ active, onClick, children }: { active: boolean; onClick: ()
   );
 }
 
-export default function ApiAccessDialog({ onClose }: ApiAccessDialogProps) {
+export default function ApiAccessDialog({ onClose, motion }: ApiAccessDialogProps) {
   const [tab, setTab] = useState<'moonraker' | 'kwc'>('moonraker');
 
   const moonrakerKeySet = useNativeStore((s) => s.moonrakerKeySet);
@@ -169,6 +172,7 @@ export default function ApiAccessDialog({ onClose }: ApiAccessDialogProps) {
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="API Access"
       backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
@@ -216,7 +220,7 @@ export default function ApiAccessDialog({ onClose }: ApiAccessDialogProps) {
                 type="button"
                 onClick={() => void save()}
                 disabled={busy}
-                className={`px-3 rounded-lg font-medium bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:opacity-90 disabled:opacity-50 whitespace-nowrap transition-opacity ${CONTROL} ${BUTTON_BORDER_FIX}`}
+                className={`px-3 rounded-lg font-medium bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:opacity-90 disabled:opacity-50 whitespace-nowrap transition-opacity ${CONTROL} ${BUTTON_BORDER_FIX}`}
               >
                 {busy ? 'Saving…' : 'Save'}
               </button>
@@ -229,7 +233,7 @@ export default function ApiAccessDialog({ onClose }: ApiAccessDialogProps) {
                   disabled={busy}
                   // Standard delete styling: solid red, same as the Flash
                   // dialog's Delete artifact and Chat history's Delete All.
-                  className={`px-3 rounded-lg text-xs font-medium bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 transition-colors ${CONTROL} ${BUTTON_BORDER_FIX}`}
+                  className={`px-3 rounded-lg text-xs font-medium bg-[var(--color-danger-strong)] text-white hover:bg-[var(--color-danger-hover)] disabled:opacity-50 transition-colors ${CONTROL} ${BUTTON_BORDER_FIX}`}
                 >
                   Remove stored token
                 </button>
@@ -257,7 +261,7 @@ export default function ApiAccessDialog({ onClose }: ApiAccessDialogProps) {
                 <div className="flex-1 min-w-0">
                   <div className="text-xs text-[var(--color-text-primary)] truncate">
                     {k.name || <span className="italic text-[var(--color-text-secondary)]">(unnamed)</span>}
-                    {k.expired && <span className="ml-2 text-[10px] text-[var(--color-error)]">expired</span>}
+                    {k.expired && <span className="ml-2 text-[10px] text-[var(--color-danger-text)]">expired</span>}
                   </div>
                   <div className="text-[10px] font-mono text-[var(--color-text-secondary)] truncate">
                     {k.key_prefix}
@@ -288,7 +292,7 @@ export default function ApiAccessDialog({ onClose }: ApiAccessDialogProps) {
                     setCopiedId(null);
                     void removeKey(k.id);
                   }}
-                  className="h-6 px-2 rounded text-[10px] font-medium border border-transparent bg-red-600 text-white hover:bg-red-700 transition-colors"
+                  className="h-6 px-2 rounded text-[10px] font-medium border border-transparent bg-[var(--color-danger-strong)] text-white hover:bg-[var(--color-danger-hover)] transition-colors"
                 >
                   Delete
                 </button>
@@ -305,7 +309,7 @@ export default function ApiAccessDialog({ onClose }: ApiAccessDialogProps) {
                   <button
                     type="button"
                     onClick={() => copy(freshKey, 'new')}
-                    className={`px-3 rounded-lg font-medium bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:opacity-90 whitespace-nowrap transition-opacity ${CONTROL} ${BUTTON_BORDER_FIX}`}
+                    className={`px-3 rounded-lg font-medium bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:opacity-90 whitespace-nowrap transition-opacity ${CONTROL} ${BUTTON_BORDER_FIX}`}
                   >
                     {copiedId === 'new' ? 'Copied' : 'Copy'}
                   </button>
@@ -353,7 +357,7 @@ export default function ApiAccessDialog({ onClose }: ApiAccessDialogProps) {
                   <button
                     type="button"
                     onClick={() => void addKey()}
-                    className={`px-3 rounded-lg font-medium bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:opacity-90 whitespace-nowrap transition-opacity ${CONTROL} ${BUTTON_BORDER_FIX}`}
+                    className={`px-3 rounded-lg font-medium bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:opacity-90 whitespace-nowrap transition-opacity ${CONTROL} ${BUTTON_BORDER_FIX}`}
                   >
                     Create key
                   </button>
@@ -364,7 +368,7 @@ export default function ApiAccessDialog({ onClose }: ApiAccessDialogProps) {
         )}
 
         {error && (
-          <p className="text-xs text-[var(--color-error)]">{error}</p>
+          <p className="text-xs text-[var(--color-danger-text)]">{error}</p>
         )}
         {saved && !error && (
           <p className="text-xs text-[var(--color-success, var(--color-accent))]">Saved.</p>

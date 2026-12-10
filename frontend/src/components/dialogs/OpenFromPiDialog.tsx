@@ -10,12 +10,15 @@ import { isBackupConfigFilename } from '../../utils/backupFiles';
 import { discardReview } from '../../services/changeSetReview';
 import type { ConfigFile, ValidationResult } from '../../types/config';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface OpenFromPiDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
 }
 
-export default function OpenFromPiDialog({ onClose }: OpenFromPiDialogProps) {
+export default function OpenFromPiDialog({ onClose, motion }: OpenFromPiDialogProps) {
   const { configPath, setConfigPath } = useNativeStore();
   const [pathInput, setPathInput] = useState(configPath);
   const [files, setFiles] = useState<api.NativeConfigFile[]>([]);
@@ -180,6 +183,7 @@ export default function OpenFromPiDialog({ onClose }: OpenFromPiDialogProps) {
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Open from Host"
       backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
@@ -215,7 +219,7 @@ export default function OpenFromPiDialog({ onClose }: OpenFromPiDialogProps) {
             />
             <button
               onClick={handlePathChange}
-              className="px-3 py-1.5 rounded-md text-xs font-medium bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)] transition-colors"
+              className="px-3 py-1.5 rounded-md text-xs font-medium bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] transition-colors"
             >
               Refresh
             </button>
@@ -273,8 +277,8 @@ export default function OpenFromPiDialog({ onClose }: OpenFromPiDialogProps) {
         {/* Status message */}
         {message && (
           <div className={`px-4 py-2 text-xs ${
-            status === 'error' ? 'text-red-400' :
-            status === 'success' ? 'text-green-400' :
+            status === 'error' ? 'text-[var(--color-danger-text)]' :
+            status === 'success' ? 'text-[var(--color-success-text)]' :
             'text-[var(--color-text-secondary)]'
           }`}>
             {message}
@@ -314,7 +318,7 @@ export default function OpenFromPiDialog({ onClose }: OpenFromPiDialogProps) {
               <button
                 onClick={handleImport}
                 disabled={status === 'importing' || selectedCount === 0}
-                className="px-4 py-1.5 rounded-md text-xs font-medium bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:opacity-90 transition-colors disabled:opacity-50"
+                className="px-4 py-1.5 rounded-md text-xs font-medium bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:opacity-90 transition-colors disabled:opacity-50"
               >
                 {status === 'importing' ? 'Reading...' : `Open ${selectedCount} File${selectedCount !== 1 ? 's' : ''}`}
               </button>

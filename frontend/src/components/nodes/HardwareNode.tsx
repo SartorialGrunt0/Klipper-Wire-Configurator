@@ -10,7 +10,7 @@ import {
   CONTAINER_PADDING_BOTTOM,
   COLLAPSED_HEIGHT,
 } from '../../constants/graphLayout';
-import { HARDWARE_COLORS, HARDWARE_SHAPES } from '../../constants/graphColors';
+import { HARDWARE_COLORS, HARDWARE_SHAPES, withAlpha } from '../../constants/graphColors';
 import NodeActions from './NodeActions';
 import WarningBadge from './WarningBadge';
 import { validationDotsVisible } from '../../utils/validationVisibility';
@@ -125,7 +125,7 @@ function HardwareNode({ data, selected, id }: NodeProps) {
                 setShowDeleteConfirm(false);
                 removeNode(id);
               }}
-              className="rounded-md bg-[var(--color-error)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-bg-primary)] hover:opacity-90"
+              className="rounded-md bg-[var(--color-error)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-on-error)] hover:opacity-90"
             >
               Delete
             </button>
@@ -140,11 +140,11 @@ function HardwareNode({ data, selected, id }: NodeProps) {
           style={{
             width: PREVIEW_WIDTH,
             minHeight: Math.max(previewHeight - PREVIEW_COLLAPSED_HEIGHT, 104),
-            borderColor: `${color}44`,
-            boxShadow: `0 16px 32px ${color}1f`,
+            borderColor: withAlpha(color, '44'),
+            boxShadow: `0 16px 32px ${withAlpha(color, '1f')}`,
           }}
         >
-          <div className="kwc-node-body" style={{ borderBottom: `1px solid ${color}22` }}>
+          <div className="kwc-node-body" style={{ borderBottom: `1px solid ${withAlpha(color, '22')}` }}>
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs opacity-60 uppercase tracking-wider">
                 Drop Into {hardwareTypeLabel}
@@ -160,7 +160,7 @@ function HardwareNode({ data, selected, id }: NodeProps) {
 
           <div
             className="flex justify-between gap-3 px-3 py-2"
-            style={{ borderTop: `1px dashed ${color}22` }}
+            style={{ borderTop: `1px dashed ${withAlpha(color, '22')}` }}
           >
             <div className="flex-1 rounded-lg border border-transparent bg-black/10 px-3 py-2">
               <div className="text-[9px] uppercase tracking-widest font-semibold opacity-50" style={{ color }}>
@@ -219,7 +219,7 @@ function HardwareNode({ data, selected, id }: NodeProps) {
       {/* Header */}
       <div
         className="kwc-node-header"
-        style={{ backgroundColor: `${color}22`, borderBottom: `1px solid ${color}44` }}
+        style={{ backgroundColor: withAlpha(color, '22'), borderBottom: `1px solid ${withAlpha(color, '44')}` }}
       >
         <div className="flex items-start gap-2 min-w-0 flex-1">
           {dotsVisible && <WarningBadge status={validationStatus} />}
@@ -255,7 +255,7 @@ function HardwareNode({ data, selected, id }: NodeProps) {
       {!collapsed && (
         <>
           {/* Hardware info */}
-          <div className="kwc-node-body" style={{ borderBottom: `1px solid ${color}22` }}>
+          <div className="kwc-node-body" style={{ borderBottom: `1px solid ${withAlpha(color, '22')}` }}>
             <div className="text-xs opacity-60 uppercase tracking-wider">
               {hardwareTypeLabel}
             </div>
@@ -267,7 +267,7 @@ function HardwareNode({ data, selected, id }: NodeProps) {
           {/* Column guide labels */}
           <div
             className="flex justify-between px-3 py-1"
-            style={{ borderBottom: `1px dashed ${color}22` }}
+            style={{ borderBottom: `1px dashed ${withAlpha(color, '22')}` }}
           >
             <span
               className="text-[9px] uppercase tracking-widest font-semibold opacity-40"

@@ -14,14 +14,14 @@ import type { ReactNode } from 'react';
 export type PillTone = 'error' | 'warning' | 'accent' | 'neutral';
 
 const TONE_CLASS: Record<PillTone, string> = {
-  error: 'bg-[var(--color-error)]/20 text-[var(--color-error)]',
-  warning: 'bg-[var(--color-warning)]/20 text-[var(--color-warning)]',
-  accent: 'bg-[var(--color-accent)]/20 text-[var(--color-accent)]',
+  error: 'bg-[var(--color-error)]/20 text-[var(--color-danger-text)]',
+  warning: 'bg-[var(--color-warning)]/15 text-[var(--color-warning-text)]',  // /20 measured 4.42 in light (PR #50 B7)
+  accent: 'bg-[var(--color-accent)]/20 text-[var(--color-accent-text)]',
   neutral: 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]',
 };
 
 export const StatusPill = ({ tone, children }: { tone: PillTone; children: ReactNode }) => (
-  <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${TONE_CLASS[tone]}`}>{children}</span>
+  <span className={`kl-pop text-[10px] px-1.5 py-0.5 rounded-full ${TONE_CLASS[tone]}`}>{children}</span>
 );
 
 /** Solid count badge: red-600 destructive fill when errors are present,
@@ -29,10 +29,10 @@ export const StatusPill = ({ tone, children }: { tone: PillTone; children: React
 export const FindingsPill = ({ count, errorCount }: { count: number; errorCount: number }) =>
   count > 0 ? (
     <span
-      className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+      className={`kl-pop text-[10px] px-1.5 py-0.5 rounded-full ${
         errorCount > 0
-          ? 'bg-red-600 text-white'
-          : 'bg-[var(--color-warning)] text-[var(--color-bg-primary)]'
+          ? 'bg-[var(--color-danger-strong)] text-white'
+          : 'bg-[var(--color-warning)] text-[var(--color-on-warning)]'
       }`}
     >
       {count} finding{count !== 1 ? 's' : ''}

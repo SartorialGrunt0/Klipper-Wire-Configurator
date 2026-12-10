@@ -9,12 +9,15 @@ import { buildLayoutPayload, restoreLayoutAfterRebuild } from '../../utils/layou
 import { discardReview } from '../../services/changeSetReview';
 import type { ConfigFile, ValidationResult } from '../../types/config';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface RevertDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
 }
 
-export default function RevertDialog({ onClose }: RevertDialogProps) {
+export default function RevertDialog({ onClose, motion }: RevertDialogProps) {
   const configPath = useNativeStore((s) => s.configPath);
   const [status, setStatus] = useState<'idle' | 'reverting' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState('');
@@ -100,6 +103,7 @@ export default function RevertDialog({ onClose }: RevertDialogProps) {
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Revert Changes"
       backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
@@ -119,8 +123,8 @@ export default function RevertDialog({ onClose }: RevertDialogProps) {
         <div className="p-4">
           {status === 'idle' && (
             <div className="space-y-3">
-              <div className="px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30">
-                <p className="text-xs text-amber-400">
+              <div className="px-3 py-2 rounded-lg bg-[var(--color-warning)]/10 border border-[var(--color-warning)]/30">
+                <p className="text-xs text-[var(--color-warning-text)]">
                   This will discard all unsaved changes and reload the config from the host.
                 </p>
               </div>
@@ -141,8 +145,8 @@ export default function RevertDialog({ onClose }: RevertDialogProps) {
 
           {message && status !== 'idle' && (
             <p className={`text-xs ${
-              status === 'error' ? 'text-red-400' :
-              status === 'success' ? 'text-green-400' :
+              status === 'error' ? 'text-[var(--color-danger-text)]' :
+              status === 'success' ? 'text-[var(--color-success-text)]' :
               'text-[var(--color-text-secondary)]'
             }`}>
               {message}
@@ -161,7 +165,7 @@ export default function RevertDialog({ onClose }: RevertDialogProps) {
           {status === 'idle' && (
             <button
               onClick={handleRevert}
-              className="px-4 py-1.5 rounded-md text-xs font-medium bg-red-600 text-white hover:bg-red-700 transition-colors"
+              className="px-4 py-1.5 rounded-md text-xs font-medium bg-[var(--color-danger-strong)] text-white hover:bg-[var(--color-danger-hover)] transition-colors"
             >
               Revert All Changes
             </button>

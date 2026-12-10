@@ -6,7 +6,7 @@ import WarningBadge from './WarningBadge';
 import { validationDotsVisible } from '../../utils/validationVisibility';
 import { useVisibility } from '../../stores/validationSettingsStore';
 import type { ValidationStatus } from '../../types/graph';
-import { FEATURE_COLORS } from '../../constants/graphColors';
+import { FEATURE_COLORS, withAlpha } from '../../constants/graphColors';
 
 function FeatureNode({ data, selected, id }: NodeProps) {
   const nodeData = data as unknown as FeatureNodeData;
@@ -43,7 +43,7 @@ function FeatureNode({ data, selected, id }: NodeProps) {
 
       <div
         className="kwc-tile-header"
-        style={{ backgroundColor: `${color}15`, borderLeft: `3px solid ${color}` }}
+        style={{ backgroundColor: withAlpha(color, '15'), borderLeft: `3px solid ${color}` }}
       >
         {dotsVisible && <WarningBadge status={effectiveValidationStatus} />}
         <span className="text-xs truncate" style={{ color }}>

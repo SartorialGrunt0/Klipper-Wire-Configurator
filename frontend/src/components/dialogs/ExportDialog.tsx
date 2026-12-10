@@ -9,8 +9,11 @@ import * as api from '../../services/api';
 import type { ConfigFile } from '../../types/config';
 import Modal from '../Modal';
 import { StatusPill, FindingsPill } from '../FileStatusPill';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface ExportDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
   /** Switch the main view to the text editor so a findings click can land on
    *  the file/line (the text editor consumes the store's pending line jump
@@ -62,7 +65,7 @@ const FileListItem = ({
 }) => (
   <label
     className={`group flex items-center gap-2 px-2 py-1.5 rounded-md cursor-pointer ${
-      exportedOnce && selectedFiles.has(fn) ? 'bg-green-500/10' : 'hover:bg-[var(--color-bg-primary)]'
+      exportedOnce && selectedFiles.has(fn) ? 'bg-[var(--color-success)]/10' : 'hover:bg-[var(--color-bg-primary)]'
     }`}
   >
     <input
@@ -79,7 +82,7 @@ const FileListItem = ({
       </div>
     </div>
     {!s.hasOriginal && (
-      <span className="shrink-0 text-[10px] font-semibold text-[var(--color-warning)]">new</span>
+      <span className="shrink-0 text-[10px] font-semibold text-[var(--color-warning-text)]">new</span>
     )}
     {findingCount > 0 && (
       <span className="shrink-0 text-[10px] font-semibold text-[var(--color-text-secondary)]" title={`${findingCount} validation finding${findingCount !== 1 ? 's' : ''}`}>
@@ -124,11 +127,11 @@ const ReviewItem = ({
                 key={i}
                 className={
                   line.type === 'added'
-                    ? 'w-max min-w-full bg-green-500/15 text-green-400 px-3'
+                    ? 'w-max min-w-full bg-[var(--color-success)]/15 text-[var(--color-success-text)] px-3'
                     : line.type === 'removed'
-                      ? 'w-max min-w-full bg-red-500/15 text-red-400 px-3'
+                      ? 'w-max min-w-full bg-[var(--color-danger)]/15 text-[var(--color-danger-text)] px-3'
                       : line.type === 'header'
-                        ? 'w-max min-w-full bg-blue-500/10 text-blue-400 px-3 py-0.5'
+                        ? 'w-max min-w-full bg-[var(--color-info)]/10 text-[var(--color-info-text)] px-3 py-0.5'
                         : 'w-max min-w-full text-[var(--color-text-secondary)] px-3'
                 }
               >
@@ -181,7 +184,7 @@ const ReviewItem = ({
   );
 };
 
-export default function ExportDialog({ onClose, onShowTextView }: ExportDialogProps) {
+export default function ExportDialog({ onClose, motion, onShowTextView }: ExportDialogProps) {
   const storeSnapshot = useRef(useConfigStore.getState());
   const { configFiles, originalTexts } = storeSnapshot.current;
 
@@ -336,6 +339,7 @@ export default function ExportDialog({ onClose, onShowTextView }: ExportDialogPr
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Export Configuration"
       backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
@@ -386,7 +390,7 @@ export default function ExportDialog({ onClose, onShowTextView }: ExportDialogPr
                 </div>
               )}
               {hasErrors && (
-                <div className="mt-3 p-2 rounded-lg bg-[var(--color-error)]/10 text-xs text-[var(--color-error)]">
+                <div className="mt-3 p-2 rounded-lg bg-[var(--color-error)]/10 text-xs text-[var(--color-danger-text)]">
                   ⚠ Some files have validation errors. They will still be exported.
                 </div>
               )}
@@ -428,7 +432,7 @@ export default function ExportDialog({ onClose, onShowTextView }: ExportDialogPr
           )}
         </div>
         {exportStatus === 'error' && (
-          <div className="px-4 py-2 text-xs text-red-400">
+          <div className="px-4 py-2 text-xs text-[var(--color-danger-text)]">
             {exportMessage}
           </div>
         )}
@@ -456,7 +460,7 @@ export default function ExportDialog({ onClose, onShowTextView }: ExportDialogPr
           <button
             onClick={handleExport}
             disabled={exportableCount === 0 || selectedFiles.size === 0 || exportStatus === 'loading'}
-            className="px-4 py-1.5 rounded-md text-xs font-medium bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className="px-4 py-1.5 rounded-md text-xs font-medium bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {exportStatus === 'loading'
               ? 'Exporting...'

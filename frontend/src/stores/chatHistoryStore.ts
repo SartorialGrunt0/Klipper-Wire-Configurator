@@ -1,5 +1,13 @@
 import { create } from 'zustand';
-import { loadAiHistory, saveAiHistory } from '../services/api';
+import {
+  saveAiHistory,
+  loadAiHistoryMeta,
+  getAiHistoryConversation,
+  appendAiHistoryConversation,
+  deleteAiHistoryConversationFile,
+  clearAiHistoryFile,
+} from '../services/api';
+import type { AiConversationMeta } from '../services/api';
 import type { ChatMessage, AiSettings } from './aiStore';
 import { isWorkLedgerDecision } from './workLedgerStore';
 import type { WorkLedgerDecision } from '../utils/chatWorkLedger';
@@ -19,8 +27,14 @@ export interface SavedConversation {
   workLedger?: WorkLedgerDecision[];
 }
 
+/** What the History list needs per row. Message bodies stay in the
+ *  backend file until a conversation is actually opened — the full
+ *  archive is multi-MB (tool traces + edit-diff text) and a page load
+ *  used to download all of it to render titles and counts. */
+export type ConversationMeta = AiConversationMeta;
+
 interface ChatHistoryState {
-  conversations: SavedConversation[];
+  conversations: ConversationMeta[];
   _loaded: boolean;
   saveConversation: (
     messages: ChatMessage[],
@@ -29,6 +43,9 @@ interface ChatHistoryState {
   ) => string;
   deleteConversation: (id: string) => void;
   loadConversations: () => Promise<void>;
+  /** Full body for one id (lazy fetch, cached after the first hit).
+   *  Null when the conversation vanished from the file. */
+  ensureConversation: (id: string) => Promise<SavedConversation | null>;
   clearHistory: () => void;
 }
 
@@ -55,6 +72,31 @@ function isSavedConversation(value: unknown): value is SavedConversation {
   );
 }
 
+function isConversationMeta(value: unknown): value is ConversationMeta {
+  const v = value as ConversationMeta;
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof v.id === 'string' &&
+    typeof v.title === 'string' &&
+    typeof v.timestamp === 'number' &&
+    typeof v.messageCount === 'number'
+  );
+}
+
+function metaOf(entry: SavedConversation): ConversationMeta {
+  // Mirrors the server's slim counts (ChatHistoryDialog renders these
+  // verbatim): visible-user excludes hiddenFromUser splices.
+  return {
+    id: entry.id,
+    title: entry.title,
+    timestamp: entry.timestamp,
+    messageCount: entry.messages.length,
+    userCount: entry.messages.filter((m) => m.role === 'user' && !m.hiddenFromUser).length,
+    assistantCount: entry.messages.filter((m) => m.role === 'assistant').length,
+  };
+}
+
 function loadFromStorage(): SavedConversation[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -67,23 +109,15 @@ function loadFromStorage(): SavedConversation[] {
   }
 }
 
-// Debounced save to the backend file so rapid save/delete actions coalesce
-// into a single POST.
-let historySaveTimer: ReturnType<typeof setTimeout> | null = null;
-let pendingHistory: SavedConversation[] | null = null;
+// Bodies live here, not in the store: the list state stays slim, and an
+// opened conversation is fetched at most once per session. Module-level
+// (not state) so it never triggers rerenders or gets serialized.
+const bodyCache = new Map<string, SavedConversation>();
 
-function scheduleSaveToFile(conversations: SavedConversation[]): void {
-  pendingHistory = conversations;
-  if (historySaveTimer !== null) return;
-  historySaveTimer = setTimeout(() => {
-    historySaveTimer = null;
-    const toSave = pendingHistory;
-    pendingHistory = null;
-    if (toSave) {
-      void saveAiHistory({ conversations: toSave });
-    }
-  }, 400);
-}
+// One-time localStorage -> file migration still writes the whole archive
+// in a single POST; the day-to-day mutations are per-conversation and
+// need no coalescing (each is one small entry).
+let migrationTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const useChatHistoryStore = create<ChatHistoryState>()((set, get) => ({
   conversations: [],
@@ -91,20 +125,39 @@ export const useChatHistoryStore = create<ChatHistoryState>()((set, get) => ({
 
   loadConversations: async () => {
     if (get()._loaded) return;
-    // Prefer the backend file; fall back to localStorage migration.
-    const file = await loadAiHistory();
-    const fileConversations = Array.isArray(file?.conversations)
-      ? file.conversations.filter(isSavedConversation)
-      : null;
-    if (fileConversations !== null && fileConversations.length > 0) {
-      set({ conversations: fileConversations, _loaded: true });
+    // Prefer the backend file (slim); fall back to localStorage migration.
+    const file = await loadAiHistoryMeta();
+    const entries = Array.isArray(file?.conversations) ? file.conversations : null;
+    if (entries !== null && entries.length > 0) {
+      if (file.slim === true) {
+        set({ conversations: entries.filter(isConversationMeta), _loaded: true });
+        return;
+      }
+      // Body-carrying response (older backend): keep the bodies cached.
+      const bodies = entries.filter(isSavedConversation);
+      for (const body of bodies) bodyCache.set(body.id, body);
+      set({ conversations: bodies.map(metaOf), _loaded: true });
       return;
     }
     const local = loadFromStorage();
-    set({ conversations: local, _loaded: true });
+    for (const body of local) bodyCache.set(body.id, body);
+    set({ conversations: local.map(metaOf), _loaded: true });
     if (local.length > 0) {
-      scheduleSaveToFile(local);
+      if (migrationTimer !== null) clearTimeout(migrationTimer);
+      migrationTimer = setTimeout(() => {
+        migrationTimer = null;
+        void saveAiHistory({ conversations: local });
+      }, 400);
     }
+  },
+
+  ensureConversation: async (id: string) => {
+    const cached = bodyCache.get(id);
+    if (cached) return cached;
+    const body = await getAiHistoryConversation(id);
+    if (!isSavedConversation(body)) return null;
+    bodyCache.set(id, body);
+    return body;
   },
 
   saveConversation: (messages, settings, workLedger): string => {
@@ -128,21 +181,25 @@ export const useChatHistoryStore = create<ChatHistoryState>()((set, get) => ({
       ...(decisions.length > 0 ? { workLedger: decisions } : {}),
     };
 
-    const conversations = get().conversations;
-    const updated = [entry, ...conversations].slice(0, MAX_SAVED_CONVERSATIONS);
-    scheduleSaveToFile(updated);
+    bodyCache.set(id, entry);
+    // Meta list is display state only — the server trims the file itself
+    // (the client no longer holds every body to rewrite it).
+    const updated = [metaOf(entry), ...get().conversations].slice(0, MAX_SAVED_CONVERSATIONS);
+    void appendAiHistoryConversation(entry);
     set({ conversations: updated });
     return id;
   },
 
   deleteConversation: (id: string) => {
     const conversations = get().conversations.filter((c) => c.id !== id);
-    scheduleSaveToFile(conversations);
+    bodyCache.delete(id);
+    void deleteAiHistoryConversationFile(id);
     set({ conversations });
   },
 
   clearHistory: () => {
-    scheduleSaveToFile([]);
+    bodyCache.clear();
+    void clearAiHistoryFile();
     set({ conversations: [] });
   },
 }));

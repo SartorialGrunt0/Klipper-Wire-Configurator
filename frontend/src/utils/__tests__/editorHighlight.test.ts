@@ -28,10 +28,10 @@ describe('buildHighlightedHtml — plain output', () => {
   it('renders a mixed file exactly as the original implementation did', () => {
     expect(buildHighlightedHtml(text)).toBe(
       '<span style="color: var(--color-text-secondary)"># a comment</span>\n' +
-        '<span style="color: #22d3ee">[stepper_x]</span>\n' +
-        '<span style="color: #60a5fa">microsteps</span><span style="color: var(--color-text-secondary)">: </span><span style="color: var(--color-text-primary)">16</span>\n' +
+        '<span style="color: var(--color-syntax-section)">[stepper_x]</span>\n' +
+        '<span style="color: var(--color-syntax-key)">microsteps</span><span style="color: var(--color-text-secondary)">: </span><span style="color: var(--color-text-primary)">16</span>\n' +
         '<span style="color: var(--color-text-secondary)">  # indented comment</span>\n' +
-        '<span style="color: #22d3ee">[include macros.cfg]</span>\n' +
+        '<span style="color: var(--color-syntax-section)">[include macros.cfg]</span>\n' +
         ' \n' +
         'plain text',
     );
@@ -48,15 +48,15 @@ describe('buildHighlightedHtml — plain output', () => {
 
   it('renders an [include ...] line as a section header (same precedence quirk)', () => {
     expect(buildHighlightedHtml('[include macros.cfg]')).toBe(
-      '<span style="color: #22d3ee">[include macros.cfg]</span>',
+      '<span style="color: var(--color-syntax-section)">[include macros.cfg]</span>',
     );
   });
 
   it('escapes HTML in every branch exactly once', () => {
     expect(buildHighlightedHtml('<b>')).toBe('&lt;b&gt;');
-    expect(buildHighlightedHtml('[a<b]')).toBe('<span style="color: #22d3ee">[a&lt;b]</span>');
+    expect(buildHighlightedHtml('[a<b]')).toBe('<span style="color: var(--color-syntax-section)">[a&lt;b]</span>');
     expect(buildHighlightedHtml('key: <value>')).toBe(
-      '<span style="color: #60a5fa">key</span><span style="color: var(--color-text-secondary)">: </span><span style="color: var(--color-text-primary)">&lt;value&gt;</span>',
+      '<span style="color: var(--color-syntax-key)">key</span><span style="color: var(--color-text-secondary)">: </span><span style="color: var(--color-text-primary)">&lt;value&gt;</span>',
     );
   });
 
@@ -106,7 +106,7 @@ describe('buildHighlightedHtml — inline tints', () => {
 
   it('keeps a line’s own syntax markup inside the tint wrapper', () => {
     expect(buildHighlightedHtml('[stepper_x]\n', { lineSeverities: sev([[1, 'error']]) })).toBe(
-      '<span class="kl-line-error"><span style="color: #22d3ee">[stepper_x]</span></span>\n ',
+      '<span class="kl-line-error"><span style="color: var(--color-syntax-section)">[stepper_x]</span></span>\n ',
     );
   });
 
@@ -122,7 +122,7 @@ describe('buildHighlightedHtml — inline tints', () => {
 
   it('escapes once with a tint present', () => {
     expect(buildHighlightedHtml('key: <v>', { lineSeverities: sev([[1, 'error']]) })).toBe(
-      '<span class="kl-line-error"><span style="color: #60a5fa">key</span><span style="color: var(--color-text-secondary)">: </span><span style="color: var(--color-text-primary)">&lt;v&gt;</span></span>',
+      '<span class="kl-line-error"><span style="color: var(--color-syntax-key)">key</span><span style="color: var(--color-text-secondary)">: </span><span style="color: var(--color-text-primary)">&lt;v&gt;</span></span>',
     );
   });
 });

@@ -39,8 +39,12 @@ import {
   resolveFlashMethod,
   resolveMethodDefaultDevice,
 } from '../../utils/flashPanel';
+import { useDialogMotion } from '../../hooks/useDialogMotion';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface FirmwareDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
 }
 
@@ -468,14 +472,16 @@ function FlashDeviceField({
   );
 }
 
-export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
+export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps) {
   const [activeTarget, setActiveTarget] = useState<FlashTargetKey>('klipper');
   const [panels, setPanels] = useState<Record<FlashTargetKey, FlashPanelState>>(() => ({
     klipper: createEmptyPanelState('klipper'),
     katapult: createEmptyPanelState('katapult'),
   }));
   const [profileDialog, setProfileDialog] = useState<FlashProfileDialogState | null>(null);
+  const profileMotion = useDialogMotion(Boolean(profileDialog));
   const [flashConfirm, setFlashConfirm] = useState<FlashConfirmState | null>(null);
+  const flashConfirmMotion = useDialogMotion(Boolean(flashConfirm));
   const [showTargetSettings, setShowTargetSettings] = useState(false);
   const panelsRef = useRef(panels);
   const logContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1431,8 +1437,8 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
   const flashLabel = flashJobActive ? `Cancel${flashDots}` : (panel.status === 'flashing' ? `Flash${flashDots}` : 'Flash');
   const flashStatusLabel = flashOutcomeLabel(panel.status, panel.commandResult);
   const flashStatusTone =
-    flashStatusLabel === 'failed' ? 'text-red-400'
-    : flashStatusLabel === 'succeeded' ? 'text-emerald-400'
+    flashStatusLabel === 'failed' ? 'text-[var(--color-danger-text)]'
+    : flashStatusLabel === 'succeeded' ? 'text-[var(--color-success-text)]'
     : flashStatusLabel === 'idle' ? 'text-[var(--color-text-secondary)]'
     : 'text-[var(--color-accent)]';
   const saveLabel = panel.status === 'saving' ? 'Saving...' : 'Save';
@@ -1463,8 +1469,19 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
       || (flashDeviceRequired && !trimmedFlashDevice),
   );
 
+  // PR #50 A3: close handlers null these payloads while the exit animation still
+  // needs them — render reads a retained copy, so a dying panel keeps its content.
+  const retainedProfileDialog = useRef(profileDialog);
+  if (profileDialog) retainedProfileDialog.current = profileDialog;
+  const profileDialogView = profileDialog ?? retainedProfileDialog.current;
+  // PR #50 A3: close handlers null these payloads while the exit animation still
+  // needs them — render reads a retained copy, so a dying panel keeps its content.
+  const retainedFlashConfirm = useRef(flashConfirm);
+  if (flashConfirm) retainedFlashConfirm.current = flashConfirm;
+  const flashConfirmView = flashConfirm ?? retainedFlashConfirm.current;
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Flash"
       panelClassName="flex max-h-[92vh] w-[1180px] max-w-[96vw] flex-col overflow-hidden rounded-2xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shadow-2xl"
@@ -1486,7 +1503,7 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
               title="Flash checkout settings"
               className={`rounded p-1 transition-colors ${
                 showTargetSettings
-                  ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]'
+                  ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
                   : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)]'
               }`}
             >
@@ -1520,7 +1537,7 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
                   type="button"
                   onClick={() => void applyCheckoutSettings()}
                   disabled={anyPanelBusy}
-                  className="rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-bg-primary)] transition-colors hover:opacity-90 disabled:opacity-50"
+                  className="rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-accent)] transition-colors hover:opacity-90 disabled:opacity-50"
                 >
                   Save
                 </button>
@@ -1599,7 +1616,7 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
                   }`}
                 >
                   <span>{label}</span>
-                  {targetPanel.isDirty && <span className="ml-2 text-[11px] text-amber-300">unsaved</span>}
+                  {targetPanel.isDirty && <span className="ml-2 text-[11px] text-[var(--color-warning-text-soft)]">unsaved</span>}
                 </button>
               );
             })}
@@ -1700,24 +1717,24 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
             <button
                 onClick={() => void openLoadDialog(activeTarget)}
                 disabled={actionBusy}
-                className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)] disabled:opacity-50"
+                className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] disabled:opacity-50"
               >
                 Load
               </button>
               <button
                 onClick={() => void handleSaveAction(activeTarget)}
                 disabled={actionBusy || !panel.flashState?.available}
-                className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)] disabled:opacity-50"
+                className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] disabled:opacity-50"
               >
                 {saveLabel}
               </button>
               <button
                 onClick={() => void (buildJobActive ? handleCancelJob(activeTarget) : handleBuild(activeTarget))}
                 disabled={(!buildJobActive && actionBusy) || !panel.flashState?.available}
-                className={`inline-flex min-w-[5.75rem] justify-center rounded-md px-4 py-2 text-xs font-semibold text-black transition-colors disabled:opacity-50 ${
+                className={`inline-flex min-w-[5.75rem] justify-center rounded-md px-4 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
                   buildJobActive
-                    ? 'bg-red-500 hover:bg-red-400'
-                    : 'bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)]'
+                    ? 'bg-[var(--color-danger)] text-[var(--color-on-danger)] hover:bg-[var(--color-danger-text)]'
+                    : 'bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)]'
                 }`}
               >
                 {buildLabel}
@@ -1727,8 +1744,8 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
                 disabled={flashJobActive ? false : flashButtonDisabled}
                 className={`inline-flex min-w-[5.75rem] justify-center rounded-md px-4 py-2 text-xs font-semibold transition-colors ${
                   flashJobActive
-                    ? 'bg-red-500 text-black hover:bg-red-400'
-                    : 'bg-green-600 text-white hover:bg-green-700 disabled:bg-[var(--color-bg-tertiary)] disabled:text-[var(--color-text-secondary)] disabled:hover:bg-[var(--color-bg-tertiary)]'
+                    ? 'bg-[var(--color-danger)] text-[var(--color-on-danger)] hover:bg-[var(--color-danger-text)]'
+                    : 'bg-[var(--color-success-strong)] text-white hover:bg-[var(--color-success-hover)] disabled:bg-[var(--color-bg-tertiary)] disabled:text-[var(--color-text-secondary)] disabled:hover:bg-[var(--color-bg-tertiary)]'
                 }`}
               >
                 {flashLabel}
@@ -1741,16 +1758,16 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
           <div className="flex min-h-0 flex-col border-b border-[var(--color-bg-tertiary)] xl:w-[60%] xl:border-b-0 xl:border-r">
             <div className="flex-1 space-y-4 overflow-y-auto p-4">
               {panel.flashState && !panel.flashState.available && (
-                <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4">
-                  <p className="text-sm text-red-300">
+                <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 p-4">
+                  <p className="text-sm text-[var(--color-danger-text-soft)]">
                     {panel.flashState.error || `${panel.flashState.display_name} was not detected on this SBC.`}
                   </p>
                 </div>
               )}
 
               {panel.flashState?.available && !panel.flashState.config_exists && (
-                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4">
-                  <p className="text-sm text-amber-100">
+                <div className="rounded-xl border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 p-4">
+                  <p className="text-sm text-[var(--color-warning-text-faint)]">
                     No existing .config file was found. Saving or building will generate one from the selected options.
                   </p>
                 </div>
@@ -1905,13 +1922,13 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
                       <div className="flex shrink-0 items-center gap-2">
                         <button
                           onClick={() => void handleDeleteArtifact(activeTarget, artifact)}
-                          className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-red-700"
+                          className="rounded-md bg-[var(--color-danger-strong)] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[var(--color-danger-hover)]"
                         >
                           Delete
                         </button>
                         <button
                           onClick={() => void handleDownload(activeTarget, artifact)}
-                          className="flex items-center gap-1.5 rounded-md bg-[var(--color-bg-tertiary)] px-3 py-1.5 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)]"
+                          className="flex items-center gap-1.5 rounded-md bg-[var(--color-bg-tertiary)] px-3 py-1.5 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]"
                         >
                           <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
                             <path d="M2 10v3a1 1 0 001 1h10a1 1 0 001-1v-3M8 11V2M5 5l3-3 3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
@@ -1945,17 +1962,18 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
           <p
             className={`text-xs ${
               panel.messageTone === 'error'
-                ? 'text-red-400'
+                ? 'text-[var(--color-danger-text)]'
                 : panel.messageTone === 'success'
-                  ? 'text-green-400'
+                  ? 'text-[var(--color-success-text)]'
                   : 'text-[var(--color-text-secondary)]'
             }`}
           >
             {panel.message}
           </p>
         </div>
-      {profileDialog && (
+      {profileDialogView && profileMotion.mounted && (
         <Modal
+      motion={profileMotion}
           onClose={closeProfileDialog}
           label="Flash configs"
           backdropClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/60"
@@ -1964,12 +1982,12 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
             <div className="flex items-start justify-between border-b border-[var(--color-bg-tertiary)] px-4 py-4">
               <div>
                 <h3 className="text-base font-semibold text-[var(--color-text-primary)]">
-                  {profileDialog.mode === 'load'
-                    ? `Load ${profileDialog.target === 'klipper' ? 'Klipper' : 'Katapult'} Flash Config`
-                    : `Save ${profileDialog.target === 'klipper' ? 'Klipper' : 'Katapult'} Flash Config`}
+                  {profileDialogView.mode === 'load'
+                    ? `Load ${profileDialogView.target === 'klipper' ? 'Klipper' : 'Katapult'} Flash Config`
+                    : `Save ${profileDialogView.target === 'klipper' ? 'Klipper' : 'Katapult'} Flash Config`}
                 </h3>
                 <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-                  {profileDialog.mode === 'load'
+                  {profileDialogView.mode === 'load'
                     ? 'Load the active checkout config or a saved flash profile from the host, and remove old saved profiles here.'
                     : 'The active .config has been saved. Give this flash configuration a unique name to store it on the host for later reuse.'}
                 </p>
@@ -1986,13 +2004,13 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto p-4">
-              {profileDialog.error && (
-                <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
-                  {profileDialog.error}
+              {profileDialogView.error && (
+                <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 p-3 text-sm text-[var(--color-danger-text-faint)]">
+                  {profileDialogView.error}
                 </div>
               )}
 
-              {profileDialog.mode === 'load' ? (
+              {profileDialogView.mode === 'load' ? (
                 <>
                   <section className="overflow-hidden rounded-xl border border-[var(--color-bg-tertiary)]">
                     <div className="border-b border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)]/70 px-4 py-3">
@@ -2008,11 +2026,11 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
                         </div>
                         <button
                           type="button"
-                          onClick={() => void handleLoadActiveConfig(profileDialog.target)}
-                          disabled={profileDialog.loading}
-                          className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)] disabled:opacity-50"
+                          onClick={() => void handleLoadActiveConfig(profileDialogView.target)}
+                          disabled={profileDialogView.loading}
+                          className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] disabled:opacity-50"
                         >
-                          {profileDialog.loading ? 'Loading...' : 'Load Active Config'}
+                          {profileDialogView.loading ? 'Loading...' : 'Load Active Config'}
                         </button>
                       </div>
                     </div>
@@ -2023,13 +2041,13 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
                       <h4 className="text-sm font-semibold text-[var(--color-text-primary)]">Saved Profiles</h4>
                     </div>
                     <div className="space-y-3 p-4">
-                      {profileDialog.loading && profileDialog.profiles.length === 0 && (
+                      {profileDialogView.loading && profileDialogView.profiles.length === 0 && (
                         <p className="text-sm text-[var(--color-text-secondary)]">Loading saved profiles...</p>
                       )}
-                      {!profileDialog.loading && profileDialog.profiles.length === 0 && (
+                      {!profileDialogView.loading && profileDialogView.profiles.length === 0 && (
                         <p className="text-sm text-[var(--color-text-secondary)]">No saved profiles exist for this target yet.</p>
                       )}
-                      {profileDialog.profiles.map((profile) => (
+                      {profileDialogView.profiles.map((profile) => (
                         <div
                           key={profile.name}
                           className="flex flex-col gap-3 rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)]/50 px-4 py-3 md:flex-row md:items-center md:justify-between"
@@ -2047,18 +2065,18 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
                             <button
                               type="button"
                               onClick={() => void handleDeleteSavedProfile(profile.name)}
-                              disabled={profileDialog.deletingName === profile.name || profileDialog.loading}
-                              className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-50"
+                              disabled={profileDialogView.deletingName === profile.name || profileDialogView.loading}
+                              className="rounded-md bg-[var(--color-danger-strong)] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[var(--color-danger-hover)] disabled:opacity-50"
                             >
-                              {profileDialog.deletingName === profile.name ? 'Deleting...' : 'Delete'}
+                              {profileDialogView.deletingName === profile.name ? 'Deleting...' : 'Delete'}
                             </button>
                             <button
                               type="button"
                               onClick={() => void handleLoadSavedProfile(profile.name)}
-                              disabled={profileDialog.loading}
-                              className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)] disabled:opacity-50"
+                              disabled={profileDialogView.loading}
+                              className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] disabled:opacity-50"
                             >
-                              {profileDialog.loading ? 'Loading...' : 'Load'}
+                              {profileDialogView.loading ? 'Loading...' : 'Load'}
                             </button>
                           </div>
                         </div>
@@ -2079,7 +2097,7 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
                     <label className="mb-1 block text-xs font-medium text-[var(--color-text-secondary)]">Profile Name</label>
                     <input
                       type="text"
-                      value={profileDialog.name}
+                      value={profileDialogView.name}
                       onChange={(event) => setProfileDialog((current) => current ? { ...current, name: event.target.value, error: '' } : current)}
                       placeholder="Enter a unique profile name"
                       className="w-full rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-3 py-2 text-sm text-[var(--color-text-primary)]"
@@ -2088,13 +2106,13 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
 
                   <div>
                     <p className="mb-2 text-xs font-medium text-[var(--color-text-secondary)]">Existing Saved Profiles</p>
-                    {profileDialog.loading ? (
+                    {profileDialogView.loading ? (
                       <p className="text-sm text-[var(--color-text-secondary)]">Loading existing profile names...</p>
-                    ) : profileDialog.profiles.length === 0 ? (
+                    ) : profileDialogView.profiles.length === 0 ? (
                       <p className="text-sm text-[var(--color-text-secondary)]">No saved profiles exist for this target yet.</p>
                     ) : (
                       <div className="flex flex-wrap gap-2">
-                        {profileDialog.profiles.map((profile) => (
+                        {profileDialogView.profiles.map((profile) => (
                           <span
                             key={profile.name}
                             className="rounded-full border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)]/50 px-3 py-1 text-xs text-[var(--color-text-secondary)]"
@@ -2110,7 +2128,7 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
             </div>
 
             <div className="flex items-center justify-end gap-2 border-t border-[var(--color-bg-tertiary)] px-4 py-3">
-              {profileDialog.mode === 'save' && (
+              {profileDialogView.mode === 'save' && (
                 <>
                   <button
                     type="button"
@@ -2122,18 +2140,19 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
                   <button
                     type="button"
                     onClick={() => void handleSaveNamedProfile()}
-                    disabled={profileDialog.saving || profileDialog.loading}
+                    disabled={profileDialogView.saving || profileDialogView.loading}
                     className={`px-4 py-1.5 rounded-md text-xs font-medium transition-colors disabled:opacity-50 ${getSaveButtonClass(true, {})}`}
                   >
-                    {profileDialog.saving ? 'Saving...' : 'Save Profile'}
+                    {profileDialogView.saving ? 'Saving...' : 'Save Profile'}
                   </button>
                 </>
               )}
             </div>
         </Modal>
       )}
-      {flashConfirm && (
+      {flashConfirmView && flashConfirmMotion.mounted && (
         <Modal
+      motion={flashConfirmMotion}
           onClose={() => setFlashConfirm(null)}
           label="Confirm flash"
           backdropClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/60"
@@ -2142,7 +2161,7 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
             <div className="flex items-start justify-between border-b border-[var(--color-bg-tertiary)] px-5 py-4">
               <div>
                 <h3 className="text-base font-semibold text-[var(--color-text-primary)]">
-                  Flash {flashConfirm.target === 'klipper' ? 'Klipper' : 'Katapult'}?
+                  Flash {flashConfirmView.target === 'klipper' ? 'Klipper' : 'Katapult'}?
                 </h3>
                 <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
                   Confirm the target device and flash method before proceeding.
@@ -2162,15 +2181,15 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
             <div className="space-y-3 p-5">
               <div className="rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)]/50 p-3">
                 <p className="text-[11px] font-semibold text-[var(--color-text-secondary)] uppercase tracking-wider">Device</p>
-                <p className="mt-1 break-all font-mono text-sm text-[var(--color-text-primary)]">{flashConfirm.device}</p>
+                <p className="mt-1 break-all font-mono text-sm text-[var(--color-text-primary)]">{flashConfirmView.device}</p>
               </div>
               <div className="rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)]/50 p-3">
                 <p className="text-[11px] font-semibold text-[var(--color-text-secondary)] uppercase tracking-wider">Method</p>
-                <p className="mt-1 text-sm font-medium text-[var(--color-text-primary)]">{flashConfirm.methodLabel}</p>
-                <p className="mt-1 text-xs text-[var(--color-text-secondary)]">{flashConfirm.methodDescription}</p>
+                <p className="mt-1 text-sm font-medium text-[var(--color-text-primary)]">{flashConfirmView.methodLabel}</p>
+                <p className="mt-1 text-xs text-[var(--color-text-secondary)]">{flashConfirmView.methodDescription}</p>
               </div>
-              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
-                <p className="text-xs text-amber-400">
+              <div className="rounded-xl border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 p-3">
+                <p className="text-xs text-[var(--color-warning-text)]">
                   Klipper will be stopped during the flash and restarted afterward (when the service is running).
                 </p>
               </div>
@@ -2187,7 +2206,7 @@ export default function FirmwareDialog({ onClose }: FirmwareDialogProps) {
               <button
                 type="button"
                 onClick={() => void confirmFlash()}
-                className="inline-flex min-w-[5.75rem] justify-center rounded-md bg-green-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-green-700"
+                className="inline-flex min-w-[5.75rem] justify-center rounded-md bg-[var(--color-success-strong)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--color-success-hover)]"
               >
                 Flash
               </button>

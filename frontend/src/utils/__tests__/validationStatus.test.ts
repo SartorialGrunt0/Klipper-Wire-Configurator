@@ -89,8 +89,8 @@ describe('sectionValidationStatus', () => {
 
 describe('getValidationStatusColor', () => {
   it('maps statuses to CSS variables', () => {
-    expect(getValidationStatusColor('error')).toBe('var(--color-error)');
-    expect(getValidationStatusColor('warning')).toBe('var(--color-warning)');
+    expect(getValidationStatusColor('error')).toBe('var(--color-danger-text)');
+    expect(getValidationStatusColor('warning')).toBe('var(--color-warning-mark)');
     expect(getValidationStatusColor('valid')).toBe('var(--color-success)');
   });
 });

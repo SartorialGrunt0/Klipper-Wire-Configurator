@@ -83,6 +83,7 @@ import { buildChangeSetView, rowsForRequest, type ChangeSetRow } from '../../uti
 import type { PendingAiChatRequest } from '../../types/ai';
 import type { AiChatRole } from '../../services/api';
 import type { SavedConversation } from '../../stores/chatHistoryStore';
+import { useDialogMotion } from '../../hooks/useDialogMotion';
 
 /**
  * Heuristic for failures worth auto-recovering from: network drops and
@@ -232,6 +233,17 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
   const [showChatHistory, setShowChatHistory] = useState(false);
   const [showCarryOverPrompt, setShowCarryOverPrompt] = useState(false);
   const [showPrinterMemory, setShowPrinterMemory] = useState(false);
+  // Enter/exit motion for the overlays this component mounts internally.
+  const overlayMotion = useDialogMotion(open);
+  const chatHistoryMotion = useDialogMotion(showChatHistory);
+  const printerMemoryMotion = useDialogMotion(showPrinterMemory);
+  const approvalDiffMotion = useDialogMotion(Boolean(approvalDiffPreview));
+  // PR #50 A3: close handlers null these payloads while the exit animation still
+  // needs them — render reads a retained copy, so a dying panel keeps its content.
+  const retainedApprovalDiffPreview = useRef(approvalDiffPreview);
+  if (approvalDiffPreview) retainedApprovalDiffPreview.current = approvalDiffPreview;
+  const approvalDiffPreviewView = approvalDiffPreview ?? retainedApprovalDiffPreview.current;
+  const carryOverMotion = useDialogMotion(Boolean(showCarryOverPrompt));
   const [proposedMemory, setProposedMemory] = useState<PrinterMemory | null>(null);
 
   // ── Settings Editing State (single source of truth) ─────────────
@@ -1371,7 +1383,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
   // Folding the dock behaves the same way: `docked` going false renders
   // nothing, but the instance — and therefore the streaming request, the
   // draft and any pending approval card — survives untouched.
-  if (!open && !docked) {
+  if (!overlayMotion.mounted && !docked) {
     return null;
   }
 
@@ -1382,6 +1394,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
   if (!isConfigured()) {
     return (
       <Modal
+      motion={overlayMotion}
         onClose={onClose}
         label="AI Chat"
         panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[600px] overflow-hidden"
@@ -1419,7 +1432,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
   const settingsGearClass = (active: boolean) =>
     `rounded p-1 transition-colors ${
       active
-        ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]'
+        ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
         : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] hover:text-[var(--color-text-primary)]'
     }`;
 
@@ -1538,7 +1551,9 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
 
       {/* Inline Settings Panel */}
       {showSettings && (
-        <ChatSettingsPanel standalone={false} {...settingsPanelProps} />
+        <div className="kl-bar">
+          <ChatSettingsPanel standalone={false} {...settingsPanelProps} />
+        </div>
       )}
 
       {/* Messages area */}
@@ -1640,8 +1655,9 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
   const overlays = (
     <>
       {/* Chat History Dialog */}
-      {showChatHistory && (
+      {chatHistoryMotion.mounted && (
         <ChatHistoryDialog
+          motion={chatHistoryMotion}
           onClose={() => setShowChatHistory(false)}
           onLoadConversation={handleLoadConversation}
           currentMessageCount={messages.length}
@@ -1649,8 +1665,9 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
       )}
 
       {/* Printer Memory Dialog */}
-      {showPrinterMemory && (
+      {printerMemoryMotion.mounted && (
         <PrinterMemoryDialog
+          motion={printerMemoryMotion}
           open={showPrinterMemory}
           onClose={() => { setShowPrinterMemory(false); setProposedMemory(null); }}
           proposedMemory={proposedMemory}
@@ -1659,16 +1676,18 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
       )}
 
       {/* Full-file diff preview for a pending approval card */}
-      {approvalDiffPreview && (
+      {approvalDiffPreviewView && approvalDiffMotion.mounted && (
         <ApprovalDiffPreview
-          card={approvalDiffPreview}
+          motion={approvalDiffMotion}
+          card={approvalDiffPreviewView}
           onClose={() => setApprovalDiffPreview(null)}
         />
       )}
 
       {/* Interrupted-conversation carry-over prompt */}
-      {showCarryOverPrompt && (
+      {carryOverMotion.mounted && (
         <Modal
+      motion={carryOverMotion}
           onClose={() => setShowCarryOverPrompt(false)}
           label="Unanswered message"
           backdropClassName="fixed inset-0 z-[70] flex items-center justify-center bg-black/50"
@@ -1689,7 +1708,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
               </button>
               <button
                 onClick={handleCarryOverContext}
-                className="px-3 py-1.5 rounded text-xs font-medium bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] transition-colors"
+                className="px-3 py-1.5 rounded text-xs font-medium bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] transition-colors"
               >
                 Keep Context &amp; Continue
               </button>
@@ -1721,6 +1740,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
   // ── Modal shell (unchanged) ─────────────────────────────────────
   return (
     <Modal
+      motion={overlayMotion}
       onClose={onClose}
       label="AI Chat"
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[620px] overflow-hidden flex flex-col"

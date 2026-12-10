@@ -89,6 +89,15 @@ interface ConfigState {
    *  line locally instead of painting a dot on the wrong line. */
   validationText: Record<string, string>;
   schemas: Record<string, SectionSchema>;
+  /**
+   * Page-load startup state, driving the graph view's loading indicator.
+   * 'loading' from first render until the startup read + graph build settle;
+   * 'ready' when the graph was built; 'empty' when the host has no configs
+   * (or the startup read failed and state was rolled back). Deliberately NOT
+   * part of clearAll — the startup failure path calls clearAll and THEN
+   * decides the phase itself.
+   */
+  startupPhase: 'loading' | 'ready' | 'empty';
   selectedSection: string | null; // full_header of selected section
   selectedSectionFile: string | null; // config file owning the selected section (duplicate-header safe)
   selectedSectionLine: number | null; // line number of the selected section (duplicate-header safe)
@@ -123,6 +132,7 @@ interface ConfigState {
   consumeLineJump: () => void;
   setValidation: (filename: string, result: ValidationResult) => void;
   setSchemas: (schemas: Record<string, SectionSchema>) => void;
+  setStartupPhase: (phase: 'loading' | 'ready' | 'empty') => void;
   setSelectedSection: (header: string | null, configFile?: string | null, lineNumber?: number | null) => void;
 
   /* Section operations */
@@ -196,6 +206,7 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
   validation: {},
   validationText: {},
   schemas: {},
+  startupPhase: 'loading',
   selectedSection: null,
   selectedSectionFile: null,
   selectedSectionLine: null,
@@ -319,6 +330,8 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
     }),
 
   setSchemas: (schemas) => set({ schemas }),
+
+  setStartupPhase: (phase) => set({ startupPhase: phase }),
 
   setSelectedSection: (header, configFile, lineNumber) =>
     set({

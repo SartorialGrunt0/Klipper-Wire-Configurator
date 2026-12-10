@@ -4,8 +4,11 @@ import * as api from '../../services/api';
 import type { ConfigFile } from '../../types/config';
 import { countChangedLines, createConfigPatch, parsePatch } from '../../utils/configDiff';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface DiffDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
 }
 
@@ -13,7 +16,7 @@ async function exportConfigText(cf: ConfigFile): Promise<string> {
   return api.exportConfig(cf);
 }
 
-export default function DiffDialog({ onClose }: DiffDialogProps) {
+export default function DiffDialog({ onClose, motion }: DiffDialogProps) {
   // Snapshot store state once on mount — avoids re-running export on every Zustand update.
   const storeSnapshot = useRef(useConfigStore.getState());
   const { configFiles, originalTexts } = storeSnapshot.current;
@@ -64,6 +67,7 @@ export default function DiffDialog({ onClose }: DiffDialogProps) {
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Diff from Last Save"
       backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
@@ -125,7 +129,7 @@ export default function DiffDialog({ onClose }: DiffDialogProps) {
                       </span>
                     )}
                     {badge === 'deleted' && (
-                      <span className="text-[10px] font-semibold text-[var(--color-error)]">
+                      <span className="text-[10px] font-semibold text-[var(--color-danger-text)]">
                         deleted
                       </span>
                     )}
@@ -133,7 +137,7 @@ export default function DiffDialog({ onClose }: DiffDialogProps) {
                       <span className="block w-1.5 h-1.5 rounded-full bg-[var(--color-text-secondary)]/30" />
                     )}
                     {badge === 'new' && (
-                      <span className="text-[10px] font-semibold text-[var(--color-warning)]">new</span>
+                      <span className="text-[10px] font-semibold text-[var(--color-warning-text)]">new</span>
                     )}
                   </span>
                 </button>
@@ -148,7 +152,7 @@ export default function DiffDialog({ onClose }: DiffDialogProps) {
                 Generating diff...
               </p>
             ) : error ? (
-              <div className="p-3 rounded-lg bg-[var(--color-error)]/10 text-xs text-[var(--color-error)]">
+              <div className="p-3 rounded-lg bg-[var(--color-error)]/10 text-xs text-[var(--color-danger-text)]">
                 {error}
               </div>
             ) : !hasChanges ? (
@@ -163,11 +167,11 @@ export default function DiffDialog({ onClose }: DiffDialogProps) {
                       key={i}
                       className={
                         line.type === 'added'
-                          ? 'w-max min-w-full bg-green-500/15 text-green-400 px-3'
+                          ? 'w-max min-w-full bg-[var(--color-success)]/15 text-[var(--color-success-text)] px-3'
                           : line.type === 'removed'
-                            ? 'w-max min-w-full bg-red-500/15 text-red-400 px-3'
+                            ? 'w-max min-w-full bg-[var(--color-danger)]/15 text-[var(--color-danger-text)] px-3'
                             : line.type === 'header'
-                              ? 'w-max min-w-full bg-blue-500/10 text-blue-400 px-3 py-1'
+                              ? 'w-max min-w-full bg-[var(--color-info)]/10 text-[var(--color-info-text)] px-3 py-1'
                               : 'w-max min-w-full text-[var(--color-text-secondary)] px-3'
                       }
                     >

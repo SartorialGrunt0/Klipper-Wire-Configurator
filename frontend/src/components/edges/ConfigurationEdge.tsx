@@ -42,7 +42,7 @@ function ConfigurationEdge(props: EdgeProps) {
       return HARDWARE_COLORS[srcData.hardwareType as string] || HARDWARE_COLORS.other;
     }
     // Fallback: use the edge's stored color
-    return (edgeData?.color as string) || '#64748b';
+    return (edgeData?.color as string) || 'var(--color-graph-hue-slate)';
   }, [allNodes, source, target, edgeData]);
 
   const { obstacles, sourceRect, targetRect } = useMemo<{

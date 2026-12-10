@@ -58,11 +58,11 @@ const EditRow: React.FC<{
         <span className="min-w-0 flex-1 truncate font-mono text-[var(--color-text-primary)]">
           {row.label}
         </span>
-        <Badge count={badge.error} glyph="✕" className="text-[var(--color-error)]" title={`${badge.error} error-severity finding(s)`} />
-        <Badge count={badge.warning} glyph="⚠" className="text-[var(--color-warning)]" title={`${badge.warning} warning(s)`} />
+        <Badge count={badge.error} glyph="✕" className="text-[var(--color-danger-text)]" title={`${badge.error} error-severity finding(s)`} />
+        <Badge count={badge.warning} glyph="⚠" className="text-[var(--color-warning-text)]" title={`${badge.warning} warning(s)`} />
         <Badge count={badge.other} glyph="ℹ" className="text-[var(--color-text-secondary)]" title={`${badge.other} other finding(s)`} />
-        {row.added > 0 && <span className="shrink-0 text-green-400">+{row.added}</span>}
-        {row.removed > 0 && <span className="shrink-0 text-red-400">−{row.removed}</span>}
+        {row.added > 0 && <span className="shrink-0 text-[var(--color-success-text)]">+{row.added}</span>}
+        {row.removed > 0 && <span className="shrink-0 text-[var(--color-danger-text)]">−{row.removed}</span>}
         {row.superseded && (
           <span className="shrink-0 italic text-[var(--color-text-secondary)]">
             replaced by a later edit
@@ -83,9 +83,9 @@ const EditRow: React.FC<{
                   key={`${row.id}-advisory-${index}`}
                   className={
                     advisory.severity === 'error'
-                      ? 'text-[var(--color-error)]'
+                      ? 'text-[var(--color-danger-text)]'
                       : advisory.severity === 'warning'
-                        ? 'text-[var(--color-warning)]'
+                        ? 'text-[var(--color-warning-text)]'
                         : 'text-[var(--color-text-secondary)]'
                   }
                 >

@@ -29,8 +29,8 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
 const BAND_STROKE: Record<ContextBand, string> = {
   calm: 'var(--color-text-secondary)',
-  warm: 'var(--color-warning)',
-  tight: 'var(--color-error)',
+  warm: 'var(--color-warning-mark)',
+  tight: 'var(--color-danger-text)',
 };
 
 interface ContextChipProps {
@@ -121,18 +121,18 @@ const ContextChip: React.FC<ContextChipProps> = ({ usage, toolCalls }) => {
             cx="8"
             cy="8"
             r={RADIUS}
-            stroke="var(--color-bg-tertiary)"
             strokeWidth="1.8"
+            style={{ stroke: 'var(--color-bg-tertiary)' }}
           />
           {gauge !== null && (
             <circle
               cx="8"
               cy="8"
               r={RADIUS}
-              stroke={stroke}
               strokeWidth="1.8"
               strokeLinecap="round"
               strokeDasharray={`${dash} ${CIRCUMFERENCE}`}
+              style={{ stroke }}
               transform="rotate(-90 8 8)"
             />
           )}
@@ -142,7 +142,8 @@ const ContextChip: React.FC<ContextChipProps> = ({ usage, toolCalls }) => {
       {open && (
         <div
           role="tooltip"
-          className="absolute bottom-full right-0 z-20 mb-1 min-w-[168px] rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] px-2 py-1.5 text-[10px] shadow-lg"
+          className="kl-pop absolute bottom-full right-0 z-20 mb-1 min-w-[168px] rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] px-2 py-1.5 text-[10px] shadow-lg"
+          style={{ transformOrigin: 'bottom right' }}
           data-testid="context-chip-panel"
         >
           {details.map((detail) => (

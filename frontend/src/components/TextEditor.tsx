@@ -71,6 +71,8 @@ import type { TextIssue } from '../types/editor';
 import type { ExampleConfig, ConfigFile, ConfigSection, ValidationError } from '../types/config';
 import Modal from './Modal';
 import { CategoryChip } from './CategoryChip';
+import { useDialogMotion } from '../hooks/useDialogMotion';
+import { MOTION } from '../utils/motion';
 
 interface SearchResult {
   file: string;
@@ -230,10 +232,13 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     perFile: Array<{ file: string; count: number }>;
     hitCount: number;
   } | null>(null);
+  const replaceConfirmMotion = useDialogMotion(Boolean(confirmReplace));
   const [replaceNotice, setReplaceNotice] = useState<string | null>(null);
   // ── completion ──────────────────────────────────────────────────────────
   const [completion, setCompletion] = useState<CompletionResult | null>(null);
   const [completionListOpen, setCompletionListOpen] = useState(false);
+  // Autocomplete list: enter-only (exitMs 0) — a lingering ghost list while typing is noise.
+  const completionMotion = useDialogMotion(Boolean(completionListOpen), { enterMs: MOTION.menuMs, exitMs: 0 });
   /** The token the user dismissed with Esc (line + the token's start column).
    *  Keyed to the token rather than to the caret offset: moving inside the word
    *  keeps it dismissed, typing or deleting in it brings the ghost back. */
@@ -256,6 +261,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
   const [showFileSidebar, setShowFileSidebar] = useState(true);
   const [issueStripCollapsed, setIssueStripCollapsed] = useState(() => readIssueStripCollapsed());
   const [showReferenceViewer, setShowReferenceViewer] = useState(false);
+  const referenceViewerMotion = useDialogMotion(showReferenceViewer);
   const [searchQuery, setSearchQuery] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lineNumbersRef = useRef<HTMLDivElement>(null);
@@ -267,9 +273,13 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
 
   // File management state
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; file: string } | null>(null);
+  const contextMenuMotion = useDialogMotion(Boolean(contextMenu), { enterMs: MOTION.menuMs });
   const [confirmDelete, setConfirmDelete] = useState<{ file: string } | null>(null);
+  const confirmDeleteMotion = useDialogMotion(Boolean(confirmDelete));
   const [renameDialog, setRenameDialog] = useState<{ file: string; value: string } | null>(null);
+  const renameDialogMotion = useDialogMotion(Boolean(renameDialog));
   const [showAddConfig, setShowAddConfig] = useState(false);
+  const addConfigMotion = useDialogMotion(showAddConfig);
   const [addConfigStep, setAddConfigStep] = useState<'choose' | 'blank-name' | 'reference-pick'>('choose');
   const [newFileName, setNewFileName] = useState('');
   const [referenceSearch, setReferenceSearch] = useState('');
@@ -818,7 +828,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
         // the frame.
         const gone = !ghostsShowing && livePending ? livePending.removedAnchors.get(lineNum) : undefined;
         const removedMark = gone
-          ? '<span title="' + escapeAttr((livePending?.removedContents.get(lineNum) ?? []).join('\n')) + '"><span style="color:#ef4444">−' + gone + '</span> </span>'
+          ? '<span title="' + escapeAttr((livePending?.removedContents.get(lineNum) ?? []).join('\n')) + '"><span style="color:var(--color-danger)">−' + gone + '</span> </span>'
           : '';
         const lineIssues = issuesByRow.get(lineNum);
         if (!lineIssues?.length) return removedMark + String(lineNum);
@@ -904,7 +914,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       lineSeverities: displayLineMaps ? displayLineMaps.severities : issueLineSeverities,
       ghost,
       // The marks ARE the text's line boxes now (2026-10-07 inline law):
-      // green rows carry the mini-diff's dominant cue (text-green-400, what
+      // green rows carry the mini-diff's dominant cue (text-[var(--color-success-text)], what
       // DiffLines pairs with the tint) and red rows mark the line an
       // undecided deletion would return to. Both sets come from the same
       // livePendingLines pass, so marks and strip cannot disagree on a hand
@@ -1854,6 +1864,34 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     setReferenceResults([]);
   };
 
+  // PR #50 A3: close handlers null these payloads while the exit animation still
+  // needs them — render reads a retained copy, so a dying panel keeps its content.
+  const retainedContextMenu = useRef(contextMenu);
+  if (contextMenu) retainedContextMenu.current = contextMenu;
+  const contextMenuView = contextMenu ?? retainedContextMenu.current;
+  // PR #50 A3: close handlers null these payloads while the exit animation still
+  // needs them — render reads a retained copy, so a dying panel keeps its content.
+  const retainedConfirmDelete = useRef(confirmDelete);
+  if (confirmDelete) retainedConfirmDelete.current = confirmDelete;
+  const confirmDeleteView = confirmDelete ?? retainedConfirmDelete.current;
+  // PR #50 A3: close handlers null these payloads while the exit animation still
+  // needs them — render reads a retained copy, so a dying panel keeps its content.
+  const retainedRenameDialog = useRef(renameDialog);
+  if (renameDialog) retainedRenameDialog.current = renameDialog;
+  const renameDialogView = renameDialog ?? retainedRenameDialog.current;
+  // PR #50 A3: close handlers null these payloads while the exit animation still
+  // needs them — render reads a retained copy, so a dying panel keeps its content.
+  const retainedConfirmReplace = useRef(confirmReplace);
+  if (confirmReplace) retainedConfirmReplace.current = confirmReplace;
+  const confirmReplaceView = confirmReplace ?? retainedConfirmReplace.current;
+  // PR #50 A3: close handlers null these payloads while the exit animation still
+  // needs them — render reads a retained copy, so a dying panel keeps its content.
+  const retainedCompletion = useRef(completion);
+  if (completion) retainedCompletion.current = completion;
+  const completionView = completion ?? retainedCompletion.current;
+  const retainedCompletionAnchor = useRef(completionAnchor);
+  if (completionAnchor) retainedCompletionAnchor.current = completionAnchor;
+  const completionAnchorView = completionAnchor ?? retainedCompletionAnchor.current;
   return (
     <div className="flex h-full bg-[var(--color-bg-primary)]">
       {/* One navigation tree: folder (when present) -> file -> section -> param.
@@ -1879,15 +1917,17 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       />
 
       {/* File context menu */}
-      {contextMenu && (
+      {contextMenuView && contextMenuMotion.mounted && (
         <div
-          className="fixed z-50 bg-[var(--color-bg-secondary)] border border-[var(--color-bg-tertiary)] rounded-lg shadow-xl py-1 min-w-[140px]"
-          style={{ left: contextMenu.x, top: contextMenu.y }}
+          className="kl-menu fixed z-50 bg-[var(--color-bg-secondary)] border border-[var(--color-bg-tertiary)] rounded-lg shadow-xl py-1 min-w-[140px]"
+          style={{ left: contextMenuView.x, top: contextMenuView.y, ...contextMenuMotion.vars }}
+          data-phase={contextMenuMotion.phase}
+          inert={contextMenuMotion.phase === 'closing'}
           onClick={(e) => e.stopPropagation()}
         >
           <button
             onClick={handleRenameFile}
-            disabled={contextMenu.file === 'printer.cfg'}
+            disabled={contextMenuView.file === 'printer.cfg'}
             className="w-full text-left px-3 py-1.5 text-xs hover:bg-[var(--color-bg-tertiary)] transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
           >
             Rename
@@ -1901,12 +1941,12 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
           <div className="h-px bg-[var(--color-bg-tertiary)] my-1" />
           <button
             onClick={() => {
-              if (contextMenu.file === 'printer.cfg') return;
-              setConfirmDelete({ file: contextMenu.file });
+              if (contextMenuView.file === 'printer.cfg') return;
+              setConfirmDelete({ file: contextMenuView.file });
               setContextMenu(null);
             }}
-            disabled={contextMenu.file === 'printer.cfg'}
-            className="w-full text-left px-3 py-1.5 text-xs text-[var(--color-error)] hover:bg-[var(--color-bg-tertiary)] transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+            disabled={contextMenuView.file === 'printer.cfg'}
+            className="w-full text-left px-3 py-1.5 text-xs text-[var(--color-danger-text)] hover:bg-[var(--color-bg-tertiary)] transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
           >
             Delete
           </button>
@@ -1914,8 +1954,9 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       )}
 
       {/* Delete confirmation dialog */}
-      {confirmDelete && (
+      {confirmDeleteView && confirmDeleteMotion.mounted && (
         <Modal
+      motion={confirmDeleteMotion}
           onClose={() => setConfirmDelete(null)}
           label="Delete File"
           backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
@@ -1923,17 +1964,17 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
         >
             <h3 className="text-sm font-semibold text-[var(--color-text-primary)] mb-2">Delete File</h3>
             <p className="text-xs text-[var(--color-text-secondary)] mb-4">
-              Delete <span className="font-mono text-[var(--color-text-primary)]">{confirmDelete.file}</span> and its graph nodes? This can&apos;t be undone.
+              Delete <span className="font-mono text-[var(--color-text-primary)]">{confirmDeleteView.file}</span> and its graph nodes? This can&apos;t be undone.
             </p>
             <div className="flex justify-end gap-2">
               <button onClick={() => setConfirmDelete(null)} className="px-3 py-1.5 rounded text-xs bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-primary)] transition-colors">Cancel</button>
               <button
                 onClick={() => {
-                  const file = confirmDelete.file;
+                  const file = confirmDeleteView.file;
                   setConfirmDelete(null);
                   void doDeleteFile(file);
                 }}
-                className="px-3 py-1.5 rounded text-xs bg-[var(--color-error)] text-[var(--color-bg-primary)] hover:opacity-90 transition-opacity"
+                className="px-3 py-1.5 rounded text-xs bg-[var(--color-error)] text-[var(--color-on-error)] hover:opacity-90 transition-opacity"
               >
                 Delete
               </button>
@@ -1943,8 +1984,9 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       )}
 
       {/* Rename dialog */}
-      {renameDialog && (
+      {renameDialogView && renameDialogMotion.mounted && (
         <Modal
+      motion={renameDialogMotion}
           onClose={() => { setRenameDialog(null); setFileError(''); }}
           label="Rename File"
           backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
@@ -1954,26 +1996,27 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
             <div className="flex items-center gap-1">
               <input
                 type="text"
-                value={renameDialog.value}
-                onChange={(e) => { setRenameDialog({ ...renameDialog, value: e.target.value }); setFileError(''); }}
+                value={renameDialogView.value}
+                onChange={(e) => { setRenameDialog({ ...renameDialogView, value: e.target.value }); setFileError(''); }}
                 onKeyDown={(e) => { if (e.key === 'Enter') handleRenameConfirm(); if (e.key === 'Escape') { setRenameDialog(null); setFileError(''); } }}
                 className="flex-1 px-2 py-1.5 rounded text-sm bg-[var(--color-bg-primary)] border border-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-accent)]"
                 autoFocus
               />
               <span className="text-xs text-[var(--color-text-secondary)]">.cfg</span>
             </div>
-            {fileError && <p className="text-xs text-[var(--color-error)] mt-2">{fileError}</p>}
+            {fileError && <p className="text-xs text-[var(--color-danger-text)] mt-2">{fileError}</p>}
             <div className="flex justify-end gap-2 mt-4">
               <button onClick={() => { setRenameDialog(null); setFileError(''); }} className="px-3 py-1.5 rounded text-xs bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-primary)] transition-colors">Cancel</button>
-              <button onClick={handleRenameConfirm} className="px-3 py-1.5 rounded text-xs bg-[var(--color-accent)] text-[var(--color-bg-primary)]">Rename</button>
+              <button onClick={handleRenameConfirm} className="px-3 py-1.5 rounded text-xs bg-[var(--color-accent)] text-[var(--color-on-accent)]">Rename</button>
             </div>
           
         </Modal>
       )}
 
       {/* Add Configuration dialog */}
-      {showAddConfig && (
+      {addConfigMotion.mounted && (
         <Modal
+      motion={addConfigMotion}
           onClose={() => { setShowAddConfig(false); setAddConfigStep('choose'); setNewFileName(''); setFileError(''); setReferenceSearch(''); }}
           label="Add Configuration"
           backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
@@ -2037,11 +2080,11 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                     />
                     <span className="text-xs text-[var(--color-text-secondary)]">.cfg</span>
                   </div>
-                  {fileError && <p className="text-xs text-[var(--color-error)] mt-2">{fileError}</p>}
+                  {fileError && <p className="text-xs text-[var(--color-danger-text)] mt-2">{fileError}</p>}
                   <button
                     onClick={handleAddConfigBlank}
                     disabled={!newFileName.trim()}
-                    className="mt-4 w-full py-2 rounded-lg text-sm font-semibold bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="mt-4 w-full py-2 rounded-lg text-sm font-semibold bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     Create
                   </button>
@@ -2109,8 +2152,8 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
               aria-pressed={showFileSidebar}
               className={`flex h-6 shrink-0 items-center justify-center rounded px-2 transition-colors ${
                 showFileSidebar
-                  ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]'
-                  : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)]'
+                  ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
+                  : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]'
               }`}
             >
               <FileTreeIcon />
@@ -2122,7 +2165,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => setShowReferenceViewer(true)}
-              className="px-2 py-1 rounded text-xs font-medium bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)]"
+              className="px-2 py-1 rounded text-xs font-medium bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]"
             >
               Configuration Reference
             </button>
@@ -2131,8 +2174,8 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
               title="Search all files (Ctrl+F)"
               className={`flex items-center gap-1.5 px-2 py-1 rounded text-xs font-medium transition-colors ${
                 showSearch
-                  ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]'
-                  : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)]'
+                  ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
+                  : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]'
               }`}
             >
               <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
@@ -2163,8 +2206,8 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                     : !showChatDock && chatStatusActive(chatStatus)
                       ? chatStatusButtonClass(chatStatus)
                       : showChatDock
-                        ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]'
-                        : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)]'
+                        ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
+                        : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]'
                 }`}
               >
                 <ChatBubbleIcon />
@@ -2176,7 +2219,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
         {/* Lossy export fallback banner */}
         {fallbackExportUsed && (
           <div className="shrink-0 border-b border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] px-3 py-1.5 flex items-center gap-2">
-            <span className="text-xs text-[var(--color-warning)] flex-1">
+            <span className="text-xs text-[var(--color-warning-text)] flex-1">
               Using offline text export — edits may normalize comments and formatting.
             </span>
             <button
@@ -2192,7 +2235,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
         {/* Parse failure banner — the model holds last-good; Save blocks until this clears */}
         {parseError && (
           <div className="shrink-0 border-b border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] px-3 py-1.5 flex items-center gap-2">
-            <span className="text-xs text-[var(--color-error)] flex-1">
+            <span className="text-xs text-[var(--color-danger-text)] flex-1">
               Couldn&apos;t parse this file — showing the last valid configuration. Fix the text to re-enable saving.
             </span>
           </div>
@@ -2200,7 +2243,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
 
         {/* Search / replace panel */}
         {showSearch && (
-          <div className="shrink-0 bg-[var(--color-bg-secondary)] border-b border-[var(--color-bg-tertiary)]">
+          <div className="kl-bar shrink-0 bg-[var(--color-bg-secondary)] border-b border-[var(--color-bg-tertiary)]">
             <div className="flex items-center gap-2 px-3 py-2">
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" className="shrink-0 text-[var(--color-text-secondary)]">
                 <circle cx="6.5" cy="6.5" r="4" stroke="currentColor" strokeWidth="1.5" />
@@ -2225,7 +2268,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                 title="Show find and replace"
                 className={`shrink-0 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
                   showReplace
-                    ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]'
+                    ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
                     : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
                 }`}
               >
@@ -2234,7 +2277,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
             </div>
 
             {showReplace && (
-              <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
+              <div className="kl-bar flex flex-wrap items-center gap-2 px-3 pb-2">
                 <input
                   type="text"
                   placeholder="Replace with…"
@@ -2301,7 +2344,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                     <span className="text-[var(--color-text-secondary)] shrink-0">:{r.line}</span>
                     <span className="font-mono text-[var(--color-text-primary)] truncate">
                       {r.lineText.slice(0, r.matchStart)}
-                      <mark className="bg-[var(--color-accent)] text-[var(--color-bg-primary)] rounded-sm not-italic">
+                      <mark className="bg-[var(--color-accent)] text-[var(--color-on-accent)] rounded-sm not-italic">
                         {r.lineText.slice(r.matchStart, r.matchEnd)}
                       </mark>
                       {r.lineText.slice(r.matchEnd)}
@@ -2319,8 +2362,9 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
         )}
 
         {/* Replace All confirmation — a project-wide rewrite is destructive. */}
-        {confirmReplace && (
+        {confirmReplaceView && replaceConfirmMotion.mounted && (
           <Modal
+      motion={replaceConfirmMotion}
             onClose={() => setConfirmReplace(null)}
             label="Replace All"
             backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
@@ -2328,14 +2372,14 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
           >
               <h3 className="text-sm font-semibold text-[var(--color-text-primary)] mb-2">Replace All</h3>
               <p className="text-xs text-[var(--color-text-secondary)] mb-3">
-                Replace <span className="font-mono text-[var(--color-text-primary)]">{confirmReplace.hitCount}</span>{' '}
-                match{confirmReplace.hitCount === 1 ? '' : 'es'} of{' '}
+                Replace <span className="font-mono text-[var(--color-text-primary)]">{confirmReplaceView.hitCount}</span>{' '}
+                match{confirmReplaceView.hitCount === 1 ? '' : 'es'} of{' '}
                 <span className="font-mono text-[var(--color-text-primary)]">{searchQuery}</span> with{' '}
                 <span className="font-mono text-[var(--color-text-primary)]">{replaceQuery || '(nothing)'}</span>
                 {wholeWord ? ' (whole word)' : ''}{matchCase ? ' (match case)' : ''}?
               </p>
               <ul className="mb-4 max-h-40 overflow-y-auto text-xs text-[var(--color-text-secondary)]">
-                {confirmReplace.perFile.map((entry) => (
+                {confirmReplaceView.perFile.map((entry) => (
                   <li key={entry.file} className="flex justify-between gap-3 py-0.5">
                     <span className="font-mono truncate">{entry.file}</span>
                     <span className="shrink-0">{entry.count}</span>
@@ -2351,7 +2395,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                 </button>
                 <button
                   onClick={() => void applyReplaceAll()}
-                  className="px-3 py-1.5 rounded text-xs bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] transition-colors"
+                  className="px-3 py-1.5 rounded text-xs bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] transition-colors"
                 >
                   Replace All
                 </button>
@@ -2483,31 +2527,34 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                 {/* Candidate list, anchored at the caret. Fixed positioning so
                     the editor's overflow can't clip it; rows take their own
                     index so a click accepts what it points at. */}
-                {completionListOpen && completion && completionAnchor && (
+                {completionListOpen && completionView && completionAnchorView && completionMotion.mounted && (
                   <div
-                    className="fixed z-40 max-h-64 w-80 overflow-y-auto rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shadow-2xl"
+                    className="kl-menu fixed z-40 max-h-64 w-80 overflow-y-auto rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shadow-2xl"
+                    data-phase={completionMotion.phase}
+                    inert={completionMotion.phase === 'closing'}
                     style={{
-                      left: Math.max(8, completionAnchor.x),
+                      ...completionMotion.vars,
+                      left: Math.max(8, completionAnchorView.x),
                       top: Math.min(
-                        completionAnchor.y + completionAnchor.height,
+                        completionAnchorView.y + completionAnchorView.height,
                         Math.max(8, window.innerHeight - 280),
                       ),
                     }}
                   >
                     <div className="border-b border-[var(--color-bg-tertiary)] px-2 py-1 text-[10px] uppercase tracking-wider text-[var(--color-text-secondary)]">
-                      {completion.context.kind.replace('-', ' ')}
-                      {completion.context.prefix ? ` · ${completion.context.prefix}` : ''}
+                      {completionView.context.kind.replace('-', ' ')}
+                      {completionView.context.prefix ? ` · ${completionView.context.prefix}` : ''}
                       <span className="float-right normal-case tracking-normal opacity-70">
                         → / End or Enter · Esc
                       </span>
                     </div>
-                    {completion.candidates.map((candidate, index) => (
+                    {completionView.candidates.map((candidate, index) => (
                       <button
                         key={`${candidate.kind}-${candidate.label}`}
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={() => acceptCompletion(index)}
                         className={`flex w-full items-baseline gap-2 px-2 py-1 text-left text-xs transition-colors ${
-                          index === completion.index
+                          index === completionView.index
                             ? 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)]'
                             : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)]'
                         }`}
@@ -2581,8 +2628,8 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
         {/* Removed — text edits apply to the model directly; validation rides
             along and colors the Save button instead of gating anything. */}
 
-        {showReferenceViewer && (
-          <ConfigReferenceDialog onClose={() => setShowReferenceViewer(false)} />
+        {referenceViewerMotion.mounted && (
+          <ConfigReferenceDialog motion={referenceViewerMotion} onClose={() => setShowReferenceViewer(false)} />
         )}
       </div>
 

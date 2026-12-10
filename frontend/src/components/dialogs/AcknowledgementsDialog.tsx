@@ -3,8 +3,11 @@ import * as api from '../../services/api';
 import type { AcknowledgementKind, AcknowledgementList } from '../../services/api';
 import { useConfigStore } from '../../stores/configStore';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface AcknowledgementsDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
 }
 
@@ -47,7 +50,7 @@ function describeRow(kind: AcknowledgementKind, key: string): Row {
   };
 }
 
-export default function AcknowledgementsDialog({ onClose }: AcknowledgementsDialogProps) {
+export default function AcknowledgementsDialog({ onClose, motion }: AcknowledgementsDialogProps) {
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -126,6 +129,7 @@ export default function AcknowledgementsDialog({ onClose }: AcknowledgementsDial
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Acknowledgements"
       backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
@@ -156,8 +160,8 @@ export default function AcknowledgementsDialog({ onClose }: AcknowledgementsDial
             disabled={loading || rows.length === 0}
             className={`text-[11px] px-2.5 py-1 rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
               confirmClear
-                ? 'bg-red-700 text-white hover:bg-red-800'
-                : 'bg-red-600 text-white hover:bg-red-700'
+                ? 'bg-[var(--color-danger-hover)] text-white hover:bg-[var(--color-danger-deep)]'
+                : 'bg-[var(--color-danger-strong)] text-white hover:bg-[var(--color-danger-hover)]'
             }`}
           >
             {confirmClear ? 'Really delete all?' : 'Delete All'}
@@ -186,7 +190,7 @@ export default function AcknowledgementsDialog({ onClose }: AcknowledgementsDial
                 onClick={() => void handleRemove(row)}
                 title="Remove acknowledgement"
                 aria-label={`Remove acknowledgement ${row.label}`}
-                className="p-1.5 rounded-md text-[var(--color-text-secondary)] hover:text-red-400 hover:bg-red-500/10 opacity-0 group-hover:opacity-100 transition-all shrink-0"
+                className="p-1.5 rounded-md text-[var(--color-text-secondary)] hover:text-[var(--color-danger-text)] hover:bg-[var(--color-danger)]/10 opacity-0 group-hover:opacity-100 transition-all shrink-0"
               >
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
                   <path d="M2.5 4h11M5.5 4V2.5h5V4M6.5 7v4.5M9.5 7v4.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
@@ -199,7 +203,7 @@ export default function AcknowledgementsDialog({ onClose }: AcknowledgementsDial
 
         {error && (
           <div className="px-4 py-2 border-t border-[var(--color-bg-tertiary)]">
-            <p className="text-xs text-red-400">{error}</p>
+            <p className="text-xs text-[var(--color-danger-text)]">{error}</p>
           </div>
         )}
       

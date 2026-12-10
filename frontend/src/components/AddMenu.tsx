@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { useConfigStore } from '../stores/configStore';
 import { useGraphStore } from '../stores/graphStore';
 import * as api from '../services/api';
@@ -9,8 +9,11 @@ import type { ConfigSection, CommunicationType, ExampleConfig, HardwareType } fr
 import McuNameDialog from './dialogs/McuNameDialog';
 import Modal from './Modal';
 import { CategoryChip } from './CategoryChip';
+import { useDialogMotion, type DialogMotion } from '../hooks/useDialogMotion';
 
 interface AddMenuProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
 }
 
@@ -86,7 +89,7 @@ function detectCommunicationType(mcuSection?: ConfigSection): CommunicationType 
   return 'usb';
 }
 
-export default function AddMenu({ onClose }: AddMenuProps) {
+export default function AddMenu({ onClose, motion }: AddMenuProps) {
   const [tab, setTab] = useState<MenuTab>('hardware');
   const [selectedParent, setSelectedParent] = useState<string | null>(null);
   const [hwPickerStep, setHwPickerStep] = useState<{ hwType: HardwareType; label: string } | null>(null);
@@ -101,6 +104,7 @@ export default function AddMenu({ onClose }: AddMenuProps) {
     label: string;
     templateFilename?: string;
   } | null>(null);
+  const mcuNameMotion = useDialogMotion(Boolean(mcuNamePrompt));
 
   const { schemas } = useConfigStore();
   const { addHardwareNode, addSubComponentNode, addFeatureNode, nodes } = useGraphStore();
@@ -426,19 +430,26 @@ export default function AddMenu({ onClose }: AddMenuProps) {
     // Keep menu open for multi-select
   };
 
+  // PR #50 A3: close handlers null these payloads while the exit animation still
+  // needs them — render reads a retained copy, so a dying panel keeps its content.
+  const retainedMcuNamePrompt = useRef(mcuNamePrompt);
+  if (mcuNamePrompt) retainedMcuNamePrompt.current = mcuNamePrompt;
+  const mcuNamePromptView = mcuNamePrompt ?? retainedMcuNamePrompt.current;
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Add Configuration"
       backdropClassName="fixed inset-0 z-50 flex items-start justify-center pt-16 bg-black/50"
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[600px] max-h-[70vh] overflow-hidden"
     >
-      {mcuNamePrompt && (
+      {mcuNamePromptView && mcuNameMotion.mounted && (
         <McuNameDialog
+          motion={mcuNameMotion}
           title="Name this MCU"
           message="Non-primary boards need an MCU name for section headers (e.g., [mcu EBBCan]) and pin prefixes (e.g., EBBCan:gpio13)."
           onConfirm={(name) => {
-            const { hwType, label, templateFilename } = mcuNamePrompt;
+            const { hwType, label, templateFilename } = mcuNamePromptView;
             setMcuNamePrompt(null);
             finishAddHardware(hwType, label, templateFilename, name);
           }}
@@ -553,7 +564,7 @@ export default function AddMenu({ onClose }: AddMenuProps) {
 
               <div className="space-y-1 max-h-72 overflow-y-auto pr-1">
                 {templateError && (
-                  <div className="px-3 py-2.5 rounded-lg border border-red-500/30 bg-red-500/10 text-xs text-red-400 mb-2">
+                  <div className="px-3 py-2.5 rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 text-xs text-[var(--color-danger-text)] mb-2">
                     {templateError}
                   </div>
                 )}

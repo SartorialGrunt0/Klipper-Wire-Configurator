@@ -25,6 +25,7 @@ import {
   COLLAPSED_WIDTH,
 } from './constants/graphLayout';
 import * as api from './services/api';
+import { cssVar } from './utils/theme';
 import HardwareNode from './components/nodes/HardwareNode';
 import SubComponentNode from './components/nodes/SubComponentNode';
 import FeatureNode from './components/nodes/FeatureNode';
@@ -33,6 +34,7 @@ import CustomGroupNode from './components/nodes/CustomGroupNode';
 import CommunicationEdge from './components/edges/CommunicationEdge';
 import ConfigurationEdge from './components/edges/ConfigurationEdge';
 import SettingsPanel from './components/SettingsPanel';
+import { GraphLoadingOverlay } from './components/GraphLoadingOverlay';
 import TextEditor from './components/TextEditor';
 import Toolbar from './components/Toolbar';
 import AddMenu from './components/AddMenu';
@@ -54,6 +56,10 @@ import {
   readSavedLayout,
 } from './utils/layoutPersistence';
 import { useMacroDesignerStore } from './stores/macroDesignerStore';
+import { useDialogMotion } from './hooks/useDialogMotion';
+import { useThemeRevision } from './hooks/useThemeRevision';
+import { MOTION } from './utils/motion';
+import type { CSSProperties } from 'react';
 
 function getSectionValidationKey(configFile: string | undefined, sectionHeader: string): string {
   return `${configFile || ''}::${sectionHeader}`;
@@ -176,14 +182,30 @@ export default function App() {
   } = useGraphStore();
 
   const { selectedSection, setSelectedSection, validation } = useConfigStore();
+  const startupPhase = useConfigStore((s) => s.startupPhase);
   const visibility = useVisibility();
   const macroDesignerDrafts = useMacroDesignerStore((state) => state.drafts);
   const macroDesignerNoGoZones = useMacroDesignerStore((state) => state.noGoZones);
   const macroDesignerDockPosition = useMacroDesignerStore((state) => state.dockPosition);
   const macroDesignerRotation = useMacroDesignerStore((state) => state.rotation);
   const [showTextView, setShowTextView] = useState(false);
+  // View swap is a cross-fade between two absolutely-stacked layers; both
+  // stay mounted, exactly as the hidden-class swap did (viewport law, below).
+  const viewMotionVars = { '--kl-view-ms': `${MOTION.panelMs}ms`, '--kl-view-exit-ms': `${MOTION.panelExitMs}ms` } as CSSProperties;
+  // The dot-grid color reaches ReactFlow as a RESOLVED prop, so the canvas
+  // must re-render on theme flips or the dots keep the old palette (PR #50 B8).
+  useThemeRevision();
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [showMacroDesigner, setShowMacroDesigner] = useState(false);
+  // Enter/exit motion for the two overlay mounts in the canvas shell.
+  const addMenuMotion = useDialogMotion(showAddMenu);
+  // Inspector fold: the shell node rides the fold (width), the panel inside
+  // keeps its fixed w-96 so the content clips rather than squashing.
+  const inspectorMotion = useDialogMotion(
+    !showTextView && Boolean(selectedNodeId || selectedEdgeId),
+    { enterMs: MOTION.panelMs, exitMs: MOTION.panelExitMs },
+  );
+  const macroDesignerMotion = useDialogMotion(showMacroDesigner);
   const dragHoverHardwareIdRef = useRef<string | null>(null);
 
   // Load section schemas on mount
@@ -225,7 +247,10 @@ export default function App() {
         // List config files from the default path
         const listing = await api.listNativeConfigFiles(configPath);
         const cfgFiles = listing.files;
-        if (cfgFiles.length === 0) return;
+        if (cfgFiles.length === 0) {
+          useConfigStore.getState().setStartupPhase('empty');
+          return;
+        }
 
         // Auto-select .cfg files, skip non-klipper and backup files
         const filenames = cfgFiles
@@ -240,20 +265,28 @@ export default function App() {
           })
           .map((f) => f.name);
 
-        if (filenames.length === 0) return;
-
-        // Ensure schemas are loaded
-        let schemas = useConfigStore.getState().schemas;
-        if (Object.keys(schemas).length === 0) {
-          try {
-            const schemaResult = await api.getSchema();
-            useConfigStore.getState().setSchemas(schemaResult.schemas);
-            schemas = schemaResult.schemas;
-          } catch { /* proceed without */ }
+        if (filenames.length === 0) {
+          useConfigStore.getState().setStartupPhase('empty');
+          return;
         }
+
+        // Ensure schemas are loaded — fetched CONCURRENTLY with the config
+        // read below; the two have no dependency on each other. Awaiting the
+        // whole chain one-by-one added a wasted round trip to every refresh.
+        let schemas = useConfigStore.getState().schemas;
+        const schemasPromise =
+          Object.keys(schemas).length === 0
+            ? api.getSchema().catch(() => null)
+            : Promise.resolve(null);
 
         // Read config files from the host
         const result = await api.readNativeConfigFiles(filenames, configPath);
+
+        const schemaResult = await schemasPromise;
+        if (schemaResult) {
+          useConfigStore.getState().setSchemas(schemaResult.schemas);
+          schemas = schemaResult.schemas;
+        }
 
         const allConfigs: Record<string, ConfigFile> = {};
         const allValidations: Record<string, ValidationResult> = {};
@@ -300,6 +333,8 @@ export default function App() {
         }
 
         configStore.markClean();
+        // The graph exists and is laid out — drop the loading indicator.
+        configStore.setStartupPhase('ready');
       } catch (err) {
         // Startup read failed — throw away whatever landed. The store mutates
         // incrementally above, so a mid-way throw leaves configs populated
@@ -308,6 +343,9 @@ export default function App() {
         console.error('Startup config read failed:', err);
         useConfigStore.getState().clearAll();
         useGraphStore.getState().clearGraph();
+        // 'empty', not 'loading': the retry is a page refresh, and a spinner
+        // with no retry path reads as a hang.
+        useConfigStore.getState().setStartupPhase('empty');
       }
     })();
   }, []);
@@ -921,12 +959,12 @@ export default function App() {
       <header className="flex items-center gap-4 h-12 px-4 border-b border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shrink-0 overflow-hidden">
         <div className="flex items-center gap-3 shrink-0">
           <svg width="24" height="24" viewBox="0 0 32 32" fill="none">
-            <rect width="32" height="32" rx="4" fill="#1e293b" />
-            <path d="M8 16h16M16 8v16" stroke="#38bdf8" strokeWidth="2" strokeLinecap="round" />
-            <circle cx="8" cy="16" r="2.5" fill="#38bdf8" />
-            <circle cx="24" cy="16" r="2.5" fill="#38bdf8" />
-            <circle cx="16" cy="8" r="2.5" fill="#f472b6" />
-            <circle cx="16" cy="24" r="2.5" fill="#f472b6" />
+            <rect width="32" height="32" rx="4" style={{ fill: 'var(--color-bg-secondary)' }} />
+            <path d="M8 16h16M16 8v16" style={{ stroke: 'var(--color-accent)' }} strokeWidth="2" strokeLinecap="round" />
+            <circle cx="8" cy="16" r="2.5" style={{ fill: 'var(--color-accent)' }} />
+            <circle cx="24" cy="16" r="2.5" style={{ fill: 'var(--color-accent)' }} />
+            <circle cx="16" cy="8" r="2.5" style={{ fill: 'var(--color-graph-hue-pink-light)' }} />
+            <circle cx="16" cy="24" r="2.5" style={{ fill: 'var(--color-graph-hue-pink-light)' }} />
           </svg>
           <h1 className="text-sm font-semibold text-[var(--color-text-primary)]">
             Klipper Wire Configurator
@@ -955,7 +993,11 @@ export default function App() {
         {/* Graph or Text view — both stay mounted so ReactFlow keeps its
             viewport/zoom/selection across toggles; only visibility flips. */}
         <div className="flex-1 relative">
-          <div className={showTextView ? 'hidden' : 'h-full w-full'}>
+          <div
+            className="kl-view absolute inset-0"
+            data-hidden={showTextView}
+            style={viewMotionVars}
+          >
             <ReactFlow
               nodes={nodes}
               edges={edges}
@@ -976,11 +1018,11 @@ export default function App() {
               connectionRadius={30}
               connectionMode={ConnectionMode.Loose}
               deleteKeyCode="Delete"
-              className="bg-[var(--color-bg-primary)]"
+              className="bg-[var(--color-canvas-bg)]"
               elevateNodesOnSelect={false}
             >
               <AutoFitController trigger={fitViewTrigger} />
-              <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#334155" />
+              <Background variant={BackgroundVariant.Dots} gap={20} size={1} color={cssVar('color-bg-tertiary', '#334155')} />
               <Controls />
               <MiniMap
                 nodeStrokeWidth={3}
@@ -1026,22 +1068,39 @@ export default function App() {
               </Panel>
             </ReactFlow>
           </div>
-          <div className={showTextView ? 'h-full w-full' : 'hidden'}>
+          <div
+            className="kl-view absolute inset-0"
+            data-hidden={!showTextView}
+            style={viewMotionVars}
+          >
             <TextEditor isActive={showTextView} />
           </div>
 
+          {/* Startup loading indicator — covers the blank canvas while the
+              config read / graph build is in flight (graph view only; the
+              text view has its own content as soon as configs land). */}
+          {!showTextView && <GraphLoadingOverlay active={startupPhase === 'loading'} />}
+
           {/* Add Menu Overlay */}
-          {showAddMenu && (
-            <AddMenu onClose={() => setShowAddMenu(false)} />
+          {addMenuMotion.mounted && (
+            <AddMenu motion={addMenuMotion} onClose={() => setShowAddMenu(false)} />
           )}
-          {showMacroDesigner && (
-            <MacroDesignerDialog onClose={() => setShowMacroDesigner(false)} />
+          {macroDesignerMotion.mounted && (
+            <MacroDesignerDialog motion={macroDesignerMotion} onClose={() => setShowMacroDesigner(false)} />
           )}
         </div>
 
-        {/* Settings Panel (right sidebar) — hidden when text view is active */}
-        {!showTextView && (selectedNodeId || selectedEdgeId) && (
-          <SettingsPanel />
+        {/* Settings Panel (right sidebar) — hidden when text view is active;
+            folds by width so the canvas resizes fluidly (same law as the dock) */}
+        {inspectorMotion.mounted && (
+          <div
+            className="kl-inspector shrink-0"
+            data-phase={inspectorMotion.phase}
+            inert={inspectorMotion.phase === 'closing'}
+            style={inspectorMotion.vars}
+          >
+            <SettingsPanel />
+          </div>
         )}
       </div>
 

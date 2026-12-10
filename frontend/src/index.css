@@ -32,6 +32,259 @@
   --color-usb: #22c55e;
   --color-canbus: #eab308;
   --color-uart: #a855f7;
+
+  /* ── Theme discipline ─────────────────────────────────────────────────
+     :root IS the default theme ("current"), so no per-id block exists yet.
+     A new theme = one [data-theme='<id>'] block overriding the ROLE and
+     GRAPH-HUE names below (never raw palette values at call sites), plus
+     the id added to THEME_IDS in utils/theme.ts. Components may only
+     reference tokens; state colors go through roles, identity colors
+     through hues. */
+
+  /* Roles — "how a thing is". Values point at the Tailwind palette they
+     replace, so the swap is pixel-identical; hover:/opacity modifiers keep
+     the same computed values (Tailwind v4 mixes these vars the same way). */
+  --color-danger: var(--color-red-500);
+  --color-danger-strong: var(--color-red-600);
+  --color-danger-hover: var(--color-red-700);
+  --color-danger-deep: var(--color-red-800);
+  --color-danger-text: #f87171;  /* == --color-error; red-400's oklch is not an exact alias */
+  --color-danger-text-soft: var(--color-red-300);
+  --color-danger-text-faint: var(--color-red-200);
+  --color-success: #34d399;  /* main's exact value; first sweep pass also crossed hue families */
+  --color-success-strong: var(--color-green-600);
+  --color-success-hover: var(--color-green-700);
+  --color-success-text: var(--color-green-400);
+  --color-warning: #fbbf24;  /* main's exact value; first sweep pass drifted +1 step */
+  --color-warning-strong: var(--color-amber-600);
+  --color-warning-text: #fbbf24;  /* == --color-warning: amber-400's oklch is NOT an exact alias */
+  --color-warning-text-soft: var(--color-amber-300);
+  --color-warning-text-faint: var(--color-amber-100);
+  --color-warning-alt: var(--color-yellow-500);  /* advisory prose on cards */
+  --color-info: var(--color-blue-500);
+  --color-info-text: var(--color-blue-400);
+  --color-edge-inactive: #475569;                /* not-included graph edge */
+
+  /* Ink that sits ON a filled accent/warning/error surface. Historically
+     written as text-[var(--color-bg-primary)] ("opposite of the page"),
+     which only holds while accents are lighter than text; a theme must
+     set it deliberately. */
+  --color-on-accent: #0f172a;
+  --color-accent-text: var(--color-accent);  /* dark: accent as TEXT == the fill */
+  /* Warning/error fills are BRIGHT in every theme (Cliff: same identity
+     colors everywhere), so ink on them is dark in every theme — unlike
+     --color-on-accent, whose accent fill is dark in the light theme. */
+  /* Marks (dots, gutter glyphs, status pips) are NON-TEXT (3:1 target, not
+     4.5). The mark stays #fbbf24 in EVERY theme per the identity-color law —
+     measured on light surfaces it lands 1.35–1.67:1 (#ffffff 1.67, #f8fafc
+     1.60, slate-200 canvas 1.35), BELOW the 3:1 it aims for. Accepted
+     knowingly (Cliff, PR #50 review): identity beats mark contrast.
+     Deliberate — do not re-fix in an accessibility sweep. */
+  --color-warning-mark: #fbbf24;  /* == identity in dark */
+  --color-on-warning: #0f172a;
+  --color-on-danger: #0f172a;
+  /* Ink for the IDENTITY error fill (--color-error, #f87171 in EVERY
+     theme): theme-invariant by necessity — light's on-danger is white
+     (right for red-600, wrong here: 2.64). Dark ink on #f87171 = 6.45. */
+  --color-on-error: #0f172a;
+
+  /* Graph canvas surface — separate from bg-primary because the canvas
+     wants more separation from the chrome than the rest of the page;
+     the light theme steps it a full slate shade darker. */
+  --color-canvas-bg: var(--color-bg-primary);
+
+  /* Surface-identity colors (NOT state): chat tool-call chips, the
+     MacroDesigner motion canvas legend, neutral category chips. Default
+     to the palette values the sites carried; themes retune them here. */
+  --color-chat-tool-text: var(--color-emerald-300);
+  --color-chat-tool-surface: var(--color-emerald-500);
+  --color-canvas-buildplate: var(--color-sky-400);
+  --color-canvas-travel: var(--color-gray-400);
+  --color-canvas-probe: var(--color-orange-400);
+  --color-canvas-dock: var(--color-emerald-400);
+
+  /* MacroDesigner simulation column — plot surface, grid, and marks.
+     Dark bytes are the verbatim pre-theme literals (macroSimTheme.test.ts
+     pins them); the light block mirrors the graph canvas — light plate
+     under darker ink, strokes stepped down to clear 3:1. */
+  --color-sim-col-top: rgba(15,23,42,0.96);
+  --color-sim-col-bottom: rgba(15,23,42,0.82);
+  --color-sim-view-top: rgba(15,23,42,0.9);
+  --color-sim-view-bottom: rgba(30,41,59,0.95);
+  --color-sim-panel: rgba(15,23,42,0.72);
+  --color-sim-grid-fine: rgba(148,163,184,0.07);
+  --color-sim-grid-major: rgba(148,163,184,0.2);
+  --color-sim-ink: rgba(241,245,249,0.7);
+  --color-sim-machine: rgba(100,160,200,0.4);
+  --color-sim-machine-fill: rgba(100,160,200,0.04);
+  --color-sim-plate: rgba(56,189,248,0.75);
+  --color-sim-plate-wash: rgba(56,189,248,0.06);
+  --color-sim-path: rgba(34,197,94,0.95);
+  --color-sim-nogo: rgba(248,113,113,0.9);
+  --color-sim-nogo-selected: rgba(248,113,113,1);
+  --color-sim-nogo-fill: rgba(248,113,113,0.18);
+  --color-sim-nogo-dot: rgba(248,113,113,0.95);
+  --color-sim-dock: rgba(52,211,153,0.95);
+  --color-sim-selection: rgba(250,204,21,0.95);
+  --color-sim-probe: rgba(251,191,36,0.95);
+  --color-sim-toolhead: rgba(56,189,248,0.92);
+  --color-sim-heat: rgba(251,146,60,0.98);
+  --color-chip-neutral-text: var(--color-gray-400);
+  --color-chip-neutral-surface: var(--color-gray-500);
+
+  /* Syntax highlight colors (TextEditor overlay emits these as inline
+     styles; hex kept exact — they sit on code text, tuned once). */
+  --color-syntax-section: #22d3ee;
+  --color-syntax-include: #a78bfa;
+  --color-syntax-key: #60a5fa;
+
+  /* Graph identity hues — "what a thing is", not "how a thing is".
+     Node/edge fills reference these via constants/graphColors.ts. Values
+     are the exact hexes the maps carried, so the sweep is pixel-neutral. */
+  --color-graph-hue-blue: #3b82f6;
+  --color-graph-hue-indigo: #6366f1;
+  --color-graph-hue-orange: #f97316;
+  --color-graph-hue-red: #ef4444;
+  --color-graph-hue-cyan: #06b6d4;
+  --color-graph-hue-pink: #ec4899;
+  --color-graph-hue-amber: #f59e0b;
+  --color-graph-hue-lime: #84cc16;
+  --color-graph-hue-purple: #a855f7;
+  --color-graph-hue-teal: #14b8a6;
+  --color-graph-hue-teal-deep: #0f766e;
+  --color-graph-hue-slate: #64748b;
+  --color-graph-hue-gray: #6b7280;
+  --color-graph-hue-violet: #8b5cf6;
+  --color-graph-hue-fuchsia: #d946ef;
+  --color-graph-hue-green: #22c55e;
+  --color-graph-hue-sky: #0ea5e9;
+  --color-graph-hue-violet-light: #a78bfa;
+  --color-graph-hue-sky-light: #38bdf8;
+  --color-graph-hue-pink-light: #f472b6;
+}
+
+/* ── Theme: light ───────────────────────────────────────────────────────
+   Overrides ROLE / SURFACE / IDENTITY token NAMES only — never raw
+   call-site values. Text shades deepen, surfaces invert, hues darken
+   where they carry text. Accents go dark-on-light so --color-on-accent
+   flips to near-white instead of relying on the bg inversion. */
+[data-theme='light'] {
+  --color-bg-primary: #f8fafc;
+  --color-bg-secondary: #ffffff;
+  --color-bg-tertiary: #cbd5e1;
+  --color-text-primary: #0f172a;
+  --color-text-secondary: #475569;
+  --color-accent: #0369a1;
+  --color-accent-hover: #075985;
+  /* warning + error are IDENTITY: the bright #fbbf24 / #f87171 of dark
+     mode, identical here per Sir (2026-11-28). Legibility is carried by
+     the roles below (warning-text, danger-text, on-warning/danger), not
+     by darkening the identity itself. */
+  --color-success: #15803d;
+  --color-on-accent: #f8fafc;
+  /* Danger's light fill (red-600) is too dark for the dark ink that works
+     on red-500 (3.70:1); white ink measures 4.62:1. Dark theme keeps the
+     shared #0f172a (4.74:1 on red-500). */
+  --color-on-danger: #f8fafc;
+  --color-accent-text: #075985;  /* accent as TEXT: fill-as-text measured 4.40 on accent wash (PR #50 B7) */
+  --color-canvas-bg: var(--color-slate-200);
+
+  --color-danger: var(--color-red-600);
+  --color-danger-strong: var(--color-red-700);
+  --color-danger-hover: var(--color-red-800);
+  --color-danger-deep: var(--color-red-900);
+  --color-danger-text: var(--color-red-700);
+  --color-danger-text-soft: var(--color-red-800);
+  --color-danger-text-faint: var(--color-red-900);
+  --color-success-strong: var(--color-green-700);
+  --color-success-hover: var(--color-green-800);
+  /* One step below the fill family: green-700 text on a 10-20% success wash
+     measured 4.09-4.38:1 (PR #50 B6) — green-800 clears AA everywhere the
+     token is used (5.4 on wash, 7.1 plain). */
+  --color-success-text: var(--color-green-800);
+  /* Marks are IDENTITY too: the warning card's bright-yellow border
+     already proves the byte reads on light surfaces (Sir's dogfood
+     screenshot), so dots/glyphs keep #fbbf24 here — no light override.
+     Only TEXT, which must clear 4.5:1, steps down — to the YELLOW
+     family, not amber (amber leans orange). */
+  --color-warning-text: var(--color-yellow-700);
+  --color-warning-text-soft: var(--color-yellow-800);
+  --color-warning-text-faint: var(--color-yellow-900);
+  --color-warning-alt: var(--color-yellow-600);
+  --color-info: var(--color-blue-600);
+  --color-info-text: var(--color-blue-700);
+  --color-edge-inactive: #64748b;  /* dark enough to read as a stroke on white */
+
+  /* Comm-line colors ride strokes AND chip fills; the dark-first shades
+     are too light on slate-200. CANbus moves yellow -> brick red per Sir
+     (light-first palette call; CAN yellow survives only in dark). Red
+     was free in the *line* vocabulary — the red/pink hues elsewhere are
+     node-category borders (heaters, probes), never edges. Deepened to
+     red-700 so it can't be mistaken for the danger chip (red-600) or a
+     heater border (red-500). Green/purple step one shade down. */
+  --color-usb: #15803d;
+  --color-canbus: #b91c1c;
+  --color-uart: #7c3aed;
+
+  --color-syntax-section: #0e7490;
+  --color-syntax-include: #6d28d9;
+  --color-syntax-key: #2563eb;
+
+  --color-chat-tool-text: #047857;
+  --color-chat-tool-surface: #059669;
+  --color-canvas-buildplate: #0284c7;
+  --color-canvas-travel: #6b7280;
+  --color-canvas-probe: #ea580c;
+  --color-canvas-dock: #059669;
+
+  /* Sim column light equivalents (PR #50 item 1): the column reads as a
+     cool-gray work surface under white cards; the viewport is a white
+     plate. Marks step to the darkened stroke family the comm-line sweep
+     established, all >=3:1 (pinned in macroSimTheme.test.ts). */
+  --color-sim-col-top: rgba(203,213,225,0.5);
+  --color-sim-col-bottom: rgba(226,232,240,0.35);
+  --color-sim-view-top: rgba(255,255,255,0.95);
+  --color-sim-view-bottom: rgba(248,250,252,0.9);
+  --color-sim-panel: rgba(255,255,255,0.72);
+  --color-sim-grid-fine: rgba(100,116,139,0.12);
+  --color-sim-grid-major: rgba(71,85,105,0.3);
+  --color-sim-ink: rgba(51,65,85,0.9);
+  --color-sim-machine: rgba(71,85,105,0.6);
+  --color-sim-machine-fill: rgba(71,85,105,0.03);
+  --color-sim-plate: #0284c7;
+  --color-sim-plate-wash: rgba(2,132,199,0.06);
+  --color-sim-path: #15803d;
+  --color-sim-nogo: #dc2626;
+  --color-sim-nogo-selected: #dc2626;
+  --color-sim-nogo-fill: rgba(220,38,38,0.12);
+  --color-sim-nogo-dot: #dc2626;
+  --color-sim-dock: #059669;
+  --color-sim-selection: #a16207;
+  --color-sim-probe: #b45309;
+  --color-sim-toolhead: #0284c7;
+  --color-sim-heat: #ea580c;
+  --color-chip-neutral-text: #4b5563;
+  --color-chip-neutral-surface: #9ca3af;
+
+  --color-graph-hue-blue: #2563eb;
+  --color-graph-hue-indigo: #4f46e5;
+  --color-graph-hue-orange: #ea580c;
+  --color-graph-hue-red: #dc2626;
+  --color-graph-hue-cyan: #0891b2;
+  --color-graph-hue-pink: #db2777;
+  --color-graph-hue-amber: #b45309;
+  --color-graph-hue-lime: #4d7c0f;
+  --color-graph-hue-purple: #7c3aed;
+  --color-graph-hue-teal: #0d9488;
+  --color-graph-hue-slate: #64748b;
+  --color-graph-hue-gray: #6b7280;
+  --color-graph-hue-violet: #6d28d9;
+  --color-graph-hue-fuchsia: #a21caf;
+  --color-graph-hue-green: #16a34a;
+  --color-graph-hue-sky: #0369a1;
+  --color-graph-hue-violet-light: #7c3aed;
+  --color-graph-hue-sky-light: #0284c7;
+  --color-graph-hue-pink-light: #be185d;
 }
 
 body {
@@ -189,6 +442,210 @@ body {
   }
 }
 
+/* Overlay enter/exit motion (plans/2026-11-28 ui-motion). Phases are set by
+   useDialogMotion via data-phase on the animated node; durations arrive as
+   --kl-* custom properties from the same hook's vars, so the CSS transition
+   and the JS unmount timer can never drift (utils/motion.ts is the source).
+   Opacity + transform ONLY — composited, no per-frame layout on Pi hosts.
+   'entering' paints the closed styles with transitions OFF for one frame so
+   the transition to 'open' has a start value (the @starting-style trick
+   without needing @starting-style). A 'closing' node is inert + faded and
+   is unmounted by the hook's timer, not by this CSS. */
+.kl-overlay {
+  opacity: 1;
+  transition: opacity var(--kl-enter-ms, 160ms) var(--kl-enter-ease, ease-out);
+}
+.kl-overlay[data-phase='entering'] {
+  opacity: 0;
+  transition: none;
+}
+.kl-overlay[data-phase='closing'] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--kl-exit-ms, 110ms) var(--kl-exit-ease, ease-in);
+}
+.kl-dialog {
+  transform: none;
+  opacity: 1;
+  transition:
+    transform var(--kl-enter-ms, 160ms) var(--kl-enter-ease, ease-out),
+    opacity var(--kl-enter-ms, 160ms) var(--kl-enter-ease, ease-out);
+}
+.kl-dialog[data-phase='entering'] {
+  transform: scale(0.97);
+  opacity: 0;
+  transition: none;
+}
+.kl-dialog[data-phase='closing'] {
+  transform: scale(0.97);
+  opacity: 0;
+  transition:
+    transform var(--kl-exit-ms, 110ms) var(--kl-exit-ease, ease-in),
+    opacity var(--kl-exit-ms, 110ms) var(--kl-exit-ease, ease-in);
+}
+/* Menus grow out of the corner they were opened from; exit is fade-only
+   (a menu vanishing is correct; scaling away reads sluggish). */
+.kl-menu {
+  /* Own tempo declared on the consumer itself: an ancestor that publishes
+     --kl-* tokens (a fold shell, a view layer) can no longer leak its
+     duration into an inherited-var-only descendant. Hook-published inline
+     vars still override. */
+  --kl-enter-ms: 130ms;
+  --kl-exit-ms: 110ms;
+  transform-origin: top left;
+  opacity: 1;
+  transition:
+    transform var(--kl-enter-ms, 130ms) var(--kl-enter-ease, ease-out),
+    opacity var(--kl-enter-ms, 130ms) var(--kl-enter-ease, ease-out);
+}
+.kl-menu[data-phase='entering'] {
+  transform: scale(0.95);
+  opacity: 0;
+  transition: none;
+}
+.kl-menu[data-phase='closing'] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--kl-exit-ms, 110ms) var(--kl-exit-ease, ease-in);
+}
+/* Dock fold: width transition on the host column (the one deliberate
+   non-composited motion — small, bounded layout; fallback is deleting the
+   transition line, which restores today's instant fold). 'closing' keeps
+   the node for its window with the content portal already detached. */
+.kl-dock {
+  overflow: hidden;
+  transition: width var(--kl-enter-ms, 220ms) var(--kl-enter-ease, ease-out);
+}
+.kl-dock[data-phase='entering'] {
+  transition: none;
+}
+.kl-dock[data-phase='closing'] {
+  border-left-color: transparent;
+  transition:
+    width var(--kl-exit-ms, 220ms) var(--kl-fold-ease, cubic-bezier(0.4, 0, 0.2, 1)),
+    border-color var(--kl-exit-ms, 220ms) var(--kl-exit-ease, ease-in);
+}
+/* Graph/text swap: two absolutely-stacked layers, both mounted (the graph
+   viewport/zoom preservation law — only paint/interaction flip). Hiding
+   lands visibility behind the opacity fade; showing lifts it instantly. */
+.kl-view {
+  /* Dedicated token names: a full-screen view layer must never publish the
+     generic duration vars — descendants (context menus, pills) would read
+     220ms through inheritance instead of their own tempo. */
+  --kl-view-ms: 220ms;
+  /* Fallback == MOTION.panelExitMs (round-2 LOW): a future .kl-view without
+     the inline vars must inherit the law, not the enter duration. */
+  --kl-view-exit-ms: 170ms;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity var(--kl-view-ms, 220ms) var(--kl-enter-ease, ease-out),
+    visibility 0s linear 0s;
+}
+.kl-view[data-hidden='true'] {
+  opacity: 0;
+  visibility: hidden;
+  /* Hit-testing dies with the FIRST faded frame (visibility lands
+     220ms later; a later sibling layer must never be clickable on top). */
+  pointer-events: none;
+  transition:
+    opacity var(--kl-view-exit-ms, 170ms) var(--kl-exit-ease, ease-in),
+    visibility 0s linear var(--kl-view-exit-ms, 170ms);
+}
+
+/* Graph inspector fold: width on the shell (same deliberate exception as
+   the dock; the fixed-width panel inside clips, never squashes). */
+.kl-inspector {
+  width: 24rem;
+  overflow: hidden;
+  /* flex, not block: the panel inside stretches to full height as a flex
+     item. As a block child it would stop at its content's bottom and the
+     shell's remaining strip would show bare app background. */
+  display: flex;
+  transition: width var(--kl-enter-ms, 220ms) var(--kl-enter-ease, ease-out);
+}
+/* Fixed-width panel must not shrink with the folding shell — it clips. */
+.kl-inspector > * {
+  flex: none;
+}
+.kl-inspector[data-phase='entering'] {
+  width: 0;
+  transition: none;
+}
+.kl-inspector[data-phase='closing'] {
+  width: 0;
+  transition: width var(--kl-exit-ms, 220ms) var(--kl-fold-ease, cubic-bezier(0.4, 0, 0.2, 1));
+}
+
+/* In-panel picker fold: the width fold turned 90 degrees. fr-interpolation
+   on grid-template-rows animates an unknown-height list without measuring;
+   the content child clips, never squashes (min-height:0 unlocks the
+   min-content floor). Same phase convention as .kl-inspector: entering
+   pins the start frame, open animates. */
+.kl-fold-v {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--kl-enter-ms, 160ms) var(--kl-fold-ease, cubic-bezier(0.4, 0, 0.2, 1));
+}
+.kl-fold-v[data-phase='entering'] {
+  grid-template-rows: 0fr;
+  transition: none;
+}
+.kl-fold-v[data-phase='closing'] {
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--kl-exit-ms, 110ms) var(--kl-fold-ease, cubic-bezier(0.4, 0, 0.2, 1));
+}
+.kl-fold-v > * {
+  overflow: hidden;
+  min-height: 0;
+}
+/* Mounted bars (search bar, inline panels): one-shot slide-down. The layout
+   push is instant (height animation would be the worse lie); the fade makes
+   the push read as motion instead of a jump. */
+@keyframes kl-bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.kl-bar {
+  animation: kl-bar-in 130ms var(--kl-enter-ease, ease-out);
+}
+/* Surfacing elements (pills, badges appearing on a state change): one-shot
+   pop so the eye catches a thing that wasn't there. */
+@keyframes kl-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.kl-pop {
+  --kl-enter-ms: 160ms;
+  animation: kl-pop-in var(--kl-enter-ms, 160ms) var(--kl-enter-ease, ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .kl-overlay,
+  .kl-dialog,
+  .kl-menu,
+  .kl-pop,
+  .kl-bar,
+  .kl-inspector,
+  .kl-dock,
+  .kl-fold-v,
+  .kl-view {
+    animation: none;
+    transition: none;
+  }
+}
+
 /* Native checkboxes/radios inherit the browser's `accent-color`, which on
    most systems is the OS theme colour — so the same checked box read green
    in one menu (native input) and blue in another (the toolbar's custom
@@ -217,7 +674,7 @@ input[type="radio"] {
 
 /* React Flow customizations */
 .react-flow__background {
-  background-color: var(--color-bg-primary) !important;
+  background-color: var(--color-canvas-bg) !important;
 }
 .react-flow__minimap {
   background-color: var(--color-bg-secondary) !important;

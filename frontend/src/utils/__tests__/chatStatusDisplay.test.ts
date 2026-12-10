@@ -15,9 +15,9 @@ describe('chatStatusDisplay', () => {
   });
 
   it('fold/toolbar button classes: green for success/awaiting, red for error', () => {
-    expect(chatStatusButtonClass('success')).toBe('bg-green-600 text-white hover:bg-green-700');
-    expect(chatStatusButtonClass('awaiting')).toBe('bg-green-600 text-white hover:bg-green-700');
-    expect(chatStatusButtonClass('error')).toBe('bg-red-600 text-white hover:bg-red-700');
+    expect(chatStatusButtonClass('success')).toBe('bg-[var(--color-success-strong)] text-white hover:bg-[var(--color-success-hover)]');
+    expect(chatStatusButtonClass('awaiting')).toBe('bg-[var(--color-success-strong)] text-white hover:bg-[var(--color-success-hover)]');
+    expect(chatStatusButtonClass('error')).toBe('bg-[var(--color-danger-strong)] text-white hover:bg-[var(--color-danger-hover)]');
     // Idle contributes no classes — the caller supplies its own default look.
     expect(chatStatusButtonClass('idle')).toBe('');
   });

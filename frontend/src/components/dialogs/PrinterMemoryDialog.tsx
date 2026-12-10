@@ -9,10 +9,13 @@ import React, { useState, useEffect } from 'react';
 import { usePrinterMemoryStore, type PrinterMemory, isPrinterMemoryBlank } from '../../stores/printerMemoryStore';
 import { getSaveButtonClass } from '../../utils/saveButtonClass';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 // ── Props ───────────────────────────────────────────────────────────
 
 interface PrinterMemoryDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   open: boolean;
   onClose: () => void;
   /** When set, shows a preview of AI-proposed printer memory for review. */
@@ -79,6 +82,7 @@ const FIELDS: FieldConfig[] = [
 const PrinterMemoryDialog: React.FC<PrinterMemoryDialogProps> = ({
   open,
   onClose,
+  motion,
   proposedMemory,
   onAcceptProposal,
 }) => {
@@ -159,7 +163,7 @@ const PrinterMemoryDialog: React.FC<PrinterMemoryDialogProps> = ({
     }
   };
 
-  if (!open) return null;
+  if (!open && !motion) return null;
 
   const blank = isPrinterMemoryBlank(memory);
   // Manual mode: pending edits are whatever differs from the loaded memory —
@@ -171,6 +175,7 @@ const PrinterMemoryDialog: React.FC<PrinterMemoryDialogProps> = ({
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label={proposedMemory ? 'Review Printer Memory' : 'Printer Memory'}
       backdropClassName="fixed inset-0 z-[70] flex items-center justify-center bg-black/50"
@@ -194,7 +199,7 @@ const PrinterMemoryDialog: React.FC<PrinterMemoryDialogProps> = ({
         <div className="p-4 overflow-y-auto flex-1 space-y-3">
           {/* AI proposal banner */}
           {proposedMemory && (
-            <div className="p-3 rounded-lg bg-blue-500/10 border border-blue-500/20 text-xs text-[var(--color-text-secondary)]">
+            <div className="p-3 rounded-lg bg-[var(--color-info)]/10 border border-[var(--color-info)]/20 text-xs text-[var(--color-text-secondary)]">
               The AI has proposed the following printer details. Review and edit them below, then click "Accept Proposal" to save.
             </div>
           )}
@@ -208,14 +213,14 @@ const PrinterMemoryDialog: React.FC<PrinterMemoryDialogProps> = ({
 
           {/* Error */}
           {(error || saveError) && (
-            <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/20 text-xs text-red-400">
+            <div className="p-3 rounded-lg bg-[var(--color-danger)]/10 border border-[var(--color-danger)]/20 text-xs text-[var(--color-danger-text)]">
               {error || saveError}
             </div>
           )}
 
           {/* Success */}
           {saveSuccess && (
-            <div className="p-3 rounded-lg bg-green-500/10 border border-green-500/20 text-xs text-green-400">
+            <div className="p-3 rounded-lg bg-[var(--color-success)]/10 border border-[var(--color-success)]/20 text-xs text-[var(--color-success-text)]">
               Printer memory saved successfully!
             </div>
           )}
@@ -233,7 +238,7 @@ const PrinterMemoryDialog: React.FC<PrinterMemoryDialogProps> = ({
                 <label className="block text-[11px] font-medium text-[var(--color-text-secondary)] mb-1">
                   {field.label}
                   {isChanged && (
-                    <span className="ml-1.5 text-[10px] text-blue-400 font-normal">
+                    <span className="ml-1.5 text-[10px] text-[var(--color-info-text)] font-normal">
                       (was: {storedVal || <span className="italic opacity-50">blank</span>})
                     </span>
                   )}
@@ -244,13 +249,13 @@ const PrinterMemoryDialog: React.FC<PrinterMemoryDialogProps> = ({
                     onChange={(e) => handleFieldChange(field.key, e.target.value)}
                     placeholder={field.placeholder}
                     rows={3}
-                    className={`w-full px-2.5 py-1.5 rounded text-xs bg-[var(--color-bg-primary)] border ${isChanged ? 'border-blue-500/40' : 'border-[var(--color-bg-tertiary)]'} text-[var(--color-text-primary)] placeholder-[var(--color-text-secondary)]/40 focus:outline-none focus:border-blue-500/50 resize-none`}
+                    className={`w-full px-2.5 py-1.5 rounded text-xs bg-[var(--color-bg-primary)] border ${isChanged ? 'border-[var(--color-info)]/40' : 'border-[var(--color-bg-tertiary)]'} text-[var(--color-text-primary)] placeholder-[var(--color-text-secondary)]/40 focus:outline-none focus:border-[var(--color-info)]/50 resize-none`}
                   />
                 ) : field.options ? (
                   <select
                     value={currentVal}
                     onChange={(e) => handleFieldChange(field.key, e.target.value)}
-                    className={`w-full px-2.5 py-1.5 rounded text-xs bg-[var(--color-bg-primary)] border ${isChanged ? 'border-blue-500/40' : 'border-[var(--color-bg-tertiary)]'} text-[var(--color-text-primary)] focus:outline-none focus:border-blue-500/50`}
+                    className={`w-full px-2.5 py-1.5 rounded text-xs bg-[var(--color-bg-primary)] border ${isChanged ? 'border-[var(--color-info)]/40' : 'border-[var(--color-bg-tertiary)]'} text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-info)]/50`}
                   >
                     {field.options.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -264,7 +269,7 @@ const PrinterMemoryDialog: React.FC<PrinterMemoryDialogProps> = ({
                     value={currentVal}
                     onChange={(e) => handleFieldChange(field.key, e.target.value)}
                     placeholder={field.placeholder}
-                    className={`w-full px-2.5 py-1.5 rounded text-xs bg-[var(--color-bg-primary)] border ${isChanged ? 'border-blue-500/40' : 'border-[var(--color-bg-tertiary)]'} text-[var(--color-text-primary)] placeholder-[var(--color-text-secondary)]/40 focus:outline-none focus:border-blue-500/50`}
+                    className={`w-full px-2.5 py-1.5 rounded text-xs bg-[var(--color-bg-primary)] border ${isChanged ? 'border-[var(--color-info)]/40' : 'border-[var(--color-bg-tertiary)]'} text-[var(--color-text-primary)] placeholder-[var(--color-text-secondary)]/40 focus:outline-none focus:border-[var(--color-info)]/50`}
                   />
                 )}
               </div>

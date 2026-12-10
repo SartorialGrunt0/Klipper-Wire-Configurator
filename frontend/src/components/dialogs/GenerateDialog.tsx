@@ -207,7 +207,7 @@ export default function GenerateDialog({ onClose }: GenerateDialogProps) {
           )}
 
           {status === 'error' && (
-            <div className="mt-3 p-2 rounded-lg bg-[var(--color-error)]/10 text-xs text-[var(--color-error)]">
+            <div className="mt-3 p-2 rounded-lg bg-[var(--color-error)]/10 text-xs text-[var(--color-danger-text)]">
               {message}
             </div>
           )}
@@ -223,7 +223,7 @@ export default function GenerateDialog({ onClose }: GenerateDialogProps) {
           <button
             onClick={handleGenerate}
             disabled={status === 'loading' || (mode === 'example' && !selectedExample)}
-            className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 disabled:cursor-not-allowed"
+            className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {status === 'loading' ? 'Generating...' : 'Generate'}
           </button>

@@ -4,6 +4,8 @@ import { buildConfigTree, defaultExpansion, type ConfigTreeNode } from '../utils
 import { nodeToReference, type ChatReference } from '../utils/chatReferences';
 import type { SeverityVisibility } from '../utils/validationVisibility';
 import type { ValidationResult } from '../types/config';
+import { MOTION } from '../utils/motion';
+import { useDialogMotion } from '../hooks/useDialogMotion';
 
 interface ConfigTreeProps {
   filenames: string[];
@@ -100,12 +102,18 @@ function ConfigTree({
     return total;
   }, [tree]);
 
-  if (collapsed) {
-    // No rail: a folded panel costs NOTHING horizontally. The toggle is the
-    // editor toolbar's page icon — right where this panel's own fold control
-    // sits when it is open (Cliff, 2026-10-04).
+  // Fold law unchanged: a folded panel costs NOTHING horizontally (no rail;
+  // the toggle is the editor toolbar's page icon — Cliff, 2026-10-04). The
+  // shell node just survives the closing window so the width visibly
+  // collapses, and the fixed-w-64 content inside clips instead of squashing.
+  const motion = useDialogMotion(!collapsed, {
+    enterMs: MOTION.panelMs,
+    exitMs: MOTION.panelExitMs,
+  });
+  if (!motion.mounted) {
     return null;
   }
+  const shrinking = motion.phase === 'entering' || motion.phase === 'closing';
 
   const renderNode = (node: ConfigTreeNode, depth: number, parentSection?: string): React.ReactNode => {
     const isExpanded = !!expansion[node.id];
@@ -234,7 +242,13 @@ function ConfigTree({
   };
 
   return (
-    <div className="flex w-64 shrink-0 flex-col border-r border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)]">
+    <div
+      className="kl-dock shrink-0 overflow-hidden"
+      data-phase={motion.phase}
+      inert={motion.phase === 'closing'}
+      style={{ ...motion.vars, width: shrinking ? 0 : '16rem' }}
+    >
+      <div className="flex h-full w-64 shrink-0 flex-col border-r border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)]">
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--color-bg-tertiary)] px-3">
         <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-secondary)]">
           Files &amp; Sections
@@ -259,6 +273,7 @@ function ConfigTree({
         {tree.length === 0 && (
           <div className="px-3 py-3 text-xs text-[var(--color-text-secondary)]">No config files loaded.</div>
         )}
+      </div>
       </div>
     </div>
   );

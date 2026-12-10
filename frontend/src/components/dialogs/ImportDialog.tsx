@@ -11,8 +11,11 @@ import { buildInitialSelection, findOverlappingFiles } from '../../utils/importS
 import { countChangedLines, createConfigPatch } from '../../utils/configDiff';
 import type { ConfigFile } from '../../types/config';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface ImportDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
 }
 
@@ -34,7 +37,7 @@ interface ProjectSummary {
   unresolvedIncludes: string[];
 }
 
-export default function ImportDialog({ onClose }: ImportDialogProps) {
+export default function ImportDialog({ onClose, motion }: ImportDialogProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [status, setStatus] = useState<'idle' | 'loading' | 'selecting' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState('');
@@ -335,6 +338,7 @@ export default function ImportDialog({ onClose }: ImportDialogProps) {
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Import Klipper Configuration"
       backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
@@ -452,8 +456,8 @@ export default function ImportDialog({ onClose }: ImportDialogProps) {
               </div>
               {/* Overwrite confirmation — a selected file already exists in the project */}
               {overwriteConfirm && (
-                <div className="mt-3 p-3 rounded-lg bg-amber-500/10 border border-amber-500/30">
-                  <p className="text-xs text-amber-400 font-medium mb-1.5">
+                <div className="mt-3 p-3 rounded-lg bg-[var(--color-warning)]/10 border border-[var(--color-warning)]/30">
+                  <p className="text-xs text-[var(--color-warning-text)] font-medium mb-1.5">
                     {overwriteConfirm.overlaps.length} file{overwriteConfirm.overlaps.length !== 1 ? 's' : ''} already exist in this project and will be overwritten:
                   </p>
                   <div className="max-h-24 overflow-y-auto space-y-0.5">
@@ -479,7 +483,7 @@ export default function ImportDialog({ onClose }: ImportDialogProps) {
                     </button>
                     <button
                       onClick={confirmOverwrite}
-                      className="px-4 py-2 rounded-lg text-xs font-medium bg-amber-500 text-white hover:bg-amber-600 transition-colors"
+                      className="px-4 py-2 rounded-lg text-xs font-medium bg-[var(--color-warning)] text-[var(--color-on-warning)] hover:opacity-90 transition-colors"
                     >
                       Overwrite {overwriteConfirm.overlaps.length} & Import
                     </button>
@@ -501,7 +505,7 @@ export default function ImportDialog({ onClose }: ImportDialogProps) {
             <div className={`mt-4 p-3 rounded-lg text-xs ${
               status === 'loading' ? 'bg-[var(--color-accent)]/10 text-[var(--color-accent)]' :
               status === 'success' ? 'bg-[var(--color-success)]/10 text-[var(--color-success)]' :
-              'bg-[var(--color-error)]/10 text-[var(--color-error)]'
+              'bg-[var(--color-error)]/10 text-[var(--color-danger-text)]'
             }`}>
               {message}
             </div>
@@ -560,7 +564,7 @@ export default function ImportDialog({ onClose }: ImportDialogProps) {
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       {r.isMainFile && (
-                        <span className="text-[9px] px-1 py-0.5 rounded bg-[var(--color-accent)]/20 text-[var(--color-accent)] font-semibold shrink-0">
+                        <span className="text-[9px] px-1 py-0.5 rounded bg-[var(--color-accent)]/20 text-[var(--color-accent-text)] font-semibold shrink-0">
                           MAIN
                         </span>
                       )}
@@ -581,12 +585,12 @@ export default function ImportDialog({ onClose }: ImportDialogProps) {
                         </span>
                       )}
                       {r.errors > 0 && (
-                        <span className="text-[10px] px-1 py-0.5 rounded bg-[var(--color-error)]/20 text-[var(--color-error)] font-medium">
+                        <span className="text-[10px] px-1 py-0.5 rounded bg-[var(--color-error)]/20 text-[var(--color-danger-text)] font-medium">
                           {r.errors} error{r.errors > 1 ? 's' : ''}
                         </span>
                       )}
                       {r.warnings > 0 && (
-                        <span className="text-[10px] px-1 py-0.5 rounded bg-[var(--color-warning)]/20 text-[var(--color-warning)] font-medium">
+                        <span className="text-[10px] px-1 py-0.5 rounded bg-[var(--color-warning)]/15 text-[var(--color-warning-text)] font-medium">
                           {r.warnings} warning{r.warnings > 1 ? 's' : ''}
                         </span>
                       )}
@@ -599,10 +603,10 @@ export default function ImportDialog({ onClose }: ImportDialogProps) {
                         <div key={i} className="flex items-start gap-2 text-[10px]">
                           <span className={`shrink-0 px-1 py-0.5 rounded font-semibold uppercase ${
                             err.severity === 'error'
-                              ? 'bg-[var(--color-error)]/20 text-[var(--color-error)]'
+                              ? 'bg-[var(--color-error)]/20 text-[var(--color-danger-text)]'
                               : err.severity === 'warning'
-                              ? 'bg-[var(--color-warning)]/20 text-[var(--color-warning)]'
-                              : 'bg-[var(--color-accent)]/20 text-[var(--color-accent)]'
+                              ? 'bg-[var(--color-warning)]/15 text-[var(--color-warning-text)]'
+                              : 'bg-[var(--color-accent)]/20 text-[var(--color-accent-text)]'
                           }`}>
                             {err.severity}
                           </span>

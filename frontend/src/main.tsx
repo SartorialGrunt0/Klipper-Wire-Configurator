@@ -6,6 +6,12 @@ import App from './App';
 import { useAiStore } from './stores/aiStore';
 import { useChatHistoryStore } from './stores/chatHistoryStore';
 import { installChunkReloadGuard } from './utils/chunkReload';
+import { applyTheme } from './utils/theme';
+
+// Resolve the stored color theme onto <html data-theme> before the first
+// paint (see utils/theme.ts; :root is the default palette so the default
+// theme needs no attribute match).
+applyTheme();
 
 // A bundle rebuild (installer or update-triggered restart) re-hashes the
 // lazily-imported chunks; reload once instead of leaving the shell without

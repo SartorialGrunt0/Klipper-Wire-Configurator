@@ -2,8 +2,11 @@ import { useMemo, useState } from 'react';
 import type { ApprovalCard } from '../../services/api';
 import { createConfigPatch, parsePatch } from '../../utils/configDiff';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface Props {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   card: ApprovalCard;
   onClose: () => void;
 }
@@ -16,7 +19,7 @@ interface Props {
  * Severity badges come from the delta-validation findings attached to the
  * approval payload.
  */
-export default function ApprovalDiffPreview({ card, onClose }: Props) {
+export default function ApprovalDiffPreview({ card, onClose, motion }: Props) {
   const before = card.diff?.before ?? '';
   const after = card.diff?.after ?? '';
   const diffLines = useMemo(() => {
@@ -41,6 +44,7 @@ export default function ApprovalDiffPreview({ card, onClose }: Props) {
 
   return (
     <Modal
+      motion={motion}
       onClose={onClose}
       label="Proposed change"
       backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
@@ -55,7 +59,7 @@ export default function ApprovalDiffPreview({ card, onClose }: Props) {
             {card.advisories.length > 0 && (
               <span className="shrink-0 flex items-center gap-1.5">
                 {warnings.length > 0 && (
-                  <span className="text-[10px] font-semibold text-[var(--color-warning)]">
+                  <span className="text-[10px] font-semibold text-[var(--color-warning-text)]">
                     ⚠ {warnings.length} warning{warnings.length > 1 ? 's' : ''}
                   </span>
                 )}
@@ -80,7 +84,7 @@ export default function ApprovalDiffPreview({ card, onClose }: Props) {
           {card.advisories.length > 0 && (
             <ul className="mb-3 space-y-0.5">
               {card.advisories.map((adv, i) => (
-                <li key={i} className="text-[10px] text-yellow-500/90">
+                <li key={i} className="text-[10px] text-[var(--color-warning-alt)]/90">
                   ⚠ {adv.section ? `[${adv.section}] ` : ''}{adv.message}
                 </li>
               ))}
@@ -93,11 +97,11 @@ export default function ApprovalDiffPreview({ card, onClose }: Props) {
                   key={i}
                   className={
                     line.type === 'added'
-                      ? 'w-max min-w-full bg-green-500/15 text-green-400 px-3'
+                      ? 'w-max min-w-full bg-[var(--color-success)]/15 text-[var(--color-success-text)] px-3'
                       : line.type === 'removed'
-                        ? 'w-max min-w-full bg-red-500/15 text-red-400 px-3'
+                        ? 'w-max min-w-full bg-[var(--color-danger)]/15 text-[var(--color-danger-text)] px-3'
                         : line.type === 'header'
-                          ? 'w-max min-w-full bg-blue-500/10 text-blue-400 px-3 py-1'
+                          ? 'w-max min-w-full bg-[var(--color-info)]/10 text-[var(--color-info-text)] px-3 py-1'
                           : 'w-max min-w-full text-[var(--color-text-secondary)] px-3'
                   }
                 >

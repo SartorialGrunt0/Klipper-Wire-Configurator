@@ -1467,24 +1467,92 @@ export async function loadAiState(): Promise<AiStateFile> {
 /** Persist AI settings + the in-progress conversation to the local file. */
 export async function saveAiState(state: AiStateFile): Promise<void> {
   try {
-    await fetch('/ai/state', {
+    const res = await fetch('/ai/state', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(state),
     });
+    // Best-effort — a failed save must not break the chat UI, but a
+    // rejected POST (500, proxy error) is invisible without this line:
+    // the transcript just never persists (PR #50 C3).
+    if (!res.ok) console.warn(`ai state save rejected: HTTP ${res.status}`);
+  } catch {
+    // transport-level failure — same best-effort posture
+  }
+}
+
+/** One saved conversation WITHOUT its message bodies (slim list entry).
+ *  The archive's bodies are mostly tool traces + edit-diff text (multi-MB
+ *  on a well-used printer); a page load only renders this list. */
+export interface AiConversationMeta {
+  id: string;
+  title: string;
+  timestamp: number;
+  messageCount: number;
+  userCount: number;
+  assistantCount: number;
+}
+
+/** Slim history list — the default page-load payload. */
+export async function loadAiHistoryMeta():
+  Promise<{ slim?: boolean; conversations?: AiConversationMeta[] | unknown[] }> {
+  try {
+    const res = await fetch('/ai/history');
+    if (!res.ok) return {};
+    return await res.json();
+  } catch {
+    return {};
+  }
+}
+
+/** One conversation's full body, fetched lazily when it is opened.
+ *  Resolves null when the conversation is gone (404 or transport error). */
+export async function getAiHistoryConversation(id: string): Promise<unknown | null> {
+  try {
+    const res = await fetch(`/ai/history/${encodeURIComponent(id)}`);
+    if (!res.ok) return null;
+    return (await res.json())?.conversation ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Prepend one conversation server-side (the meta-only store cannot
+ *  rewrite the whole archive — it does not hold the other bodies). */
+export async function appendAiHistoryConversation(conversation: unknown): Promise<void> {
+  try {
+    const res = await fetch('/ai/history/append', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversation }),
+    });
+    // A silently rejected append loses a whole conversation at reload
+    // (PR #50 C3) — same best-effort posture, but say so.
+    if (!res.ok) console.warn(`ai history append rejected: HTTP ${res.status}`);
   } catch {
     // Best-effort — a failed save shouldn't break the chat UI.
   }
 }
 
-/** Load the saved chat history from the local file. */
-export async function loadAiHistory(): Promise<AiHistoryFile> {
+/** Remove one conversation from the file server-side. */
+export async function deleteAiHistoryConversationFile(id: string): Promise<void> {
   try {
-    const res = await fetch('/ai/history');
-    if (!res.ok) return {};
-    return (await res.json()) as AiHistoryFile;
+    await fetch('/ai/history/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
   } catch {
-    return {};
+    // Best-effort.
+  }
+}
+
+/** Empty the history file server-side. */
+export async function clearAiHistoryFile(): Promise<void> {
+  try {
+    await fetch('/ai/history/clear', { method: 'POST' });
+  } catch {
+    // Best-effort.
   }
 }
 

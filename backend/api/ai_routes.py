@@ -11,7 +11,7 @@ import re
 from urllib.parse import urlparse, urlunparse
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from api.printer_memory_routes import (  # noqa: E402
@@ -6907,6 +6907,7 @@ async def chat_proxy(req: ChatRequest, request: Request):
 AI_DATA_DIR = BACKEND_DIR / "data" / "ai"
 AI_STATE_FILE = AI_DATA_DIR / "state.json"
 AI_HISTORY_FILE = AI_DATA_DIR / "history.json"
+HISTORY_MAX_CONVERSATIONS = 50  # the SavedConversation cap, enforced where the file is written
 
 
 def _load_ai_json(file_path: Path) -> dict:
@@ -7003,13 +7004,107 @@ async def save_ai_state(payload: dict) -> dict:
 
 
 @router.get("/ai/history")
-async def get_ai_history() -> dict:
+async def get_ai_history(full: bool = False) -> dict:
     """Load the saved chat history (list of conversations).
 
-    Conversation entries snapshot settings, so the provider key is masked
-    here too — history is otherwise a second cleartext channel.
+    DEFAULT = SLIM: metadata only (id/title/timestamp + message counts).
+    The archive's message bodies are mostly tool traces and edit-diff text
+    (multi-MB on a well-used printer) and a page load only renders the
+    History list — shipping bodies there made every refresh download the
+    whole archive. Use ?full=1 for the complete payload (one-time
+    localStorage migration) or GET /history/{id} to lazily open ONE
+    conversation.
+
+    Conversation entries snapshot settings, so full payloads mask the
+    provider key here too — history is otherwise a second cleartext
+    channel. Slim entries carry no settings at all, so the default path
+    cannot leak one even in principle.
     """
-    return _mask_settings_api_key(_load_ai_json(AI_HISTORY_FILE))
+    data = _load_ai_json(AI_HISTORY_FILE)
+    if full:
+        return _mask_settings_api_key(data)
+    conversations = data.get("conversations")
+    if not isinstance(conversations, list):
+        return {}
+    meta = []
+    for entry in conversations:
+        if not isinstance(entry, dict) or not isinstance(entry.get("messages"), list):
+            continue
+        messages = entry["messages"]
+
+        def _role(m: object, role: str) -> bool:
+            return isinstance(m, dict) and m.get("role") == role
+
+        meta.append({
+            "id": entry.get("id"),
+            "title": entry.get("title", ""),
+            "timestamp": entry.get("timestamp", 0),
+            "messageCount": len(messages),
+            # Mirrors getMessageSummary in ChatHistoryDialog (visible-user
+            # excludes hiddenFromUser splices) so the list never re-derives
+            # counts differently from the loaded body.
+            "userCount": sum(
+                1 for m in messages if _role(m, "user") and not m.get("hiddenFromUser")
+            ),
+            "assistantCount": sum(1 for m in messages if _role(m, "assistant")),
+        })
+    return {"conversations": meta, "slim": True}
+
+
+@router.get("/ai/history/{conversation_id}")
+async def get_ai_history_conversation(conversation_id: str) -> dict:
+    """One conversation's full body, fetched lazily when it is opened."""
+    data = _load_ai_json(AI_HISTORY_FILE)
+    for entry in data.get("conversations", []):
+        if isinstance(entry, dict) and entry.get("id") == conversation_id:
+            # Same masking law as the list route: a body is a settings copy.
+            masked = _mask_settings_api_key({"conversations": [entry]})
+            return {"conversation": masked["conversations"][0]}
+    raise HTTPException(status_code=404, detail="Conversation not found")
+
+
+@router.post("/ai/history/append")
+async def append_ai_history_conversation(payload: dict) -> dict:
+    """Prepend one conversation server-side.
+
+    The meta-only client can no longer rewrite the whole archive (it does
+    not hold the other bodies), so saves mutate the file here. The cap is
+    enforced on this side too — the client cannot grow the file past it.
+    """
+    entry = payload.get("conversation")
+    if (
+        not isinstance(entry, dict)
+        or not isinstance(entry.get("id"), str)
+        or not isinstance(entry.get("messages"), list)
+    ):
+        raise HTTPException(status_code=400, detail="Malformed conversation")
+    data = _load_ai_json(AI_HISTORY_FILE)
+    existing = data.get("conversations")
+    existing = [c for c in existing if isinstance(c, dict)] if isinstance(existing, list) else []
+    # Re-save of an id we already hold (or race between tabs): newest wins.
+    kept = [c for c in existing if c.get("id") != entry["id"]]
+    conversations = [entry] + kept
+    _save_ai_json(AI_HISTORY_FILE, {"conversations": conversations[:HISTORY_MAX_CONVERSATIONS]})
+    return {"status": "saved", "count": min(len(conversations), HISTORY_MAX_CONVERSATIONS)}
+
+
+@router.post("/ai/history/delete")
+async def delete_ai_history_conversation(payload: dict) -> dict:
+    cid = payload.get("id")
+    data = _load_ai_json(AI_HISTORY_FILE)
+    existing = data.get("conversations")
+    existing = [c for c in existing if isinstance(c, dict)] if isinstance(existing, list) else []
+    kept = [c for c in existing if c.get("id") != cid]
+    if len(kept) == len(existing):
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    _save_ai_json(AI_HISTORY_FILE, {"conversations": kept})
+    return {"status": "deleted"}
+
+
+@router.post("/ai/history/clear")
+async def clear_ai_history() -> dict:
+    _save_ai_json(AI_HISTORY_FILE, {"conversations": []})
+    return {"status": "cleared"}
 
 
 @router.post("/ai/history")

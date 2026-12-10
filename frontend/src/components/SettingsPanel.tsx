@@ -1,4 +1,5 @@
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import { withAlpha } from '../constants/graphColors';
 import { useConfigStore } from '../stores/configStore';
 import { useGraphStore } from '../stores/graphStore';
 import { useNativeStore } from '../stores/nativeStore';
@@ -17,6 +18,7 @@ import { ackKindForSection, GCODE_REGISTRY_CODES } from '../utils/warningAcknowl
 import { acknowledgeWarning, acknowledgeDuplicateWarning, acknowledgeWarningsBulk } from '../services/api';
 import WarningBadge from './nodes/WarningBadge';
 import McuNameDialog from './dialogs/McuNameDialog';
+import { useDialogMotion } from '../hooks/useDialogMotion';
 
 // Pin param names that should be unique
 const PIN_PARAM_NAMES = new Set(['pin', 'sensor_pin', 'heater_pin', 'step_pin', 'dir_pin', 'enable_pin', 'endstop_pin', 'uart_pin', 'tx_pin', 'cs_pin', 'en_pin', 'a_pin', 'b_pin', 'click_pin', 'pwm_pin']);
@@ -129,6 +131,7 @@ export default function SettingsPanel() {
     nodeId: string;
     purpose: 'demote';  // old primary needs a name
   } | null>(null);
+  const mcuNameMotion = useDialogMotion(Boolean(mcuNamePrompt));
 
   // Find the selected node
   const selectedNode = useMemo(() => {
@@ -803,8 +806,9 @@ export default function SettingsPanel() {
   }, [section, sectionConfigFile, sectionAckKind, sectionIssues, sectionHeader, revalidateFile]);
 
   // MCU name dialog overlay (rendered above all other content)
-  const mcuNameDialog = mcuNamePrompt ? (
+  const mcuNameDialog = mcuNameMotion.mounted ? (
     <McuNameDialog
+      motion={mcuNameMotion}
       title="Name this MCU"
       message="This board is no longer primary. Give it an MCU name for section headers (e.g., [mcu EBBCan]) and pin prefixes (e.g., EBBCan:gpio13)."
       onConfirm={handleMcuNameConfirm}
@@ -921,7 +925,7 @@ export default function SettingsPanel() {
                     }}
                     className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg border transition-all ${
                       commType === type
-                        ? 'border-transparent text-[var(--color-bg-primary)]'
+                        ? 'border-transparent text-[var(--color-on-accent)]'
                         : 'border-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:border-[var(--color-accent)]'
                     }`}
                     style={commType === type ? { backgroundColor: COLORS[type] } : {}}
@@ -1051,7 +1055,7 @@ export default function SettingsPanel() {
                 }
                 setSelectedEdge(null);
               }}
-              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border border-red-500/30 text-red-400 hover:bg-red-500/10 transition-colors text-xs font-medium"
+              className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border border-[var(--color-danger)]/30 text-[var(--color-danger-text)] hover:bg-[var(--color-danger)]/10 transition-colors text-xs font-medium"
             >
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
                 <path d="M3 6h10M6.5 6V4h3v2M5 6l.5 7h5L11 6" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
@@ -1194,7 +1198,7 @@ export default function SettingsPanel() {
             {sectionTextDirty && (
               <button
                 onClick={handleApplySectionText}
-                className="text-xs px-2 py-1 rounded bg-[var(--color-accent)] text-[var(--color-bg-primary)] hover:bg-[var(--color-accent-hover)] transition-colors"
+                className="text-xs px-2 py-1 rounded bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] transition-colors"
               >
                 Apply
               </button>
@@ -1280,7 +1284,7 @@ export default function SettingsPanel() {
           {hasAcknowledgeableWarning && (
             <button
               onClick={() => { void handleAcknowledgeWarning(); }}
-              className="text-xs px-2 py-1 rounded bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-warning)] hover:text-[var(--color-bg-primary)] transition-colors"
+              className="text-xs px-2 py-1 rounded bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-warning)] hover:text-[var(--color-on-warning)] transition-colors"
               title={sectionAckKind === 'duplicate'
                 ? 'Acknowledge this duplicate section and stop flagging the save button'
                 : sectionAckKind === 'registry'
@@ -1295,8 +1299,8 @@ export default function SettingsPanel() {
               onClick={handleToggleSuppress}
               className={`text-xs px-2 py-1 rounded transition-colors ${
                 nodeIsSuppressed
-                  ? 'bg-[var(--color-warning)] text-[var(--color-bg-primary)]'
-                  : 'bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-warning)] hover:text-[var(--color-bg-primary)]'
+                  ? 'bg-[var(--color-warning)] text-[var(--color-on-warning)]'
+                  : 'bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-warning)] hover:text-[var(--color-on-warning)]'
               }`}
               title={nodeIsSuppressed ? 'Enable this section' : 'Comment out / suppress this section'}
             >
@@ -1316,8 +1320,8 @@ export default function SettingsPanel() {
       {sectionIssues.length > 0 && (
         <div className="border-b border-[var(--color-bg-tertiary)]">
           {sectionIssues.map((issue, i) => {
-            const color = issue.severity === 'error' ? 'var(--color-error)'
-              : issue.severity === 'warning' ? 'var(--color-warning)'
+            const color = issue.severity === 'error' ? 'var(--color-danger-text)'
+              : issue.severity === 'warning' ? 'var(--color-warning-text)'
               : 'var(--color-text-secondary)';
             const icon = issue.severity === 'error' ? '●'
               : issue.severity === 'warning' ? '⚠'
@@ -1327,8 +1331,8 @@ export default function SettingsPanel() {
                 key={`${issue.severity}_${i}`}
                 className="px-3 py-2"
                 style={{
-                  backgroundColor: `${color}22`,
-                  borderTop: i === 0 ? 'none' : `1px solid ${color}33`,
+                  backgroundColor: withAlpha(color, '22'),
+                  borderTop: i === 0 ? 'none' : `1px solid ${withAlpha(color, '33')}`,
                 }}
               >
                 <p className="text-xs" style={{ color }}>
@@ -1399,7 +1403,7 @@ export default function SettingsPanel() {
                     <span className="text-[var(--color-accent)] opacity-0 group-hover:opacity-100">+</span>
                     <span className="text-[var(--color-text-secondary)]">{ps.name}</span>
                     {ps.required && (
-                      <span className="text-[var(--color-error)] text-[10px]">required</span>
+                      <span className="text-[var(--color-danger-text)] text-[10px]">required</span>
                     )}
                     {ps.description && (
                       <span className="text-[10px] text-[var(--color-text-secondary)] opacity-50 truncate ml-auto">
@@ -1551,7 +1555,7 @@ function DevicePicker({
             {canbusQueryLoading ? 'Scanning CAN bus...' : 'Detect CAN bus UUIDs'}
           </button>
           {canbusQuery?.error && (
-            <p className="text-[10px] text-[var(--color-error)]">
+            <p className="text-[10px] text-[var(--color-danger-text)]">
               ⚠ {canbusQuery.error}
             </p>
           )}
@@ -1638,7 +1642,7 @@ function ParamField({
       <div className="flex items-center justify-between mb-1">
         <label className="text-xs font-medium text-[var(--color-text-secondary)] flex items-center gap-1">
           {param.key}
-          {isRequired && <span className="text-[var(--color-error)]">*</span>}
+          {isRequired && <span className="text-[var(--color-danger-text)]">*</span>}
           {schema?.unit && (
             <span className="text-[10px] opacity-50">({schema.unit})</span>
           )}
@@ -1646,7 +1650,7 @@ function ParamField({
         {!isRequired && (
           <button
             onClick={onRemove}
-            className="opacity-0 group-hover:opacity-100 text-[10px] text-[var(--color-error)] hover:text-red-300 transition-opacity"
+            className="opacity-0 group-hover:opacity-100 text-[10px] text-[var(--color-danger-text)] hover:text-[var(--color-danger-text-soft)] transition-opacity"
           >
             ✕
           </button>
@@ -1707,7 +1711,7 @@ function ParamField({
 
       {/* Pin conflict warning */}
       {pinConflict && (
-        <p className="text-[10px] text-[var(--color-warning)] mt-0.5">
+        <p className="text-[10px] text-[var(--color-warning-text)] mt-0.5">
           ⚠ {pinConflict}
         </p>
       )}
@@ -2043,6 +2047,13 @@ function HardwareOverviewPanel({
   // SBC without MCU mode can only receive comm lines — no sub-components
   const canAddSubComponents = !isSbc || isMcu;
 
+  // Add pickers share ONE fold shell (kl-fold-v): folding happens only
+  // against the closed state. Switching sub<->feature while unfolded is a
+  // plain content swap — two racing folds read as a weird tab-slide.
+  const adderMotion = useDialogMotion(addingType !== null);
+  const lastAdderType = useRef<'sub' | 'feature'>('sub');
+  if (addingType) lastAdderType.current = addingType;
+
   const handleRenameSubmit = () => {
     if (renameValue.trim() && renameValue.trim() !== hwData.label) {
       onRename(renameValue.trim());
@@ -2106,15 +2117,15 @@ function HardwareOverviewPanel({
             onClick={onTogglePrimary}
             className={`text-xs px-3 py-1 rounded transition-colors ${
               (hwData as Record<string, unknown>).isPrimary
-                ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]'
-                : 'bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)] text-[var(--color-text-secondary)]'
+                ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
+                : 'bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] text-[var(--color-text-secondary)]'
             }`}
           >
             {(hwData as Record<string, unknown>).isPrimary ? '★ Primary (printer.cfg)' : 'Set as Primary'}
           </button>
           <button
             onClick={onOpenCommunication}
-            className="text-xs px-3 py-1 rounded transition-colors bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)] text-[var(--color-text-secondary)]"
+            className="text-xs px-3 py-1 rounded transition-colors bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] text-[var(--color-text-secondary)]"
             title="View and edit MCU communication settings"
           >
             Communications
@@ -2124,8 +2135,8 @@ function HardwareOverviewPanel({
               onClick={onToggleMcu}
               className={`text-xs px-3 py-1 rounded transition-colors ${
                 isMcu
-                  ? 'bg-[var(--color-sbc)] text-[var(--color-bg-primary)]'
-                  : 'bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-sbc)] hover:text-[var(--color-bg-primary)] text-[var(--color-text-secondary)]'
+                  ? 'bg-[var(--color-sbc)] text-[var(--color-on-accent)]'
+                  : 'bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-sbc)] hover:text-[var(--color-on-accent)] text-[var(--color-text-secondary)]'
               }`}
               title={isMcu ? 'Disable MCU — SBC acts as comms hub only' : 'Enable MCU — allows GPIO sub-components on this SBC'}
             >
@@ -2191,8 +2202,8 @@ function HardwareOverviewPanel({
                 !canAddSubComponents
                   ? 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] opacity-40 cursor-not-allowed'
                   : addingType === 'sub'
-                  ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]'
-                  : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)]'
+                  ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
+                  : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]'
               }`}
             >
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
@@ -2204,8 +2215,8 @@ function HardwareOverviewPanel({
               onClick={() => setAddingType(addingType === 'feature' ? null : 'feature')}
               className={`flex-1 flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
                 addingType === 'feature'
-                  ? 'bg-[var(--color-accent)] text-[var(--color-bg-primary)]'
-                  : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-bg-primary)]'
+                  ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
+                  : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]'
               }`}
             >
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
@@ -2215,9 +2226,12 @@ function HardwareOverviewPanel({
             </button>
           </div>
 
-          {/* Sub-Component picker */}
-          {addingType === 'sub' && (
-            <div className="border border-[var(--color-bg-tertiary)] rounded-lg p-3 space-y-3">
+          {/* Add pickers: one fold shell; sub<->feature swap in place. */}
+          {adderMotion.mounted && (
+            <div className="kl-fold-v" data-phase={adderMotion.phase} inert={adderMotion.phase === 'closing'} style={adderMotion.vars}>
+              <div>
+                {(addingType ?? lastAdderType.current) === 'sub' ? (
+                <div className="border border-[var(--color-bg-tertiary)] rounded-lg p-3 space-y-3">
               {subComponentQuick.map((group) => (
                 <div key={group.group}>
                   <h4 className="text-[10px] font-semibold text-[var(--color-text-secondary)] uppercase tracking-wider mb-1">
@@ -2236,12 +2250,9 @@ function HardwareOverviewPanel({
                   </div>
                 </div>
               ))}
-            </div>
-          )}
-
-          {/* Feature picker */}
-          {addingType === 'feature' && (
-            <div className="border border-[var(--color-bg-tertiary)] rounded-lg p-3 space-y-3">
+                </div>
+                ) : (
+                <div className="border border-[var(--color-bg-tertiary)] rounded-lg p-3 space-y-3">
               {FEATURE_QUICK.map((group) => (
                 <div key={group.group}>
                   <h4 className="text-[10px] font-semibold text-[var(--color-text-secondary)] uppercase tracking-wider mb-1">
@@ -2270,6 +2281,9 @@ function HardwareOverviewPanel({
                   </div>
                 </div>
               ))}
+                </div>
+                )}
+              </div>
             </div>
           )}
         </div>

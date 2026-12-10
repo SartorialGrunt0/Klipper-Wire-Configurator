@@ -9,7 +9,7 @@ import { validationDotsVisible } from '../../utils/validationVisibility';
 import { useVisibility } from '../../stores/validationSettingsStore';
 import type { ValidationStatus } from '../../types/graph';
 import { getValidationStatusColor, hasValidationDot } from '../../utils/validationStatus';
-import { GROUP_NODE_COLORS } from '../../constants/graphColors';
+import { GROUP_NODE_COLORS, withAlpha } from '../../constants/graphColors';
 
 function GroupNode({ data, selected, id }: NodeProps) {
   const nodeData = data as unknown as GroupNodeData;
@@ -61,7 +61,7 @@ function GroupNode({ data, selected, id }: NodeProps) {
       {/* Header — title + count badge */}
       <div
         className="kwc-tile-header"
-        style={{ backgroundColor: `${color}22`, borderLeft: `3px solid ${color}` }}
+        style={{ backgroundColor: withAlpha(color, '22'), borderLeft: `3px solid ${color}` }}
       >
         {dotsVisible && <WarningBadge status={effectiveValidationStatus} />}
         <span className="text-xs font-semibold truncate" style={{ color }}>
@@ -74,7 +74,7 @@ function GroupNode({ data, selected, id }: NodeProps) {
         )}
         <span
           className="text-[10px] px-1.5 py-0.5 rounded-full font-bold ml-auto shrink-0"
-          style={{ backgroundColor: `${color}33`, color }}
+          style={{ backgroundColor: withAlpha(color, '33'), color }}
         >
           {children.length}
         </span>
@@ -108,7 +108,7 @@ function GroupNode({ data, selected, id }: NodeProps) {
               )}
               <button
                 title="Remove from group"
-                className="shrink-0 w-4 h-4 flex items-center justify-center rounded opacity-0 group-hover/child:opacity-100 hover:bg-red-500/20 text-red-400 transition-opacity"
+                className="shrink-0 w-4 h-4 flex items-center justify-center rounded opacity-0 group-hover/child:opacity-100 hover:bg-[var(--color-danger)]/20 text-[var(--color-danger-text)] transition-opacity"
                 onClick={(e) => handleRemoveChild(e, idx)}
               >
                 <svg width="8" height="8" viewBox="0 0 10 10" fill="none">

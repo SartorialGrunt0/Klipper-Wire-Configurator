@@ -1,8 +1,11 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { useChatHistoryStore, type SavedConversation } from '../../stores/chatHistoryStore';
+import { useChatHistoryStore, type SavedConversation, type ConversationMeta } from '../../stores/chatHistoryStore';
 import Modal from '../Modal';
+import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface ChatHistoryDialogProps {
+  /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
+  motion?: DialogMotion;
   onClose: () => void;
   onLoadConversation: (conversation: SavedConversation) => void;
   currentMessageCount: number;
@@ -26,31 +29,45 @@ function formatTimestamp(ts: number): string {
   return date.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-function getMessageSummary(conversation: SavedConversation): string {
-  const msgCount = conversation.messages.length;
-  const userCount = conversation.messages.filter((m) => m.role === 'user' && !m.hiddenFromUser).length;
-  const assistantCount = conversation.messages.filter((m) => m.role === 'assistant').length;
-  return `${msgCount} message${msgCount !== 1 ? 's' : ''} (${userCount} user, ${assistantCount} assistant)`;
+// Counts arrive with the slim list entry — the row never needs the body.
+function getMessageSummary(conversation: ConversationMeta): string {
+  const msgCount = conversation.messageCount;
+  return `${msgCount} message${msgCount !== 1 ? 's' : ''} (${conversation.userCount} user, ${conversation.assistantCount} assistant)`;
 }
 
 const ChatHistoryDialog: React.FC<ChatHistoryDialogProps> = ({
   onClose,
+  motion,
   onLoadConversation,
   currentMessageCount,
 }) => {
-  const { conversations, loadConversations, deleteConversation, clearHistory } = useChatHistoryStore();
+  const { conversations, loadConversations, deleteConversation, clearHistory, ensureConversation } = useChatHistoryStore();
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  // Opening a conversation lazily fetches its body — the list never holds
+  // them. pendingId shows 'Loading…' on the clicked row; failedId is the
+  // honest end-state when the body is gone from the file (404).
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [failedId, setFailedId] = useState<string | null>(null);
 
   useEffect(() => {
     loadConversations();
   }, [loadConversations]);
 
   const handleLoad = useCallback(
-    (conversation: SavedConversation) => {
-      onLoadConversation(conversation);
+    async (conversation: ConversationMeta) => {
+      if (pendingId) return;
+      setPendingId(conversation.id);
+      setFailedId(null);
+      const body = await ensureConversation(conversation.id);
+      setPendingId(null);
+      if (body === null) {
+        setFailedId(conversation.id);
+        return;
+      }
+      onLoadConversation(body);
       onClose();
     },
-    [onLoadConversation, onClose],
+    [pendingId, ensureConversation, onLoadConversation, onClose],
   );
 
   const handleDelete = useCallback(
@@ -79,6 +96,7 @@ const ChatHistoryDialog: React.FC<ChatHistoryDialogProps> = ({
 
   return (
     <Modal
+      motion={motion}
       onClose={handleClickOutside}
       label="Chat History"
       backdropClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/50"
@@ -91,7 +109,7 @@ const ChatHistoryDialog: React.FC<ChatHistoryDialogProps> = ({
             {conversations.length > 0 && (
               <button
                 onClick={handleClearAll}
-                className="rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-red-700 transition-colors"
+                className="rounded-md bg-[var(--color-danger-strong)] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[var(--color-danger-hover)] transition-colors"
                 title="Delete all saved conversations"
               >
                 Delete All
@@ -133,15 +151,21 @@ const ChatHistoryDialog: React.FC<ChatHistoryDialogProps> = ({
                       {formatTimestamp(conversation.timestamp)}
                     </p>
                     <p className="text-[10px] text-[var(--color-text-secondary)] opacity-60">
-                      {getMessageSummary(conversation)}
+                      {failedId === conversation.id ? (
+                        <span className="text-[var(--color-danger-text)] opacity-100">Could not load this conversation.</span>
+                      ) : pendingId === conversation.id ? (
+                        <span>Loading…</span>
+                      ) : (
+                        getMessageSummary(conversation)
+                      )}
                     </p>
                   </div>
                   <button
                     onClick={(e) => handleDelete(e, conversation.id)}
                     className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
                       confirmDeleteId === conversation.id
-                        ? 'bg-[var(--color-error)] text-[var(--color-bg-primary)]'
-                        : 'text-[var(--color-text-secondary)] opacity-0 group-hover:opacity-100 hover:text-[var(--color-error)]'
+                        ? 'bg-[var(--color-error)] text-[var(--color-on-error)]'
+                        : 'text-[var(--color-text-secondary)] opacity-0 group-hover:opacity-100 hover:text-[var(--color-danger-text)]'
                     }`}
                     title="Delete conversation"
                   >
