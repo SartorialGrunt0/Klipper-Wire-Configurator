@@ -549,8 +549,8 @@ body {
      220ms later; a later sibling layer must never be clickable on top). */
   pointer-events: none;
   transition:
-    opacity var(--kl-view-exit-ms, 220ms) var(--kl-exit-ease, ease-in),
-    visibility 0s linear var(--kl-view-exit-ms, 220ms);
+    opacity var(--kl-view-exit-ms, 170ms) var(--kl-exit-ease, ease-in),
+    visibility 0s linear var(--kl-view-exit-ms, 170ms);
 }
 
 /* Graph inspector fold: width on the shell (same deliberate exception as

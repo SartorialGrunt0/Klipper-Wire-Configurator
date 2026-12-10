@@ -43,8 +43,10 @@ describe('static lock: no invalid color composition in graph components', () => 
       // interpolated value is a var() reference.
       expect(s).not.toMatch(/\$\{[^}]+\}[0-9A-Fa-f]{2}(?![0-9A-Za-z_])/);
       // var() in a presentation attribute never resolves — must be a style
-      // prop. Literal form AND the variable-bound form that round 2 caught
-      // (`stroke={color}` where color holds a var()).
+      // prop. Literal form AND the brace form round 2 caught — name-based
+      // (color/stroke/BAND_STROKE identifiers), so a var-carrying attribute
+      // under some other identifier (`fill={tint}`) slips through; every
+      // known color prop/const is named, new ones must be added here.
       expect(s).not.toMatch(/(?:fill|stroke)="var\(/);
       expect(s).not.toMatch(/(?:fill|stroke)=\{[^}]*\b(?:color|stroke|BAND_STROKE\[)/);
     });
