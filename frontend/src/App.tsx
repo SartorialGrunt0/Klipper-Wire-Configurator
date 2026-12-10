@@ -57,6 +57,7 @@ import {
 } from './utils/layoutPersistence';
 import { useMacroDesignerStore } from './stores/macroDesignerStore';
 import { useDialogMotion } from './hooks/useDialogMotion';
+import { useThemeRevision } from './hooks/useThemeRevision';
 import { MOTION } from './utils/motion';
 import type { CSSProperties } from 'react';
 
@@ -191,6 +192,9 @@ export default function App() {
   // View swap is a cross-fade between two absolutely-stacked layers; both
   // stay mounted, exactly as the hidden-class swap did (viewport law, below).
   const viewMotionVars = { '--kl-view-ms': `${MOTION.panelMs}ms`, '--kl-view-exit-ms': `${MOTION.panelExitMs}ms` } as CSSProperties;
+  // The dot-grid color reaches ReactFlow as a RESOLVED prop, so the canvas
+  // must re-render on theme flips or the dots keep the old palette (PR #50 B8).
+  useThemeRevision();
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [showMacroDesigner, setShowMacroDesigner] = useState(false);
   // Enter/exit motion for the two overlay mounts in the canvas shell.

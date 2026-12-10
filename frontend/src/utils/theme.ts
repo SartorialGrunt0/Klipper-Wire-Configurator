@@ -57,6 +57,7 @@ export function applyTheme(
   doc: Document | null = typeof document !== 'undefined' ? document : null,
 ): void {
   if (doc) doc.documentElement.dataset.theme = id;
+  for (const notify of [...themeListeners]) notify();
 }
 
 /** User-facing switch: persist, then apply. A storage failure still
@@ -69,6 +70,23 @@ export function setTheme(id: ThemeId, storage: Storage | null = safeStorage()): 
     // best-effort persistence
   }
   applyTheme(id);
+}
+
+/**
+ * Theme-change pub/sub. applyTheme is the ONLY path that flips <html
+ * data-theme>, so listeners live here rather than in a MutationObserver —
+ * deterministic, node-testable, no DOM dependency. Consumers: render-time
+ * cssVar readers that receive color as a PROP rather than a CSS var (the
+ * ReactFlow Background dots kept stale colors across a theme switch,
+ * PR #50 B8). Returns an unsubscribe function.
+ */
+const themeListeners = new Set<() => void>();
+
+export function subscribeTheme(cb: () => void): () => void {
+  themeListeners.add(cb);
+  return () => {
+    themeListeners.delete(cb);
+  };
 }
 
 /** Read a CSS custom property's computed value (for the few call sites

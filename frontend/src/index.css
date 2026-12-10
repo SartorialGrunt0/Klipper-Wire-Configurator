@@ -70,6 +70,7 @@
      which only holds while accents are lighter than text; a theme must
      set it deliberately. */
   --color-on-accent: #0f172a;
+  --color-accent-text: var(--color-accent);  /* dark: accent as TEXT == the fill */
   /* Warning/error fills are BRIGHT in every theme (Cliff: same identity
      colors everywhere), so ink on them is dark in every theme — unlike
      --color-on-accent, whose accent fill is dark in the light theme. */
@@ -177,6 +178,11 @@
      by darkening the identity itself. */
   --color-success: #15803d;
   --color-on-accent: #f8fafc;
+  /* Danger's light fill (red-600) is too dark for the dark ink that works
+     on red-500 (3.70:1); white ink measures 4.62:1. Dark theme keeps the
+     shared #0f172a (4.74:1 on red-500). */
+  --color-on-danger: #f8fafc;
+  --color-accent-text: #075985;  /* accent as TEXT: fill-as-text measured 4.40 on accent wash (PR #50 B7) */
   --color-canvas-bg: var(--color-slate-200);
 
   --color-danger: var(--color-red-600);
@@ -188,7 +194,10 @@
   --color-danger-text-faint: var(--color-red-900);
   --color-success-strong: var(--color-green-700);
   --color-success-hover: var(--color-green-800);
-  --color-success-text: var(--color-green-700);
+  /* One step below the fill family: green-700 text on a 10-20% success wash
+     measured 4.09-4.38:1 (PR #50 B6) — green-800 clears AA everywhere the
+     token is used (5.4 on wash, 7.1 plain). */
+  --color-success-text: var(--color-green-800);
   /* Marks are IDENTITY too: the warning card's bright-yellow border
      already proves the byte reads on light surfaces (Sir's dogfood
      screenshot), so dots/glyphs keep #fbbf24 here — no light override.

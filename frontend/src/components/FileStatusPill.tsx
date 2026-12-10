@@ -15,8 +15,8 @@ export type PillTone = 'error' | 'warning' | 'accent' | 'neutral';
 
 const TONE_CLASS: Record<PillTone, string> = {
   error: 'bg-[var(--color-error)]/20 text-[var(--color-danger-text)]',
-  warning: 'bg-[var(--color-warning)]/20 text-[var(--color-warning-text)]',
-  accent: 'bg-[var(--color-accent)]/20 text-[var(--color-accent)]',
+  warning: 'bg-[var(--color-warning)]/15 text-[var(--color-warning-text)]',  // /20 measured 4.42 in light (PR #50 B7)
+  accent: 'bg-[var(--color-accent)]/20 text-[var(--color-accent-text)]',
   neutral: 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]',
 };
 

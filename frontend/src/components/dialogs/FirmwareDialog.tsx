@@ -1731,10 +1731,10 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
               <button
                 onClick={() => void (buildJobActive ? handleCancelJob(activeTarget) : handleBuild(activeTarget))}
                 disabled={(!buildJobActive && actionBusy) || !panel.flashState?.available}
-                className={`inline-flex min-w-[5.75rem] justify-center rounded-md px-4 py-2 text-xs font-semibold text-black transition-colors disabled:opacity-50 ${
+                className={`inline-flex min-w-[5.75rem] justify-center rounded-md px-4 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${
                   buildJobActive
-                    ? 'bg-[var(--color-danger)] hover:bg-[var(--color-danger-text)]'
-                    : 'bg-[var(--color-accent)] hover:bg-[var(--color-accent-hover)]'
+                    ? 'bg-[var(--color-danger)] text-[var(--color-on-danger)] hover:bg-[var(--color-danger-text)]'
+                    : 'bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)]'
                 }`}
               >
                 {buildLabel}
@@ -1744,7 +1744,7 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
                 disabled={flashJobActive ? false : flashButtonDisabled}
                 className={`inline-flex min-w-[5.75rem] justify-center rounded-md px-4 py-2 text-xs font-semibold transition-colors ${
                   flashJobActive
-                    ? 'bg-[var(--color-danger)] text-black hover:bg-[var(--color-danger-text)]'
+                    ? 'bg-[var(--color-danger)] text-[var(--color-on-danger)] hover:bg-[var(--color-danger-text)]'
                     : 'bg-[var(--color-success-strong)] text-white hover:bg-[var(--color-success-hover)] disabled:bg-[var(--color-bg-tertiary)] disabled:text-[var(--color-text-secondary)] disabled:hover:bg-[var(--color-bg-tertiary)]'
                 }`}
               >
