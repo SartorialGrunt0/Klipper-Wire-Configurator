@@ -137,6 +137,9 @@
   --color-syntax-section: #22d3ee;
   --color-syntax-include: #a78bfa;
   --color-syntax-key: #60a5fa;
+  --color-syntax-value: #d19a66;
+  --color-syntax-jinja: #f472b6;
+  --color-syntax-gcode: #7ee787;
 
   /* Graph identity hues — "what a thing is", not "how a thing is".
      Node/edge fills reference these via constants/graphColors.ts. Values
@@ -229,6 +232,9 @@
   --color-syntax-section: #0e7490;
   --color-syntax-include: #6d28d9;
   --color-syntax-key: #2563eb;
+  --color-syntax-value: #b45309;
+  --color-syntax-jinja: #be185d;
+  --color-syntax-gcode: #1a7f37;
 
   --color-chat-tool-text: #047857;
   --color-chat-tool-surface: #059669;

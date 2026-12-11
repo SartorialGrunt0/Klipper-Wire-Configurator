@@ -992,6 +992,10 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
         ? undefined
         : (livePending ? new Set(livePending.removedAnchors.keys()) : undefined),
       ghostRows: ghostsShowing ? ghostDisplayLineSet : undefined,
+      // G3: the gcode context walk blanks these rows (display fiction law) —
+      // a removed frame line must never become an indent stop and flicker
+      // the highlights between review states.
+      ghostDisplayLines: reviewDisplay.ghostDisplayLines,
       // Zero-width pair anchors: one marker per undecided run, at the run's
       // top line (for a pure deletion, the line it would return to — the
       // same line the red mark owns). The floating Keep/Undo pairs measure
