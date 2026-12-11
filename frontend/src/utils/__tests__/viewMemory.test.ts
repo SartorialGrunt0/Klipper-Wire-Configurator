@@ -23,6 +23,14 @@ describe('captureViewport', () => {
     expect(captureViewport(value, 10, 0, [4, 5]).line).toBe(4);
   });
 
+  it('stores column 0 for a caret resting on a ghost row (review B3)', () => {
+    // Offset 10 is col 1 inside the GHOST text 'G1' — a column belonging to
+    // fiction. The restored caret must land at the anchor line's start, not
+    // at a column measured through removed text.
+    const value = 'l1\nl2\nG1\nG2\nl3';
+    expect(captureViewport(value, 10, 0, [4, 5])).toEqual({ line: 4, col: 0, scrollTop: 0 });
+  });
+
   it('reports line 1 col 0 for empty text', () => {
     expect(captureViewport('', 0, 0, [])).toEqual({ line: 1, col: 0, scrollTop: 0 });
   });

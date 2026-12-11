@@ -4,7 +4,8 @@ import { lineIndexAt } from './textIndent';
 export interface ViewMemory {
   /** 1-based LIVE line (a ghost-row caret maps to its anchor line). */
   line: number;
-  /** In-line column — identical in display and live space (ghosts are whole lines). */
+  /** In-line column — identical in display and live space (ghosts are whole
+   *  lines); 0 when captured with the caret resting ON a ghost row. */
   col: number;
   scrollTop: number;
 }
@@ -25,9 +26,14 @@ export function captureViewport(
   // caret === 0 special case: String#lastIndexOf clamps a negative fromIndex
   // to 0, so a file starting with '\n' would report lineStart 1 and col -1.
   const lineStart = caret > 0 ? value.lastIndexOf('\n', caret - 1) + 1 : 0;
+  // A caret resting ON a ghost row has no honest column: the offset is
+  // measured through fiction (read-only law). Store 0 so the anchor line is
+  // restored to its start (review B3). Off ghosts, col is identical in both
+  // spaces — ghost rows are whole lines.
+  const onGhost = ghostDisplayLines.includes(displayLine);
   return {
     line: displayLineToLiveLine(ghostDisplayLines, displayLine),
-    col: caret - lineStart,
+    col: onGhost ? 0 : caret - lineStart,
     scrollTop,
   };
 }

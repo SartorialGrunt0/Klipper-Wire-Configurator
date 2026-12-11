@@ -286,6 +286,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
   const hoverDocRef = useRef<{ name: string; x: number; y: number } | null>(null);
   const pendingHoverNameRef = useRef<string | null>(null);
   const clearHoverCard = () => {
+    cancelAnimationFrame(hoverRafRef.current); // a queued move must not resurrect the card (review B4)
     window.clearTimeout(hoverShowRef.current);
     window.clearTimeout(hoverClearRef.current);
     pendingHoverNameRef.current = null;
