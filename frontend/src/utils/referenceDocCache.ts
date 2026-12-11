@@ -1,10 +1,15 @@
 // Module-level cache for the Klipper config reference document.
 //
 // The dialog remounts on every open, and its load effect would otherwise
-// refetch (~216 KB) and re-serve the whole docset each time. The doc is
-// static for the lifetime of the page session (installed docs change only
-// when Klipper itself updates, which restarts the app), so one cached
-// result per session is honest. `resetReferenceDocCache` exists for tests.
+// refetch (~216 KB) and re-serve the whole docset each time. The cache
+// lifetime is the page session — the ONLY invalidation is a page reload.
+// That is accepted, display-only staleness (review round-1 B-01): after a
+// Klipper-only update (Mainsail/KIAUH restart klippy/moonraker, NOT this
+// service or an already-open tab) the session keeps showing the pre-update
+// docset until reload, while the endpoint, validator, and MCP tools all
+// read the fresh files off disk. A freshness seam (e.g. a backend boot
+// marker on the reference response) is the known follow-up if it ever
+// bites. `resetReferenceDocCache` exists for tests.
 
 export interface ReferenceDoc {
   content: string;
