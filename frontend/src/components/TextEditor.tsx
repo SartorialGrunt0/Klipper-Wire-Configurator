@@ -12,6 +12,7 @@ import { ISSUE_MARKER } from '../utils/issueMarker';
 import { filterFindings } from '../utils/validationVisibility';
 import { indentCaret, indentSelection, outdentSelection, insertNewlineWithIndent } from '../utils/textIndent';
 import { toggleComment } from '../utils/editorComment';
+import { captureViewport, restoreOffset, type ViewMemory } from '../utils/viewMemory';
 import { autoScrollDelta } from '../utils/editorAutoScroll';
 import { buildHighlightedHtml, escapeHtml } from '../utils/editorHighlight';
 import { lineSeverities, worstSeverity, type IssueSeverity } from '../utils/issueSummary';
@@ -1167,6 +1168,26 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     setCompletion((current) => (sameCompletionTarget(current, result) ? current : result));
   }, [isActive, completionSources, usedParamKeysAt, completionDismissed]);
 
+  // ── G5: per-file caret/scroll memory (session-only, D5) ─────────────
+  // Component lifetime: the editor stays mounted across text/graph toggling,
+  // so the memory survives pane switches; a reload clears it (accepted).
+  // Rename/delete leaves a stale entry — a renamed file simply starts fresh.
+  const viewMemoryRef = useRef(new Map<string, ViewMemory>());
+
+  // Capture on EVERY caret event and scroll WHILE THE FILE IS ON SCREEN: at
+  // that moment the ghosts are still the current file's, so the display→live
+  // conversion is correct by construction. A snapshot effect keyed on
+  // activeFile would read display offsets after the ghosts were already
+  // dropped on the switch render (round-1 blocker).
+  const captureViewMemory = useCallback(() => {
+    const el = textareaRef.current;
+    if (!el || editTextFile !== activeFile) return;
+    viewMemoryRef.current.set(
+      activeFile,
+      captureViewport(el.value, el.selectionStart, el.scrollTop, reviewDisplay.ghostDisplayLines),
+    );
+  }, [activeFile, editTextFile, reviewDisplay]);
+
   /** Caret bookkeeping shared by the textarea's key/click/select handlers. */
   const syncCaret = useCallback((el: HTMLTextAreaElement) => {
     setCaret(displayToLiveOffset(el.value, reviewDisplay.ghostDisplayLines, el.selectionStart));
@@ -1182,7 +1203,8 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     // must know where the user actually is.
     bridgeCaretFromDom(el);
     updateCompletion(el);
-  }, [updateCompletion, bridgeCaretFromDom, reviewDisplay]);
+    captureViewMemory();
+  }, [updateCompletion, bridgeCaretFromDom, reviewDisplay, captureViewMemory]);
 
   // Focus for the current-line tint: an OUTBOUND blur (to a node outside the
   // editor column) dims the line; the state lives beside `caretLine`.
@@ -1621,6 +1643,46 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     useConfigStore.getState().consumeLineJump();
     setTimeout(() => jumpToLine(line), 0);
   }, [pendingLineJump, activeFile, editText, editTextFile, isActive, jumpToLine, setActiveFile]);
+
+  // G5 restore: ONE-SHOT per arrival, gated on the editTextFile transition
+  // (round-2 m1): a switch walks editTextFile A → '' → B (or batched A → B);
+  // the first render where it EQUALS activeFile with non-empty text is the
+  // arrival. A same-file re-export (undo/import) has no transition, and an
+  // empty file on arrival has nothing to restore — so a stale memory can
+  // never yank the caret mid-typing.
+  const lastEditTextFieldRef = useRef<string | null>(null);
+  useEffect(() => {
+    const transitioned = editTextFile !== lastEditTextFieldRef.current;
+    lastEditTextFieldRef.current = editTextFile;
+    if (!isActive || !transitioned || editTextFile !== activeFile || !editText) return;
+    const mem = viewMemoryRef.current.get(activeFile);
+    if (!mem) return;
+    if (pendingLineJump && pendingLineJump.file === activeFile) {
+      viewMemoryRef.current.delete(activeFile); // the jump owns the viewport; memory consumed
+      return;
+    }
+    const el = textareaRef.current;
+    if (!el) return;
+    const displayLine = ghostsShowing ? liveLineToDisplayLine(reviewGhosts, mem.line) : mem.line;
+    const charPos = restoreOffset(el.value.split('\n'), mem, displayLine);
+    if (charPos === null) { viewMemoryRef.current.delete(activeFile); return; } // file shrank
+    el.setSelectionRange(charPos, charPos);
+    // jumpToLine's tail MINUS its focus() — an automatic restore must not
+    // steal focus from the file tree (round-2 m2); the caret paints on the
+    // next click/Tab into the editor. Order matters: selection first, then
+    // scrollTop LAST (a focused textarea scrolls the caret into view on
+    // setSelectionRange, clobbering an earlier scrollTop assignment).
+    caretBridgeRef.current = [
+      displayToLiveOffset(el.value, reviewDisplay.ghostDisplayLines, charPos),
+      displayToLiveOffset(el.value, reviewDisplay.ghostDisplayLines, charPos),
+    ];
+    setCaret(caretBridgeRef.current[0]); // caret state is LIVE (contract)
+    setCaretLine(displayLine);
+    useChatReferenceStore.getState().setSelection(null);
+    el.scrollTop = mem.scrollTop;
+    syncLineNumbersScroll();
+    viewMemoryRef.current.set(activeFile, mem); // keep the entry fresh for the next visit
+  }, [isActive, activeFile, editText, editTextFile, pendingLineJump, ghostsShowing, reviewGhosts, reviewDisplay, syncLineNumbersScroll]);
 
   const handleSearchResultClick = (file: string, line: number) => {
     // Same routing as the tree: a cross-file hit must switch files and wait
@@ -2690,11 +2752,11 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                   onBlur={() => { setCompletion(null); setCompletionListOpen(false); setHoverDoc(null); window.clearTimeout(hoverClearRef.current); }}
                   onMouseDown={() => setHoverDoc(null)}
                   onDragStart={startDragAutoScroll}
-                  // Shared wrapper: gutter sync + G1 card clear (and, from
-                  // Phase 3, the G5 view-memory capture). syncLineNumbersScroll
-                  // itself must NOT be edited — it is declared BEFORE
-                  // reviewDisplay, so a dep there is a render-time TDZ crash.
-                  onScroll={() => { syncLineNumbersScroll(); setHoverDoc(null); }}
+                  // Shared wrapper: gutter sync + G5 view-memory capture +
+                  // G1 card clear. syncLineNumbersScroll itself must NOT be
+                  // edited — it is declared BEFORE reviewDisplay, so a dep
+                  // there is a render-time TDZ crash.
+                  onScroll={() => { syncLineNumbersScroll(); captureViewMemory(); setHoverDoc(null); }}
                   spellCheck={false}
                   wrap="off"
                   // Text is intentionally transparent; syntax-highlighted text is rendered in the overlay <pre>.
