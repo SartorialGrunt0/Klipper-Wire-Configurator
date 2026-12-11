@@ -364,6 +364,9 @@ def test_get_config_reference():
 
     assert response.status_code == 200
     assert '# ' in response.json()['content']
+    # source labels WHICH docset was served: the installed Klipper repo's
+    # docs (version-matched to the user's firmware) or the bundled mirror.
+    assert response.json()['source'] in ('installed', 'bundled')
 
 
 def test_get_klipper_doc():

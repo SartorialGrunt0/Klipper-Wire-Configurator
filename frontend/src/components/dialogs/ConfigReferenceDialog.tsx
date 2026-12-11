@@ -7,11 +7,9 @@ import { buildReferenceIndex, searchReference, hitHeadings } from '../../utils/r
 import Modal from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
 
-const LIVE_REFERENCE_URL = 'https://raw.githubusercontent.com/Klipper3d/klipper/master/docs/Config_Reference.md';
 const LOCAL_REFERENCE_URL = '/reference/docs/Config_Reference.md';
-const FETCH_TIMEOUT_MS = 10_000;
 
-type ReferenceSource = 'live' | 'mirror';
+type ReferenceSource = 'installed' | 'mirror';
 
 interface ConfigReferenceDialogProps {
   /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
@@ -64,34 +62,25 @@ export default function ConfigReferenceDialog({ onClose, motion, initialSection 
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
 
-  // Load order: live Klipper repo → backend mirror → bundled asset
+  // Load order: backend → bundled asset. The backend serves the INSTALLED
+  // Klipper's docs when KWC is deployed alongside Klipper (klipper_paths
+  // resolution — version-matched to the user's firmware); otherwise the
+  // bundled mirror. The GitHub-master fetch was dropped 2026-12-11: every
+  // other docs consumer (validator, MCP tools) already reads the resolved
+  // docs dir, and master can document options the user's install lacks.
   useEffect(() => {
     let cancelled = false;
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
     async function load() {
-      try {
-        const res = await fetch(LIVE_REFERENCE_URL, { signal: controller.signal });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const text = await res.text();
-        if (!cancelled) {
-          setContent(text);
-          setSource('live');
-        }
-        return;
-      } catch {
-        // live fetch failed (offline / blocked) — fall through to the mirror
-      }
       try {
         const res = await api.getConfigReference();
         if (!cancelled) {
           setContent(res.content);
-          setSource('mirror');
+          setSource(res.source === 'installed' ? 'installed' : 'mirror');
         }
         return;
       } catch {
-        // fall through to the bundled asset
+        // backend unavailable — fall through to the bundled asset
       }
       try {
         const res = await fetch(LOCAL_REFERENCE_URL);
@@ -108,11 +97,7 @@ export default function ConfigReferenceDialog({ onClose, motion, initialSection 
     }
 
     void load();
-    return () => {
-      cancelled = true;
-      controller.abort();
-      window.clearTimeout(timeout);
-    };
+    return () => { cancelled = true; };
   }, []);
 
   const headings = useMemo(() => (content ? extractHeadings(content) : []), [content]);
@@ -151,10 +136,11 @@ export default function ConfigReferenceDialog({ onClose, motion, initialSection 
     sectionJumpedRef.current = true;
     const heading = findSectionHeading(initialSection, headings);
     if (!heading) return;
-    // The rAF lets the render place the heading element before scrolling.
-    // Content can land seconds after mount (the live fetch), long after the
-    // enter motion — the race this guards is element placement, not animation.
-    requestAnimationFrame(() => scrollToHeading(heading.id));
+    // Instant jump (Cliff 2026-12-11): effects run after the content commit,
+    // so the heading element already exists — react-markdown renders
+    // synchronously. behavior 'auto' lands NOW instead of smooth-scrolling
+    // across a 10k-line document. (Retires the untracked rAF — review C2.)
+    document.getElementById(heading.id)?.scrollIntoView({ behavior: 'auto', block: 'start' });
   }, [initialSection, content, headings]);
 
   return (
@@ -171,12 +157,12 @@ export default function ConfigReferenceDialog({ onClose, motion, initialSection 
             {source && (
               <span
                 className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                  source === 'live'
+                  source === 'installed'
                     ? 'bg-[var(--color-success)]/15 text-[var(--color-success-text)]'
                     : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]'
                 }`}
               >
-                {source === 'live' ? 'Live Klipper docs (master)' : 'Bundled mirror'}
+                {source === 'installed' ? 'Installed Klipper docs' : 'Bundled mirror'}
               </span>
             )}
           </div>

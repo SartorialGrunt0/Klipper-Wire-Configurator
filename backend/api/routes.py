@@ -79,7 +79,12 @@ _gcode_commands_payload: dict | None = None
 
 # Hard-failover doc/config sources (installed Klipper repo when present,
 # bundled copies otherwise) — shared with the MCP docs tools.
-from klipper_paths import CONFIG_EXAMPLES_DIR, KLIPPER_DOCS_DIR, REFERENCE_DIR  # noqa: E402
+from klipper_paths import (  # noqa: E402
+    CONFIG_EXAMPLES_DIR,
+    KLIPPER_DOCS_DIR,
+    KLIPPER_INSTALL_DIR,
+    REFERENCE_DIR,
+)
 
 PROJECTS_DIR = Path(__file__).parent.parent / "projects"
 
@@ -463,11 +468,19 @@ async def get_example(filename: str):
 
 @router.get("/reference/config-reference")
 async def get_config_reference():
-    """Return the bundled Klipper Config_Reference.md document."""
+    """Return the Klipper Config_Reference.md document.
+
+    Which copy is served follows klipper_paths: the installed Klipper
+    repo's docs when KWC runs alongside Klipper (version-matched to the
+    user's firmware), else the bundled mirror. ``source`` labels which.
+    """
     config_ref = KLIPPER_DOCS_DIR / "Config_Reference.md"
     if not config_ref.exists():
         raise HTTPException(status_code=404, detail="Config_Reference.md not found")
-    return {"content": config_ref.read_text(encoding="utf-8", errors="replace")}
+    return {
+        "content": config_ref.read_text(encoding="utf-8", errors="replace"),
+        "source": "installed" if KLIPPER_INSTALL_DIR is not None else "bundled",
+    }
 
 
 @router.get("/reference/klipper-docs/{filename}")
