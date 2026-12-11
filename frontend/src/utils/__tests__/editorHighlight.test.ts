@@ -25,13 +25,13 @@ describe('buildHighlightedHtml — plain output', () => {
     'plain text',
   ].join('\n');
 
-  it('renders a mixed file exactly as the original implementation did', () => {
+  it('renders a mixed file with the value token (key/sep/value, G3)', () => {
     expect(buildHighlightedHtml(text)).toBe(
       '<span style="color: var(--color-text-secondary)"># a comment</span>\n' +
         '<span style="color: var(--color-syntax-section)">[stepper_x]</span>\n' +
         '<span style="color: var(--color-syntax-key)">microsteps</span><span style="color: var(--color-text-secondary)">: </span><span style="color: var(--color-syntax-value)">16</span>\n' +
         '<span style="color: var(--color-text-secondary)">  # indented comment</span>\n' +
-        '<span style="color: var(--color-syntax-section)">[include macros.cfg]</span>\n' +
+        '<span style="color: var(--color-syntax-include)">[include macros.cfg]</span>\n' +
         ' \n' +
         'plain text',
     );
@@ -46,9 +46,12 @@ describe('buildHighlightedHtml — plain output', () => {
     );
   });
 
-  it('renders an [include ...] line as a section header (same precedence quirk)', () => {
+  it('renders an [include ...] line with the include token (branch order fixed, round-1 A-03)', () => {
+    // The INCLUDE branch now runs BEFORE the section branch: SECTION_RE also
+    // matches `[include …]`, so the include color was unreachable and every
+    // include header painted as a plain section header.
     expect(buildHighlightedHtml('[include macros.cfg]')).toBe(
-      '<span style="color: var(--color-syntax-section)">[include macros.cfg]</span>',
+      '<span style="color: var(--color-syntax-include)">[include macros.cfg]</span>',
     );
   });
 
@@ -460,12 +463,12 @@ describe('buildHighlightedHtml — G3: values, Jinja, gcode bodies', () => {
 
   it('section/comment/include rendering is byte-identical (regression pin)', () => {
     // Case 9 of the plan: the legacy branches keep today's slice behavior.
-    // The include quirk is pinned too: the SECTION regex runs first, so
-    // `[include …]` renders as a section header (existing test :49).
+    // Include headers render through the INCLUDE branch (fixed round-1 A-03:
+    // it runs before the section branch), everything else is unchanged.
     expect(buildHighlightedHtml('# c\n[sec]\n[include x.cfg]')).toBe(
       '<span style="color: var(--color-text-secondary)"># c</span>\n' +
       '<span style="color: var(--color-syntax-section)">[sec]</span>\n' +
-      '<span style="color: var(--color-syntax-section)">[include x.cfg]</span>',
+      '<span style="color: var(--color-syntax-include)">[include x.cfg]</span>',
     );
   });
 });

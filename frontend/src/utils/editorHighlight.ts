@@ -278,14 +278,19 @@ function renderLine(line: string, ctx: LineContext): string {
   if (COMMENT_RE.test(line)) {
     return `<span style="color: var(--color-text-secondary)">${escaped}</span>`;
   }
+  const includeMatch = line.match(INCLUDE_RE);
+  if (includeMatch) {
+    // Round-1 A-03: this branch must run BEFORE the section branch —
+    // SECTION_RE also matches `[include …]`, so with the old order the
+    // include token was unreachable dead code. The whole line paints with
+    // the include color (whitespace and case preserved; INCLUDE_RE has no
+    // capture group to rebuild the header from).
+    return `<span style="color: var(--color-syntax-include)">${escaped}</span>`;
+  }
   const sectionMatch = line.match(SECTION_RE);
   if (sectionMatch) {
     const prefix = sectionMatch[1] ? '<span style="color: var(--color-text-secondary)">#</span>' : '';
     return `${prefix}<span style="color: var(--color-syntax-section)">[${escapeHtml(sectionMatch[2])}]</span>`;
-  }
-  const includeMatch = line.match(INCLUDE_RE);
-  if (includeMatch) {
-    return `<span style="color: var(--color-syntax-include)">[include ${escapeHtml(includeMatch[1])}]</span>`;
   }
   const paramMatch = line.match(PARAM_RE);
   if (paramMatch) {
