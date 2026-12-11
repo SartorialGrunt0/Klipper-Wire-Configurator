@@ -12,6 +12,7 @@ import { ISSUE_MARKER } from '../utils/issueMarker';
 import { filterFindings } from '../utils/validationVisibility';
 import { indentCaret, indentSelection, outdentSelection, insertNewlineWithIndent } from '../utils/textIndent';
 import { toggleComment } from '../utils/editorComment';
+import { matchPairKey, pairActionAt } from '../utils/editorPairs';
 import { captureViewport, restoreOffset, type ViewMemory } from '../utils/viewMemory';
 import { autoScrollDelta } from '../utils/editorAutoScroll';
 import { buildHighlightedHtml, escapeHtml } from '../utils/editorHighlight';
@@ -1466,6 +1467,33 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
         setCompletionDismissed(null);
       }
       return;
+    }
+    // G6: bracket/quote auto-close. Refusal happens BEFORE preventDefault
+    // (Enter-branch law): a pair key's native action is INSERTING a
+    // character, so swallowing it in review mode would silently do nothing —
+    // a ghost-touched pair key falls through UNSWALLOWED and the native
+    // beforeinput veto answers for it.
+    if (matchPairKey(e)) {
+      const action = pairActionAt(el.value, el.selectionStart, el.selectionEnd, e.key);
+      if (!action) return; // literal typing proceeds (selection / not a pair / gated)
+      if (ghostTouched) return; // refuse UNSWALLOWED: the beforeinput veto answers natively
+      if (action.kind === 'skip' && ghostsShowing) return; // type-over needs display==live
+      e.preventDefault();
+      if (action.kind === 'insert') {
+        applyTextEdit({ text: action.text, start: action.caret, end: action.caret });
+      } else {
+        el.setSelectionRange(action.caret, action.caret);
+        // Invariant 6 (round-2 M2): a direct DOM caret move must also feed
+        // the bridge and the tint line — display==live here (the skip path
+        // refuses while ghostsShowing), so the offset is its own live
+        // promise. Without this, a ghost forming/dissolving between keydown
+        // and keyup makes the re-place effect re-apply the PREVIOUS bridge
+        // and yank the caret back. Same shape as syncCaret.
+        caretBridgeRef.current = [action.caret, action.caret];
+        setCaret(action.caret); // caret contract: setSelectionRange fires no select
+        setCaretLine(caretLineColumn(el.value, action.caret).lineIndex + 1);
+      }
+      return; // pair keys are consumed — never fall through to Enter/Tab
     }
     if (e.key === 'Enter' && !e.ctrlKey && !e.altKey && !e.metaKey && !ghostTouched) {
       // Enter keeps the line's indentation (Sir 2026-10-13): G-code blocks
