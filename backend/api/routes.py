@@ -485,7 +485,10 @@ async def get_config_reference():
 
 @router.get("/reference/klipper-docs/{filename}")
 async def get_klipper_doc(filename: str):
-    """Return a bundled Klipper markdown document by filename."""
+    """Return a Klipper markdown document by filename, served from the
+    resolved docset — the installed repo's docs when present, the bundled
+    mirror otherwise (klipper_paths decides; same rule as config-reference).
+    """
     doc_path = _resolve_klipper_doc_path(filename)
     return {
         "filename": doc_path.name,
