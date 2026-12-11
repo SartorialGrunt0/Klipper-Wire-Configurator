@@ -88,6 +88,12 @@ interface SearchResult {
 /** A pasted line is not something to complete. */
 const MAX_COMPLETION_LINE = 200;
 
+/** How long the pointer must rest on a section header before the docs hover
+ *  card pops (300ms kills fly-through popups while staying snappy for
+ *  deliberate hovers). */
+const HOVER_SHOW_DELAY_MS = 300;
+
+
 function TextEditor({ isActive = true }: { isActive?: boolean }) {
   const {
     configFiles,
@@ -273,6 +279,19 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
   const [referenceSection, setReferenceSection] = useState<string | null>(null);
   const hoverRafRef = useRef(0);
   const hoverClearRef = useRef(0);
+  /** Show-delay timer (HOVER_SHOW_DELAY_MS below), the hoverDoc ref mirror
+   *  (mousemove decides from it, never from state that may be stale inside
+   *  the rAF closure), and the section name currently armed to show. */
+  const hoverShowRef = useRef(0);
+  const hoverDocRef = useRef<{ name: string; x: number; y: number } | null>(null);
+  const pendingHoverNameRef = useRef<string | null>(null);
+  const clearHoverCard = () => {
+    window.clearTimeout(hoverShowRef.current);
+    window.clearTimeout(hoverClearRef.current);
+    pendingHoverNameRef.current = null;
+    hoverDocRef.current = null;
+    setHoverDoc(null);
+  };
   const [searchQuery, setSearchQuery] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lineNumbersRef = useRef<HTMLDivElement>(null);
@@ -648,7 +667,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     const { clientX, clientY } = e;
     cancelAnimationFrame(hoverRafRef.current);
     hoverRafRef.current = requestAnimationFrame(() => {
-      if (completionListOpen) { setHoverDoc(null); return; }
+      if (completionListOpen) { clearHoverCard(); return; }
       const rect = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
       const lineHeight = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.625; // leading-relaxed
@@ -658,27 +677,53 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       const name = line !== undefined ? headerNameAtLine(line) : null;
       if (name) {
         window.clearTimeout(hoverClearRef.current); // grace: traveling to the card crosses plain lines
-        // State churn rule: fire only when the section NAME changes — sitting
-        // on a header line does not re-render per frame; coordinates freeze
-        // at the trigger point.
-        setHoverDoc((cur) => (cur?.name === name ? cur : { name, x: clientX, y: clientY }));
+        if (hoverDocRef.current) {
+          // A card is already showing: swap SECTIONS immediately (the user is
+          // already engaged with the card — the delay guards first APPEARANCE
+          // only). Same name = no churn: coordinates freeze at the trigger
+          // point, so sitting on a header does not re-render per frame.
+          window.clearTimeout(hoverShowRef.current);
+          pendingHoverNameRef.current = null;
+          if (hoverDocRef.current.name !== name) {
+            hoverDocRef.current = { name, x: clientX, y: clientY };
+            setHoverDoc(hoverDocRef.current);
+          }
+        } else if (pendingHoverNameRef.current !== name) {
+          // Nothing showing: arm the show-delay once per section NAME —
+          // mousemove within the same header does not restart it, so a slow
+          // drag across the line still pops. Leaving the header (else
+          // branch) or any clearHoverCard path cancels the pending pop.
+          pendingHoverNameRef.current = name;
+          const x = clientX;
+          const y = clientY;
+          window.clearTimeout(hoverShowRef.current);
+          hoverShowRef.current = window.setTimeout(() => {
+            pendingHoverNameRef.current = null;
+            hoverDocRef.current = { name, x, y };
+            setHoverDoc(hoverDocRef.current);
+          }, HOVER_SHOW_DELAY_MS);
+        }
       } else {
         // Hysteresis: a ~180ms grace before clearing, cancelled by re-entering
         // a header or by the card's own mouseenter — otherwise the card
         // flickers out while the pointer travels the 12/16px gap to it.
+        // Also cancels any still-pending show-delay pop.
+        window.clearTimeout(hoverShowRef.current);
+        pendingHoverNameRef.current = null;
         window.clearTimeout(hoverClearRef.current);
-        hoverClearRef.current = window.setTimeout(() => setHoverDoc(null), 180);
+        hoverClearRef.current = window.setTimeout(() => clearHoverCard(), 180);
       }
     });
   };
   useEffect(() => () => {
     cancelAnimationFrame(hoverRafRef.current);
     window.clearTimeout(hoverClearRef.current);
+    window.clearTimeout(hoverShowRef.current);
   }, []);
   // Clear on file switch (round-2 M3): nothing else clears the card when the
   // pointer leaves the textarea for the file tree — a stale card would
   // deep-link a section that is not in the file now on screen.
-  useEffect(() => { setHoverDoc(null); window.clearTimeout(hoverClearRef.current); }, [activeFile]);
+  useEffect(() => { clearHoverCard(); }, [activeFile]);
 
   // Ghost rows are READ-ONLY (Sir 2026-10-13, Zed/VS Code law): the red
   // pending-deletion preview is fiction — the caret may rest on it (reading,
@@ -2745,14 +2790,14 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                       top: Math.min(hoverDoc.y + 16, window.innerHeight - 56),
                     }}
                     onMouseEnter={() => window.clearTimeout(hoverClearRef.current)}
-                    onMouseLeave={() => setHoverDoc(null)}
+                    onMouseLeave={clearHoverCard}
                   >
                     <button
                       onMouseDown={(ev) => ev.preventDefault()}
                       onClick={() => {
                         setReferenceSection(hoverDoc.name);
                         setShowReferenceViewer(true);
-                        setHoverDoc(null);
+                        clearHoverCard();
                       }}
                       className="flex items-center gap-2 px-3 py-2 text-xs text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
                       aria-label={`Open Config Reference for ${hoverDoc.name}`}
@@ -2781,14 +2826,14 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                   onSelect={(e) => { syncCaret(e.currentTarget); publishSelectionReference(e.currentTarget); }}
                   onCompositionStart={() => { composingRef.current = true; }}
                   onCompositionEnd={(e) => { composingRef.current = false; syncCaret(e.currentTarget); }}
-                  onBlur={() => { setCompletion(null); setCompletionListOpen(false); setHoverDoc(null); window.clearTimeout(hoverClearRef.current); }}
-                  onMouseDown={() => setHoverDoc(null)}
+                  onBlur={() => { setCompletion(null); setCompletionListOpen(false); clearHoverCard(); }}
+                  onMouseDown={clearHoverCard}
                   onDragStart={startDragAutoScroll}
                   // Shared wrapper: gutter sync + G5 view-memory capture +
                   // G1 card clear. syncLineNumbersScroll itself must NOT be
                   // edited — it is declared BEFORE reviewDisplay, so a dep
                   // there is a render-time TDZ crash.
-                  onScroll={() => { syncLineNumbersScroll(); captureViewMemory(); setHoverDoc(null); }}
+                  onScroll={() => { syncLineNumbersScroll(); captureViewMemory(); clearHoverCard(); }}
                   spellCheck={false}
                   wrap="off"
                   // Text is intentionally transparent; syntax-highlighted text is rendered in the overlay <pre>.
