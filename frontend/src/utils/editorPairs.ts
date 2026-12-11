@@ -40,6 +40,8 @@ export function matchPairKey(e: {
  * closers, so a `CLOSERS.has(key)` pre-check strands them on the type-over
  * path and they never insert (round-2 blocker B1).
  * - An OPENER whose next char is its closer: skip over it (no `[[]…`).
+ *   EXCEPTION (round-1 A-01): `{` typed right after a `{` types literally —
+ *   that is `{{` opening Jinja, see the guard below.
  * - An OPENER elsewhere: insert the pair, caret between — but only where an
  *   auto-close is welcome (line start, after whitespace, after autoCloseBefore
  *   chars), so `don't` and mid-word quotes stay literal.
@@ -54,12 +56,46 @@ export function pairActionAt(value: string, pos: number, end: number, key: strin
   const closer = OPEN_TO_CLOSE.get(key);
   if (closer !== undefined) {
     // Opener (quotes included — they are their own closer).
-    if (next === closer) return { kind: 'skip', caret: at + 1 };
     const prev = at > 0 ? value[at - 1] : undefined;
+    // Jinja law (round-1 A-01): a '{' typed right after another '{' is
+    // opening '{{' — literal insert, even when the next char is the
+    // auto-inserted '}'. Skipping there ate the second brace and corrupted
+    // the expression ('{} x }}'). Braces only: `[[` is not syntax anywhere
+    // in Klipper, so the '[' opener-skip law stays untouched.
+    if (key === '{' && prev === key) return null;
+    if (next === closer) return { kind: 'skip', caret: at + 1 };
     const welcome = prev === undefined || /\s/.test(prev) || AUTO_CLOSE_BEFORE.has(prev);
     if (!welcome) return null; // prose gate: don't, mid-word quotes
     return { kind: 'insert', text: value.slice(0, at) + key + closer + value.slice(at), caret: at + 1 };
   }
   // Closer-only key: type-over only.
   return next === key ? { kind: 'skip', caret: at + 1 } : null;
+}
+
+/** Where a pair keystroke lands relative to review ghosts — the WHOLE table
+ *  TextEditor's pair branch acts on, extracted so the round-1 A-02
+ *  asymmetry is pinned by tests instead of prose. */
+export type PairKeyDecision = 'literal' | 'refuse-unswallowed' | 'refuse-swallowed' | 'apply';
+
+/**
+ * - 'literal': no action — the browser types (selection present, gated,
+ *   or not a pair position).
+ * - 'refuse-unswallowed': do nothing WITHOUT preventDefault — the mutation
+ *   would touch a ghost row and the native beforeinput veto answers for it
+ *   (the Enter-branch law).
+ * - 'refuse-swallowed': preventDefault and do nothing — a type-over needs
+ *   display==live, but the key's NATIVE action is inserting the closer, so
+ *   an unswallowed refusal would land a doubled char (`[]]`) on a live row
+ *   where no veto exists (round-1 A-02).
+ * - 'apply': preventDefault and carry out the action.
+ */
+export function pairKeyDecision(
+  action: PairAction | null,
+  ghostTouched: boolean,
+  ghostsShowing: boolean,
+): PairKeyDecision {
+  if (!action) return 'literal';
+  if (ghostTouched) return 'refuse-unswallowed';
+  if (action.kind === 'skip' && ghostsShowing) return 'refuse-swallowed';
+  return 'apply';
 }

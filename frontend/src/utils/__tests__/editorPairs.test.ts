@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { matchPairKey, pairActionAt } from '@/utils/editorPairs';
+import { matchPairKey, pairActionAt, pairKeyDecision, type PairAction } from '@/utils/editorPairs';
 
 /** Simulate one keystroke: the pair action when there is one, else literal typing. */
 function typeChar(value: string, caret: number, ch: string): { value: string; caret: number } {
@@ -123,6 +123,76 @@ describe('pairActionAt — bounds', () => {
   it('a caret beyond the length clamps without crashing', () => {
     expect(() => pairActionAt('ab', 9, 9, '[')).not.toThrow();
     expect(pairActionAt('', 0, 0, ']')).toBeNull(); // closer at EOF: nothing to skip
+  });
+});
+
+describe('pairActionAt — Jinja opener law (round-1 A-01)', () => {
+  it('the second { of {{ types literally — it must NOT skip the auto-inserted }', () => {
+    // Type '{' on an empty buffer -> auto-pair '{}' with the caret between.
+    // The second '{' arriving there must be a literal insert: skipping ate
+    // it and corrupted every Jinja expression ('{} x }}').
+    expect(pairActionAt('{}', 1, 1, '{')).toBeNull();
+  });
+
+  it('a { typed right after any existing { is literal (it opens Jinja)', () => {
+    expect(pairActionAt('{', 1, 1, '{')).toBeNull();
+    expect(pairActionAt('{{}', 2, 2, '{')).toBeNull();
+  });
+
+  it('the [ opener-skip law is UNCHANGED — no [[] (the asymmetry is the point)', () => {
+    expect(pairActionAt('[]', 1, 1, '[')).toEqual({ kind: 'skip', caret: 2 });
+  });
+
+  it('typing {{ x }} char-by-char yields exactly {{ x }}', () => {
+    let value = '';
+    let caret = 0;
+    for (const ch of '{{ x }}') ({ value, caret } = typeChar(value, caret, ch));
+    expect(value).toBe('{{ x }}');
+    expect(caret).toBe(7);
+  });
+
+  it('typing {% if x %} char-by-char yields exactly {% if x %}', () => {
+    let value = '';
+    let caret = 0;
+    for (const ch of '{% if x %}') ({ value, caret } = typeChar(value, caret, ch));
+    expect(value).toBe('{% if x %}');
+    expect(caret).toBe(10);
+  });
+
+  it('typing a full Jinja value keeps every closer balanced', () => {
+    const typed = 'speed: {{ printer.toolhead.speed }}';
+    let value = '';
+    let caret = 0;
+    for (const ch of typed) ({ value, caret } = typeChar(value, caret, ch));
+    expect(value).toBe(typed);
+    expect(caret).toBe(typed.length);
+  });
+});
+
+describe('pairKeyDecision — ghost disposition table (round-1 A-02)', () => {
+  const insert: PairAction = { kind: 'insert', text: '[]', caret: 1 };
+  const skip: PairAction = { kind: 'skip', caret: 1 };
+
+  it('no action is literal — the browser types', () => {
+    expect(pairKeyDecision(null, false, false)).toBe('literal');
+    expect(pairKeyDecision(null, true, true)).toBe('literal');
+  });
+
+  it('a ghost-TOUCHED key refuses unswallowed (the beforeinput veto answers)', () => {
+    expect(pairKeyDecision(insert, true, true)).toBe('refuse-unswallowed');
+    expect(pairKeyDecision(skip, true, true)).toBe('refuse-unswallowed');
+  });
+
+  it('a skip refused while ghosts show refuses SWALLOWED — never doubles', () => {
+    // The defect this table exists for: the old code returned without
+    // preventDefault, so the browser natively inserted the closer (`[]]`).
+    expect(pairKeyDecision(skip, false, true)).toBe('refuse-swallowed');
+  });
+
+  it('everything else applies: insert in ghost mode converts through the strip path; skip applies when display==live', () => {
+    expect(pairKeyDecision(insert, false, true)).toBe('apply');
+    expect(pairKeyDecision(skip, false, false)).toBe('apply');
+    expect(pairKeyDecision(insert, false, false)).toBe('apply');
   });
 });
 

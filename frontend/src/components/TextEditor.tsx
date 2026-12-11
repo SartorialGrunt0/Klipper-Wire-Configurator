@@ -12,7 +12,7 @@ import { ISSUE_MARKER } from '../utils/issueMarker';
 import { filterFindings } from '../utils/validationVisibility';
 import { indentCaret, indentSelection, outdentSelection, insertNewlineWithIndent } from '../utils/textIndent';
 import { toggleComment } from '../utils/editorComment';
-import { matchPairKey, pairActionAt } from '../utils/editorPairs';
+import { matchPairKey, pairActionAt, pairKeyDecision } from '../utils/editorPairs';
 import { captureViewport, restoreOffset, type ViewMemory } from '../utils/viewMemory';
 import { autoScrollDelta } from '../utils/editorAutoScroll';
 import { buildHighlightedHtml, escapeHtml } from '../utils/editorHighlight';
@@ -1514,16 +1514,20 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       }
       return;
     }
-    // G6: bracket/quote auto-close. Refusal happens BEFORE preventDefault
-    // (Enter-branch law): a pair key's native action is INSERTING a
-    // character, so swallowing it in review mode would silently do nothing —
-    // a ghost-touched pair key falls through UNSWALLOWED and the native
-    // beforeinput veto answers for it.
+    // G6: bracket/quote auto-close. The whole disposition table lives in
+    // pairKeyDecision (round-1 A-02): ghost-touched keys refuse UNSWALLOWED
+    // (the native beforeinput veto answers for them), but a skip refused
+    // while other ghosts show must refuse SWALLOWED — the key's native
+    // action is inserting the closer, and unswallowed it doubled a char
+    // (`[]]`) on a live row where no veto exists.
     if (matchPairKey(e)) {
       const action = pairActionAt(el.value, el.selectionStart, el.selectionEnd, e.key);
-      if (!action) return; // literal typing proceeds (selection / not a pair / gated)
-      if (ghostTouched) return; // refuse UNSWALLOWED: the beforeinput veto answers natively
-      if (action.kind === 'skip' && ghostsShowing) return; // type-over needs display==live
+      if (!action) return; // 'literal': native typing proceeds (selection / not a pair / gated)
+      const decision = pairKeyDecision(action, ghostTouched, ghostsShowing);
+      if (decision !== 'apply') {
+        if (decision === 'refuse-swallowed') e.preventDefault();
+        return; // 'refuse-unswallowed': native veto proceeds; 'refuse-swallowed': key dies
+      }
       e.preventDefault();
       if (action.kind === 'insert') {
         applyTextEdit({ text: action.text, start: action.caret, end: action.caret });
