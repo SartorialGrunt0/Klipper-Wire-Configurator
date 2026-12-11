@@ -11,6 +11,7 @@ import { resolveIssueLine } from '../utils/issueLine';
 import { ISSUE_MARKER } from '../utils/issueMarker';
 import { filterFindings } from '../utils/validationVisibility';
 import { indentCaret, indentSelection, outdentSelection, insertNewlineWithIndent } from '../utils/textIndent';
+import { toggleComment } from '../utils/editorComment';
 import { autoScrollDelta } from '../utils/editorAutoScroll';
 import { buildHighlightedHtml, escapeHtml } from '../utils/editorHighlight';
 import { lineSeverities, worstSeverity, type IssueSeverity } from '../utils/issueSummary';
@@ -59,7 +60,7 @@ import {
 } from '../services/reviewEngine';
 import { useChangeSetStore } from '../stores/changeSetStore';
 import { useUiStore } from '../stores/uiStore';
-import { matchEditorShortcut } from '../utils/editorShortcuts';
+import { matchCommentToggle, matchEditorShortcut } from '../utils/editorShortcuts';
 import { useAiStore } from '../stores/aiStore';
 import { chatStatusActive, chatStatusButtonClass, chatStatusTitle } from '../utils/chatStatusDisplay';
 import { useChatReferenceStore } from '../stores/chatReferenceStore';
@@ -1312,6 +1313,17 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     const ghostTouched =
       ghostsShowing &&
       editTouchesGhost(el.value, reviewDisplay.ghostDisplayLines, el.selectionStart, el.selectionEnd);
+    if (matchCommentToggle(e)) {
+      e.preventDefault(); // nothing else binds Ctrl/Cmd+/ in-editor
+      if (ghostTouched) return; // ghost rows read-only — refuse, keep focus (Tab law)
+      // The toggle rewrites text under any open completion: dismiss it (the
+      // accept path does the same) instead of leaving a popup that describes
+      // the pre-toggle buffer.
+      setCompletion(null);
+      setCompletionListOpen(false);
+      applyTextEdit(toggleComment(el.value, el.selectionStart, el.selectionEnd));
+      return;
+    }
     if (
       (e.key === 'ArrowRight' || e.key === 'End') &&
       !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey &&

@@ -37,3 +37,16 @@ export function isSaveShortcut(e: ChordLike): boolean {
   if (e.shiftKey || e.altKey) return false;
   return e.key.toLowerCase() === 's';
 }
+
+/** Ctrl/Cmd+/ toggles comments. Alt disqualifies (AltGr layouts). Shift is
+ *  neither required nor rejected: US Ctrl+/ arrives as key:'/' with no shift;
+ *  layouts where `/` is shift-produced report the same char with shift. The
+ *  disqualification law above (:6-10) exists to keep future chords
+ *  collision-free, and nothing else binds `/`. This is a SEPARATE matcher on
+ *  purpose — the window chord effect opens the Search panel on ANY
+ *  matchEditorShortcut hit, so 'comment' must never ride that union. */
+export function matchCommentToggle(e: ChordLike): boolean {
+  if (!e.ctrlKey && !e.metaKey) return false;
+  if (e.altKey) return false;
+  return e.key === '/';
+}
