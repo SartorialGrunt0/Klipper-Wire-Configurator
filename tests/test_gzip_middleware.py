@@ -28,7 +28,10 @@ def test_small_response_is_not_gzipped():
     # THE health route, not /api/health — that path doesn't exist, and on a
     # dev box the SPA catch-all answers it with index.html (which happens to
     # be small), hiding the typo. CI, with no dist/, correctly 404s.
+    # Route EXISTENCE is pinned via the openapi map — a plain 200 is not
+    # evidence the route is real (the catch-all lesson, round-1 B suggestion).
     client = TestClient(app)
+    assert '/health' in app.openapi()['paths']
     response = client.get('/health', headers={'Accept-Encoding': 'gzip'})
     assert response.status_code == 200
     assert 'content-encoding' not in response.headers
