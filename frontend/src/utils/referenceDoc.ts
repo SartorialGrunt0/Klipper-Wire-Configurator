@@ -53,3 +53,24 @@ export function extractHeadings(markdown: string): ReferenceHeading[] {
 
   return headings;
 }
+
+/**
+ * Find the Config_Reference heading documenting `sectionName` ('stepper_x'
+ * → the '### [stepper_x]' heading). slugifyHeading strips the brackets
+ * ('[stepper_x]' → 'stepper-x'), so the section name slugs onto the heading
+ * id directly. Dedupe suffixes ('-2', '-3') are accepted — but ONLY
+ * numeric ones: slug 'bed' must never match 'bed-mesh'. Null when the
+ * section is undocumented (user macros, typos); the dialog then opens
+ * normally and its search remains the fallback.
+ */
+export function findSectionHeading(
+  sectionName: string,
+  headings: readonly ReferenceHeading[],
+): ReferenceHeading | null {
+  const slug = slugifyHeading(sectionName);
+  return (
+    headings.find(
+      (h) => h.id === slug || (h.id.startsWith(`${slug}-`) && /^-\d+$/.test(h.id.slice(slug.length))),
+    ) ?? null
+  );
+}

@@ -27,7 +27,7 @@ import {
 } from '../utils/configCompletion';
 import { caretLineColumn, measureCaretRect } from '../utils/caretGeometry';
 import { useGcodeCommandStore } from '../stores/gcodeCommandStore';
-import { sectionAtLine } from '../utils/configOutline';
+import { headerNameAtLine, sectionAtLine } from '../utils/configOutline';
 import EditorIssueStrip from './EditorIssueStrip';
 import ConfigTree from './ConfigTree';
 import ChatDock from './ChatDock';
@@ -263,6 +263,14 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
   const [issueStripCollapsed, setIssueStripCollapsed] = useState(() => readIssueStripCollapsed());
   const [showReferenceViewer, setShowReferenceViewer] = useState(false);
   const referenceViewerMotion = useDialogMotion(showReferenceViewer);
+  // ── docs hover card (G1) ────────────────────────────────────────────────
+  /** Section under the pointer + the trigger point (viewport px). */
+  const [hoverDoc, setHoverDoc] = useState<{ name: string; x: number; y: number } | null>(null);
+  /** Deep-link target for ConfigReferenceDialog. Cleared on close — the
+   *  toolbar path opens target-less and must not inherit the last hover. */
+  const [referenceSection, setReferenceSection] = useState<string | null>(null);
+  const hoverRafRef = useRef(0);
+  const hoverClearRef = useRef(0);
   const [searchQuery, setSearchQuery] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lineNumbersRef = useRef<HTMLDivElement>(null);
@@ -619,6 +627,56 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     () => new Set(reviewDisplay.ghostDisplayLines),
     [reviewDisplay],
   );
+
+  // Display-space lines for the hover hit-test — the textarea's value
+  // expression itself, memoized: splitting el.value per rAF would allocate a
+  // 700-element array per frame while the pointer moves (round-2 m7).
+  const displayLines = useMemo(
+    () => (ghostsShowing ? reviewDisplay.display : editText).split('\n'),
+    [ghostsShowing, reviewDisplay, editText],
+  );
+
+  // G1 hover card: estimate the line under the pointer from computed metrics
+  // and regex-match it as a section header. The estimate can only ever MISS
+  // the card (fractional-zoom drift) — never show a wrong one — and the card
+  // sits at the trigger point, so there is no placement math.
+  const handleEditorMouseMove = (e: React.MouseEvent<HTMLTextAreaElement>) => {
+    if (e.buttons !== 0) return; // drag-selection: no card mid-drag
+    const el = e.currentTarget;
+    const { clientX, clientY } = e;
+    cancelAnimationFrame(hoverRafRef.current);
+    hoverRafRef.current = requestAnimationFrame(() => {
+      if (completionListOpen) { setHoverDoc(null); return; }
+      const rect = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      const lineHeight = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.625; // leading-relaxed
+      const padTop = parseFloat(cs.paddingTop) || 0;
+      const lineIdx = Math.floor((clientY - rect.top + el.scrollTop - padTop) / lineHeight);
+      const line = displayLines[lineIdx];
+      const name = line !== undefined ? headerNameAtLine(line) : null;
+      if (name) {
+        window.clearTimeout(hoverClearRef.current); // grace: traveling to the card crosses plain lines
+        // State churn rule: fire only when the section NAME changes — sitting
+        // on a header line does not re-render per frame; coordinates freeze
+        // at the trigger point.
+        setHoverDoc((cur) => (cur?.name === name ? cur : { name, x: clientX, y: clientY }));
+      } else {
+        // Hysteresis: a ~180ms grace before clearing, cancelled by re-entering
+        // a header or by the card's own mouseenter — otherwise the card
+        // flickers out while the pointer travels the 12/16px gap to it.
+        window.clearTimeout(hoverClearRef.current);
+        hoverClearRef.current = window.setTimeout(() => setHoverDoc(null), 180);
+      }
+    });
+  };
+  useEffect(() => () => {
+    cancelAnimationFrame(hoverRafRef.current);
+    window.clearTimeout(hoverClearRef.current);
+  }, []);
+  // Clear on file switch (round-2 M3): nothing else clears the card when the
+  // pointer leaves the textarea for the file tree — a stale card would
+  // deep-link a section that is not in the file now on screen.
+  useEffect(() => { setHoverDoc(null); window.clearTimeout(hoverClearRef.current); }, [activeFile]);
 
   // Ghost rows are READ-ONLY (Sir 2026-10-13, Zed/VS Code law): the red
   // pending-deletion preview is fiction — the caret may rest on it (reading,
@@ -2582,6 +2640,35 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                   </div>
                 )}
 
+                {/* G1 docs hover card (kl-menu idiom, completion-popup law):
+                    floats at the trigger point, viewport-clamped; onMouseDown
+                    is suppressed to keep editor focus. */}
+                {hoverDoc && !completionListOpen && (
+                  <div
+                    className="kl-menu fixed z-40 rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shadow-2xl"
+                    style={{
+                      left: Math.min(hoverDoc.x + 12, window.innerWidth - 240),
+                      top: Math.min(hoverDoc.y + 16, window.innerHeight - 56),
+                    }}
+                    onMouseEnter={() => window.clearTimeout(hoverClearRef.current)}
+                    onMouseLeave={() => setHoverDoc(null)}
+                  >
+                    <button
+                      onMouseDown={(ev) => ev.preventDefault()}
+                      onClick={() => {
+                        setReferenceSection(hoverDoc.name);
+                        setShowReferenceViewer(true);
+                        setHoverDoc(null);
+                      }}
+                      className="flex items-center gap-2 px-3 py-2 text-xs text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
+                      aria-label={`Open Config Reference for ${hoverDoc.name}`}
+                    >
+                      <span className="font-mono text-[var(--color-syntax-section)]">[{hoverDoc.name}]</span>
+                      <span>Open reference ↗</span>
+                    </button>
+                  </div>
+                )}
+
                 <textarea
                   ref={textareaRef}
                   aria-label="Configuration text editor with syntax highlighting overlay"
@@ -2594,14 +2681,20 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                   value={ghostsShowing ? reviewDisplay.display : editText}
                   onChange={(e) => handleTextChange(e.target.value)}
                   onKeyDown={handleEditorKeyDown}
+                  onMouseMove={handleEditorMouseMove}
                   onKeyUp={(e) => { syncCaret(e.currentTarget); publishSelectionReference(e.currentTarget); }}
                   onClick={(e) => { syncCaret(e.currentTarget); publishSelectionReference(e.currentTarget); }}
                   onSelect={(e) => { syncCaret(e.currentTarget); publishSelectionReference(e.currentTarget); }}
                   onCompositionStart={() => { composingRef.current = true; }}
                   onCompositionEnd={(e) => { composingRef.current = false; syncCaret(e.currentTarget); }}
-                  onBlur={() => { setCompletion(null); setCompletionListOpen(false); }}
+                  onBlur={() => { setCompletion(null); setCompletionListOpen(false); setHoverDoc(null); window.clearTimeout(hoverClearRef.current); }}
+                  onMouseDown={() => setHoverDoc(null)}
                   onDragStart={startDragAutoScroll}
-                  onScroll={syncLineNumbersScroll}
+                  // Shared wrapper: gutter sync + G1 card clear (and, from
+                  // Phase 3, the G5 view-memory capture). syncLineNumbersScroll
+                  // itself must NOT be edited — it is declared BEFORE
+                  // reviewDisplay, so a dep there is a render-time TDZ crash.
+                  onScroll={() => { syncLineNumbersScroll(); setHoverDoc(null); }}
                   spellCheck={false}
                   wrap="off"
                   // Text is intentionally transparent; syntax-highlighted text is rendered in the overlay <pre>.
@@ -2641,7 +2734,13 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
             along and colors the Save button instead of gating anything. */}
 
         {referenceViewerMotion.mounted && (
-          <ConfigReferenceDialog motion={referenceViewerMotion} onClose={() => setShowReferenceViewer(false)} />
+          <ConfigReferenceDialog
+            motion={referenceViewerMotion}
+            // The clear is load-bearing: without it every later toolbar open
+            // deep-links to the last hovered section (round-1 blocker).
+            onClose={() => { setShowReferenceViewer(false); setReferenceSection(null); }}
+            initialSection={referenceSection ?? undefined}
+          />
         )}
       </div>
 

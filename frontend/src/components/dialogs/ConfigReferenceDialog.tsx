@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import * as api from '../../services/api';
-import { extractHeadings, slugifyHeading } from '../../utils/referenceDoc';
+import { extractHeadings, findSectionHeading, slugifyHeading } from '../../utils/referenceDoc';
 import { buildReferenceIndex, searchReference, hitHeadings } from '../../utils/referenceSearch';
 import Modal from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
@@ -17,6 +17,10 @@ interface ConfigReferenceDialogProps {
   /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
   motion?: DialogMotion;
   onClose: () => void;
+  /** Section name from the editor's hover card ('stepper_x'). When the
+   *  document lands, deep-link to that section's heading; undocumented
+   *  sections open normally (search remains the fallback). */
+  initialSection?: string;
 }
 
 // ── rehype plugin: deterministic anchor ids for h1-h4 ───────────────────
@@ -53,7 +57,7 @@ const headingIdsPlugin = () => (tree: unknown) => {
   walkAssignHeadingIds(tree as HastNode, new Map());
 };
 
-export default function ConfigReferenceDialog({ onClose, motion }: ConfigReferenceDialogProps) {
+export default function ConfigReferenceDialog({ onClose, motion, initialSection }: ConfigReferenceDialogProps) {
   const [content, setContent] = useState('');
   const [source, setSource] = useState<ReferenceSource | null>(null);
   const [error, setError] = useState('');
@@ -137,6 +141,21 @@ export default function ConfigReferenceDialog({ onClose, motion }: ConfigReferen
   const scrollToHeading = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+
+  // One-shot deep-link from the editor's hover card. Placed AFTER
+  // scrollToHeading's declaration — an effect above it would put a TDZ
+  // reference in the render-phase dep array (round-2 m4).
+  const sectionJumpedRef = useRef(false);
+  useEffect(() => {
+    if (!initialSection || sectionJumpedRef.current || !content) return;
+    sectionJumpedRef.current = true;
+    const heading = findSectionHeading(initialSection, headings);
+    if (!heading) return;
+    // The rAF lets the render place the heading element before scrolling.
+    // Content can land seconds after mount (the live fetch), long after the
+    // enter motion — the race this guards is element placement, not animation.
+    requestAnimationFrame(() => scrollToHeading(heading.id));
+  }, [initialSection, content, headings]);
 
   return (
     <Modal

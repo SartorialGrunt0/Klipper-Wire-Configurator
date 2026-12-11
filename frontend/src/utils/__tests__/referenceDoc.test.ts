@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractHeadings, slugifyHeading } from '../referenceDoc';
+import { extractHeadings, findSectionHeading, slugifyHeading } from '../referenceDoc';
 
 describe('slugifyHeading', () => {
   it('slugifies plain text', () => {
@@ -54,5 +54,34 @@ describe('extractHeadings', () => {
   it('skips blank heading text', () => {
     const headings = extractHeadings('##\n##   \n### [ok]');
     expect(headings.map((h) => h.text)).toEqual(['[ok]']);
+  });
+});
+
+describe('findSectionHeading', () => {
+  it('finds the exact heading for a section name', () => {
+    const headings = extractHeadings(['# Ref', '### [stepper_x]', '### [printer]'].join('\n'));
+    const found = findSectionHeading('stepper_x', headings);
+    expect(found?.id).toBe('stepper-x');
+    expect(found?.text).toBe('[stepper_x]');
+  });
+
+  it('accepts a dedupe-suffixed id (hand-built fixture)', () => {
+    // Round-2 m3: extractHeadings numbers the FIRST occurrence bare, so a
+    // markdown fixture always yields `mcu` + `mcu-2` and find returns the
+    // bare hit — the -2 branch needs a hand-built fixture to be meaningful.
+    const fixture = [{ level: 3, text: '[mcu]', id: 'mcu-2' }];
+    expect(findSectionHeading('mcu', fixture)?.id).toBe('mcu-2');
+  });
+
+  it('never matches a prefix false-positive (bed must not find bed-mesh)', () => {
+    const headings = extractHeadings('### [bed_mesh]');
+    expect(findSectionHeading('bed', headings)).toBeNull();
+  });
+
+  it('returns null for undocumented sections and finds spaced names', () => {
+    const headings = extractHeadings('### [stepper_x]\n### [printer]');
+    expect(findSectionHeading('gcode_macro FOO', headings)).toBeNull();
+    const spaced = extractHeadings('### [mcu my_extra_mcu]');
+    expect(findSectionHeading('mcu my_extra_mcu', spaced)?.id).toBe('mcu-my-extra-mcu');
   });
 });

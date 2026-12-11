@@ -48,6 +48,22 @@ export function sectionAtLine(text: string, lineIndex: number): OutlineSection |
   return scanSections(text).find((entry) => entry.line === headerLine + 1) ?? null;
 }
 
+/**
+ * The section name of a line that IS a section header ('[stepper_x]' →
+ * 'stepper_x', '[gcode_macro FOO]' → 'gcode_macro FOO'), null otherwise:
+ * commented-out headers (A5 — the docs hover is for live sections, Mainsail
+ * parity) and `[include …]` lines (case-insensitive, matching the
+ * lowercasing used elsewhere in this module). Pure and line-scoped: the
+ * editor's hover hit-test calls it per estimated line.
+ */
+export function headerNameAtLine(line: string): string | null {
+  const m = /^\s*\[([^\]]+)\]\s*$/.exec(line);
+  if (!m) return null;
+  const name = m[1].trim();
+  if (/^include(\s|$)/i.test(name)) return null;
+  return name;
+}
+
 export function scanSections(text: string): OutlineSection[] {
   const lines = text.split('\n');
   const sections: OutlineSection[] = [];
