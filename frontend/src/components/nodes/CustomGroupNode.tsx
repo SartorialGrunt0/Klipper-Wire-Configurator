@@ -83,9 +83,10 @@ function CustomGroupNode({ data, selected, id }: NodeProps) {
         style={{
           backgroundColor: withAlpha(color, '22'),
           // Collapsed: fill the card (no grey band below), drop the divider
-          // (it would double up with the card border) and round all corners.
+          // (it would double up with the card border), round all corners, and
+          // keep the text top-anchored where the old design had it.
           ...(collapsed
-            ? { flexGrow: 1, borderBottom: 'none', borderRadius: 10 }
+            ? { flexGrow: 1, borderBottom: 'none', borderRadius: 10, alignItems: 'flex-start' as const }
             : { borderBottom: `1px solid ${withAlpha(color, '44')}` }),
         }}
       >
