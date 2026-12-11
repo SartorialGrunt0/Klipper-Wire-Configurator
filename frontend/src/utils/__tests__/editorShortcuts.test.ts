@@ -43,7 +43,7 @@ describe('matchEditorShortcut', () => {
   });
 
   it('ignores Ctrl+/ — comment toggling must never ride the find/replace union', () => {
-    // The window chord effect (TextEditor.tsx:1886-1898) opens the Search
+    // The window chord effect (TextEditor.tsx:1887-1900) opens the Search
     // panel on ANY matchEditorShortcut hit, so 'comment' stays out of this
     // union entirely; matchCommentToggle is a separate matcher.
     expect(matchEditorShortcut(key({ key: '/', ctrlKey: true }))).toBeNull();
