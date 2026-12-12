@@ -1493,7 +1493,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
       </div>
     </div>
   ) : (
-    <div className="flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
+    <div className="shrink-0 flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
       <div className="flex items-center gap-2">
         <span className="text-[var(--color-text-secondary)]"><ChatBubbleIcon size={16} /></span>
         <h2 className="text-sm font-semibold">AI Chat</h2>
@@ -1570,7 +1570,12 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
         // 350px min defeats flex shrink, so against the 85vh panel cap it
         // clipped the composer under ~554px (round-3 finding 3). 45vh keeps
         // header + band + composer inside the cap; 350px holds on every
-        // normal window.
+        // normal window. Residual (round-3 re-review B-1): the conditional
+        // ContextPressure/ContextOverflow/ChangeSet bars (~33px each) sit
+        // outside that sum, so with all three showing the clip returns
+        // below ~555px — still strictly better than the old fixed 350 floor
+        // (which clipped below ~673px there); a shrink-0 footer wrapper
+        // around bars+composer is the structural fix if it ever recurs.
         style={docked ? undefined : { minHeight: showSettings ? 120 : 'min(350px, 45vh)', maxHeight: 450 }}
       >
         <ChatMessageList
