@@ -250,3 +250,66 @@ def test_dfu_util_nonzero_exit_without_success_marker_still_fails(tmp_path):
     status = runner.status(job_id)
     assert status['raw_result']['success'] is False
     assert 'failed with exit code 74' in status['raw_result']['error']
+
+
+# ---------------------------------------------------------------------------
+# Phase 3 — success is a positive marker, not the exit code.
+# `flashtool` exits 0 even when the board lands in the WRONG bootloader
+# ("Device is not Katapult, exiting..."), so exit 0 alone cannot mean
+# "firmware written". A real upload prints "Write complete: N pages".
+# ---------------------------------------------------------------------------
+
+def _markers_for(command: list[str]) -> dict[str, list[str]]:
+    return {' '.join(command): ['Write complete']}
+
+
+def test_exit_zero_without_success_marker_fails_the_job(tmp_path):
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    command = _py(['print("Device is not Katapult, exiting...")'])
+
+    job_id = runner.start('klipper', 'flash', [command], str(tmp_path),
+                          success_markers=_markers_for(command))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    status = runner.status(job_id)
+    assert status['raw_result']['success'] is False
+    assert 'did not confirm success' in status['raw_result']['error']
+    assert 'did not confirm success' in status['raw_result']['log']
+
+
+def test_exit_zero_with_success_marker_passes_the_job(tmp_path):
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    command = _py(['print("Write complete: 128 pages")'])
+
+    job_id = runner.start('klipper', 'flash', [command], str(tmp_path),
+                          success_markers=_markers_for(command))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    status = runner.status(job_id)
+    assert status['raw_result']['success'] is True
+
+
+def test_marker_failure_skips_remaining_commands(tmp_path):
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    first = _py(['print("Device is not Katapult, exiting...")'])
+    second = _py(['print("second-ran")'])
+
+    job_id = runner.start('klipper', 'flash', [first, second], str(tmp_path),
+                          success_markers=_markers_for(first))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    status = runner.status(job_id)
+    assert status['raw_result']['success'] is False
+    assert 'second-ran' not in status['raw_result']['log']
+
+
+def test_markers_for_other_commands_do_not_affect_this_one(tmp_path):
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    command = _py(['print("unrelated command")'])
+
+    job_id = runner.start('klipper', 'flash', [command], str(tmp_path),
+                          success_markers={'/some/other command': ['Nope']})
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    assert runner.status(job_id)['raw_result']['success'] is True
+

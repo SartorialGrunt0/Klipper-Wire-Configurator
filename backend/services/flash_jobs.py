@@ -21,7 +21,7 @@ import uuid
 from collections import deque
 from pathlib import Path
 
-from services.flash_targets import _is_dfu_util_success
+from services.flash_targets import _flash_success_markers_error, _is_dfu_util_success
 
 logger = logging.getLogger(__name__)
 
@@ -44,12 +44,14 @@ class FlashJob:
         flash_device: str = "",
         flash_method: str = "",
         cleanup_commands: list[list[str]] | None = None,
+        success_markers: dict[str, list[str]] | None = None,
     ) -> None:
         self.job_id = job_id
         self.target = target
         self.kind = kind
         self.commands = commands
         self.cleanup_commands = cleanup_commands or []
+        self.success_markers = success_markers or {}
         self.checkout_path = checkout_path
         self.log_path = log_path
         self.flash_device = flash_device
@@ -85,6 +87,7 @@ class FlashJobRunner:
         flash_device: str = "",
         flash_method: str = "",
         cleanup_commands: list[list[str]] | None = None,
+        success_markers: dict[str, list[str]] | None = None,
     ) -> str:
         """Start a job and return its id. Raises ValueError if the target is busy."""
         normalized = str(target).strip().lower()
@@ -114,6 +117,7 @@ class FlashJobRunner:
                 flash_device=flash_device,
                 flash_method=flash_method,
                 cleanup_commands=cleanup_commands,
+                success_markers=success_markers,
             )
             self._jobs[job_id] = job
             self._active_by_target[normalized] = job_id
@@ -234,6 +238,14 @@ class FlashJobRunner:
                     else:
                         success, error = False, f"{' '.join(command)} failed with exit code {returncode}."
                         break
+                # Exit 0 is not proof of a flash: flashtool exits 0 when the
+                # board lands in the WRONG bootloader. Require the marker.
+                marker_error = _flash_success_markers_error(
+                    command, "".join(command_output), job.success_markers)
+                if marker_error is not None:
+                    self._append(job, marker_error)
+                    success, error = False, marker_error
+                    break
             else:
                 success = True
         except Exception as exc:  # pragma: no cover - safety net for runaway jobs

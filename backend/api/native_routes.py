@@ -585,6 +585,7 @@ def flash_target_api(target: str, data: FlashTargetCommandRequest):
             planned["flash_device"],
             planned["flash_method"],
             planned.get("cleanup_commands"),
+            success_markers=planned.get("success_markers"),
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

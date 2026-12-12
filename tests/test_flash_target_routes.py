@@ -23,7 +23,7 @@ class _FakeJobRunner:
         self.statuses: dict[str, dict] = {}
         self.cancelled_ids: list[str] = []
 
-    def start(self, target, kind, commands, checkout_path, flash_device="", flash_method="", cleanup_commands=None):
+    def start(self, target, kind, commands, checkout_path, flash_device="", flash_method="", cleanup_commands=None, success_markers=None):
         self.started.append({
             'target': target,
             'kind': kind,
@@ -32,6 +32,7 @@ class _FakeJobRunner:
             'flash_device': flash_device,
             'flash_method': flash_method,
             'cleanup_commands': cleanup_commands,
+            'success_markers': success_markers,
         })
         job_id = f'job-{len(self.started)}'
         self.statuses[job_id] = {
@@ -108,7 +109,7 @@ def test_build_route_does_not_block_concurrent_status(monkeypatch):
     class SlowRunner:
         """Fake FlashJobRunner whose start() blocks like the old sync build."""
 
-        def start(self, target, kind, commands, checkout_path, flash_device="", flash_method=""):
+        def start(self, target, kind, commands, checkout_path, flash_device="", flash_method="", cleanup_commands=None, success_markers=None):
             time.sleep(1.5)
             return 'job-slow'
 
@@ -275,6 +276,7 @@ def test_flash_target_route_starts_job_and_forwards_device(monkeypatch):
         'flash_device': '0483:df11',
         'flash_method': 'dfu_util',
         'cleanup_commands': None,
+        'success_markers': None,
     }]
 
 

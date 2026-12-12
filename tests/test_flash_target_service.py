@@ -319,7 +319,7 @@ def test_flash_target_uses_flashtool_for_can_uuid(monkeypatch, tmp_path):
 
     captured = {}
 
-    def fake_run(target, checkout_path, commands, timeout):
+    def fake_run(target, checkout_path, commands, timeout, **kwargs):
         captured['target'] = target
         captured['checkout_path'] = checkout_path
         captured['commands'] = commands
@@ -403,7 +403,7 @@ def test_flash_target_auto_selects_method_from_serial_device(monkeypatch, tmp_pa
 
     captured = {}
 
-    def fake_run(target, checkout_path, commands, timeout):
+    def fake_run(target, checkout_path, commands, timeout, **kwargs):
         captured['commands'] = commands
         return {
             'target': target,
@@ -929,7 +929,7 @@ def test_flash_flash_target_runs_cleanup_after_main_commands(monkeypatch, tmp_pa
 
     ran_cleanup: list[list[str]] = []
 
-    def fake_run(target, checkout_path, commands, timeout):
+    def fake_run(target, checkout_path, commands, timeout, **kwargs):
         return {
             'success': True,
             'error': None,
@@ -1236,3 +1236,127 @@ def test_scan_forwards_mode_from_dynamic_candidates(monkeypatch, tmp_path):
     result = scan_flash_target_devices('katapult', str(tmp_path), force_refresh=True)
 
     assert result['candidates'][0]['mode'] == 'bootloader'
+
+
+# ---------------------------------------------------------------------------
+# Phase 3 — success markers: the planner attaches them to flashtool upload
+# commands only; both executors (job runner + sync) refuse to go green on
+# exit 0 alone.
+# ---------------------------------------------------------------------------
+
+def _flashtool_plan(monkeypatch, tmp_path, device):
+    artifacts_dir = tmp_path / 'out'
+    artifacts_dir.mkdir(exist_ok=True)
+    (artifacts_dir / 'klipper.bin').write_bytes(b'bin')
+    script_path = tmp_path / 'scripts' / 'flashtool.py'
+    script_path.parent.mkdir(exist_ok=True)
+    script_path.write_text('#!/usr/bin/env python3\nis_usb_can_bridge = True\n', encoding='utf-8')
+
+    monkeypatch.setattr(
+        'services.flash_targets.resolve_flash_target_checkout',
+        lambda target, checkout_path=None, **kw: (tmp_path, None),
+    )
+    monkeypatch.setattr(
+        'services.flash_targets.get_flash_target_state',
+        lambda target, checkout_path=None: {
+            'flash_supported': True,
+            'flash_reason': None,
+            'default_flash_device': '',
+            'default_flash_method': _FLASH_METHOD_FLASHTOOL,
+            'flash_device_candidates': [],
+            'flash_method_candidates': [{
+                'value': _FLASH_METHOD_FLASHTOOL,
+                'device_required': True,
+                'default_device': '',
+            }],
+        },
+    )
+    monkeypatch.setattr('services.flash_targets.klipper_service_stop_command', lambda: None)
+
+    return plan_flash_flash_job('klipper', str(tmp_path), device, _FLASH_METHOD_FLASHTOOL)
+
+
+def test_plan_attaches_upload_marker_to_can_flashtool_command(monkeypatch, tmp_path):
+    planned = _flashtool_plan(monkeypatch, tmp_path, 'aabbccddeeff')
+
+    upload = planned['commands'][-1]
+    assert upload[0] == 'python3' and '-f' in upload
+    assert planned['success_markers'] == {' '.join(upload): ['Write complete']}
+
+
+def test_plan_attaches_upload_marker_to_serial_flashtool_command(monkeypatch, tmp_path):
+    planned = _flashtool_plan(monkeypatch, tmp_path, '/dev/serial/by-id/usb-Klipper_x-if00')
+
+    upload = planned['commands'][-1]
+    assert upload[0] == 'python3' and '-d' in upload
+    assert planned['success_markers'] == {' '.join(upload): ['Write complete']}
+
+
+def test_plan_make_flash_carries_no_success_markers(monkeypatch, tmp_path):
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path, method=_FLASH_METHOD_MAKE_FLASH)
+
+    planned = plan_flash_flash_job('klipper', str(checkout))
+
+    assert planned['immediate'] is False
+    assert planned['success_markers'] == {}
+
+
+def test_plan_dfu_util_carries_no_success_markers(monkeypatch, tmp_path):
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path,
+                                    method=_FLASH_METHOD_DFU_UTIL, device='0483:df11')
+    monkeypatch.setattr(
+        'services.flash_targets._resolve_dfu_util_flash_command',
+        lambda *args: (['dfu-util', '-d', ',0483:df11', '-D', 'x.bin'], None, ''),
+    )
+
+    planned = plan_flash_flash_job('klipper', str(checkout), '0483:df11', _FLASH_METHOD_DFU_UTIL)
+
+    assert planned['immediate'] is False
+    assert planned['success_markers'] == {}
+
+
+def test_run_commands_fails_on_exit_zero_without_marker(monkeypatch, tmp_path):
+    command = ['python3', 'scripts/flashtool.py', '-i', 'can0', '-f', 'klipper.bin', '-u', 'aabbccddeeff']
+    monkeypatch.setattr(
+        'services.flash_targets.subprocess.run',
+        lambda *a, **k: _FakeCompleted(returncode=0, stdout='Device is not Katapult, exiting...\n'),
+    )
+
+    result = flash_targets._run_commands(
+        'klipper', tmp_path, [command], timeout=30,
+        success_markers={' '.join(command): ['Write complete']},
+    )
+
+    assert result['success'] is False
+    assert 'did not confirm success' in result['error']
+
+
+def test_run_commands_passes_on_exit_zero_with_marker(monkeypatch, tmp_path):
+    command = ['python3', 'scripts/flashtool.py', '-i', 'can0', '-f', 'klipper.bin', '-u', 'aabbccddeeff']
+    monkeypatch.setattr(
+        'services.flash_targets.subprocess.run',
+        lambda *a, **k: _FakeCompleted(returncode=0, stdout='Programming Complete\nWrite complete: 128 pages\n'),
+    )
+
+    result = flash_targets._run_commands(
+        'klipper', tmp_path, [command], timeout=30,
+        success_markers={' '.join(command): ['Write complete']},
+    )
+
+    assert result['success'] is True
+
+
+def test_sync_flash_forwards_success_markers_to_executor(monkeypatch, tmp_path):
+    planned = _flashtool_plan(monkeypatch, tmp_path, 'aabbccddeeff')
+    received = {}
+
+    def fake_run(t, checkout_path, commands, timeout, **kwargs):
+        received['success_markers'] = kwargs.get('success_markers')
+        return {'target': t, 'success': True, 'error': None, 'log': '', 'returncode': 0}
+
+    monkeypatch.setattr('services.flash_targets._run_commands', fake_run)
+
+    flash_flash_target('klipper', str(tmp_path), 'aabbccddeeff', _FLASH_METHOD_FLASHTOOL)
+
+    assert received['success_markers'] == planned['success_markers']
+    assert received['success_markers'], 'marker map must reach the sync executor'

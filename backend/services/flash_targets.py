@@ -95,6 +95,15 @@ _FLASH_METHOD_MAKE_FLASH = "make_flash"
 _FLASH_METHOD_DFU_UTIL = "dfu_util"
 _FLASH_METHOD_FLASHTOOL = "flashtool"
 
+# Positive success marker for a real flashtool upload. flashtool.py exits 0 in
+# several NON-upload outcomes too ("Device is not Katapult, exiting...", a
+# timed-out bootloader request, the -r entry-only path), so exit 0 alone can
+# report a green flash with unchanged firmware. "Write complete: %d pages" is
+# printed only after SEND_EOF on an actual upload (katapult
+# scripts/flashtool.py:457), and a later verify failure still exits non-zero —
+# so exit-0 + marker is a sound success pair.
+_FLASHTOOL_UPLOAD_SUCCESS_MARKER = "Write complete"
+
 
 def _flash_method_needs_klipper_stop(method: str, flash_device: str) -> bool:
     """True when the flash method needs Klipper stopped first.
@@ -1682,7 +1691,59 @@ def _run_direct_flash_commands(
     )
 
 
-def _run_commands(target: str, checkout_path: Path, commands: list[list[str]], timeout: int) -> dict[str, Any]:
+def _plan_success_markers(commands: list[list[str]]) -> dict[str, list[str]]:
+    """Attach positive success markers to flashtool UPLOAD commands.
+
+    Keyed by command CONTENT (joined), never by list index: the klipper-stop
+    command is inserted at position 0 after the command list is built, so
+    index-keyed metadata silently points at the wrong command. Only uploads
+    (``-f <artifact>``) get a marker — -r entry-only and gate commands keep
+    plain exit-code semantics.
+    """
+    markers: dict[str, list[str]] = {}
+    for command in commands:
+        if len(command) < 2 or "-f" not in command:
+            continue
+        if Path(str(command[1])).name != "flashtool.py":
+            continue
+        markers[" ".join(command)] = [_FLASHTOOL_UPLOAD_SUCCESS_MARKER]
+    return markers
+
+
+def _flash_success_markers_error(
+    command: list[str],
+    output: str,
+    success_markers: dict[str, list[str]] | None,
+) -> str | None:
+    """Return an error when a command exited 0 without every required marker.
+
+    ``success_markers`` maps ``" ".join(command)`` → required output
+    substrings. Commands without an entry keep plain exit-code semantics
+    (entry-only and gate commands, make, dfu-util).
+    """
+    if not success_markers:
+        return None
+    required = success_markers.get(" ".join(command))
+    if not required:
+        return None
+    missing = [marker for marker in required if marker not in output]
+    if not missing:
+        return None
+    looked_for = ", ".join(f"`{marker}`" for marker in required)
+    return (
+        "Flash command completed but did not confirm success "
+        f"(look for {looked_for} in the log)."
+    )
+
+
+def _run_commands(
+    target: str,
+    checkout_path: Path,
+    commands: list[list[str]],
+    timeout: int,
+    *,
+    success_markers: dict[str, list[str]] | None = None,
+) -> dict[str, Any]:
     normalized_target = _require_supported_target(target)
     logs: list[str] = []
     try:
@@ -1711,6 +1772,21 @@ def _run_commands(target: str, checkout_path: Path, commands: list[list[str]], t
                     "\n\n".join(chunk for chunk in logs if chunk),
                     checkout_path,
                 )
+            marker_error = _flash_success_markers_error(
+                command,
+                completed.stdout + "\n" + completed.stderr,
+                success_markers,
+            )
+            if marker_error is not None:
+                logs.append(marker_error)
+                return _command_result(
+                    normalized_target,
+                    False,
+                    marker_error,
+                    "\n\n".join(chunk for chunk in logs if chunk),
+                    checkout_path,
+                )
+
     except FileNotFoundError:
         return _command_result(
             normalized_target,
@@ -2036,10 +2112,11 @@ def plan_flash_flash_job(
         "immediate": False,
         "result": None,
         "commands": commands,
-        "cleanup_commands": cleanup_commands,
         "checkout_path": str(resolved_path),
         "flash_device": resolved_device,
         "flash_method": resolved_method,
+        "cleanup_commands": cleanup_commands,
+        "success_markers": _plan_success_markers(commands),
     }
 
 
@@ -2096,6 +2173,7 @@ def flash_flash_target(
         Path(planned["checkout_path"]),
         planned["commands"],
         timeout=900,
+        success_markers=planned.get("success_markers"),
     )
     # Mirror the job runner's semantics: cleanup (e.g. `systemctl start
     # klipper`) always runs after the main sequence — even on failure — so
