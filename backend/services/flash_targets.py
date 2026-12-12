@@ -25,6 +25,7 @@ from services.native_services import (
     save_settings,
     list_uart_devices,
     list_usb_serial_devices,
+    list_can_interfaces,
     _query_moonraker_print_status,
 )
 
@@ -705,6 +706,66 @@ def _can_application_mode(application: str | None) -> str | None:
     if normalized == "katapult":
         return "bootloader"
     return None
+
+
+def _can_interface_precheck_error(interface: str) -> str | None:
+    """Reject a CAN flash when the interface is missing, down or bitrate-less.
+
+    flashtool swallows CAN send errors (``_do_can_send`` catches socket.error
+    and closes), so a down/wrong-bitrate interface would otherwise "succeed"
+    without a single frame reaching the bus.
+    """
+    interfaces = {
+        str(item.get("name") or "").strip(): item
+        for item in list_can_interfaces()
+        if isinstance(item, dict)
+    }
+    info = interfaces.get(interface)
+    if info is None:
+        return f"CAN interface {interface} was not found — bring it up before flashing."
+    state = str(info.get("state") or "unknown").strip() or "unknown"
+    bitrate = info.get("bitrate")
+    if state != "up" or bitrate is None:
+        bitrate_label = str(bitrate) if bitrate is not None else "unknown"
+        return (
+            f"CAN interface {interface} is {state} (bitrate {bitrate_label}) — "
+            "bring the interface up before flashing."
+        )
+    return None
+
+
+def _flashtool_version_warnings(script_path: Path) -> list[str]:
+    """Warn (never block) when the flashtool predates the bridge hand-off.
+
+    Usable-CAN support is ancient (2023-07), but the bridge → serial
+    re-dispatch only arrived in Katapult b22330e (2025-03). Hard-failing old
+    checkouts would regress demonstrably working plain-CAN flashes, so this
+    is a job-log warning only.
+    """
+    try:
+        script_text = script_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    if "is_usb_can_bridge" in script_text:
+        return []
+    return [
+        "WARNING: this flash tool predates 2025-03 (Katapult b22330e): "
+        "USB-CAN-bridge boards may need a Katapult upgrade; plain CAN nodes unaffected."
+    ]
+
+
+def _bootloader_flash_device_ids() -> set[str]:
+    """Boot-mode USB ids currently on the bus (best effort, dfu-util/lsusb)."""
+    try:
+        candidates = list(_dfu_flash_device_candidates()) + list(_rp2040_usb_flash_device_candidates())
+    except Exception:  # pragma: no cover - defensive: a probe must never crash a job
+        return set()
+    ids = set()
+    for candidate in candidates:
+        value = str(candidate.get("value") or "").strip().lower()
+        if value in {"0483:df11", "2e8a:0003"}:
+            ids.add(value)
+    return ids
 
 
 def _serial_flash_device_candidates() -> list[dict[str, str]]:
@@ -1743,9 +1804,10 @@ def _run_commands(
     timeout: int,
     *,
     success_markers: dict[str, list[str]] | None = None,
+    plan_warnings: list[str] | None = None,
 ) -> dict[str, Any]:
     normalized_target = _require_supported_target(target)
-    logs: list[str] = []
+    logs: list[str] = list(plan_warnings or [])
     try:
         for command in commands:
             completed = subprocess.run(
@@ -1977,6 +2039,7 @@ def plan_flash_flash_job(
         ))
 
     make_jobs = f"-j{max(1, os.cpu_count() or 1)}"
+    plan_warnings: list[str] = []
 
     if resolved_method == _FLASH_METHOD_DFU_UTIL:
         if not _is_usb_id(resolved_device):
@@ -2035,6 +2098,22 @@ def plan_flash_flash_job(
         can_device = _parse_can_flash_device(resolved_device)
         if can_device is not None:
             interface, uuid = can_device
+            # flashtool swallows CAN send errors, so silence must never reach
+            # the upload: verify the interface is usable first. Failing here
+            # returns before the klipper-stop insert, so a precheck failure
+            # never touches the service.
+            precheck_error = _can_interface_precheck_error(interface)
+            if precheck_error is not None:
+                return immediate(_command_result(
+                    normalized_target,
+                    False,
+                    precheck_error,
+                    "",
+                    resolved_path,
+                    resolved_device,
+                    resolved_method,
+                ))
+            plan_warnings.extend(_flashtool_version_warnings(katapult_script_path))
             flash_command = [
                 "python3",
                 str(katapult_script_path),
@@ -2069,6 +2148,19 @@ def plan_flash_flash_job(
             ["make", make_jobs],
             flash_command,
         ]
+        # Raw UART app-mode needs an explicit entry step: `-f` on a non-USB
+        # serial device opens the Katapult protocol WITHOUT ever sending the
+        # magic string (SERIAL_BL_REQ is gated behind -r). USB-serial boards
+        # (usb-Klipper_* app mode) are entered by `-f` itself via DTR@1200,
+        # and a board already in Katapult needs no entry at all.
+        if can_device is None and _serial_device_mode(resolved_device) is None:
+            commands.insert(-1, [
+                "python3",
+                str(katapult_script_path),
+                "-r",
+                "-d",
+                resolved_device,
+            ])
     else:
         flash_command = ["make", "flash", "NOSUDO=1"]
         if resolved_device:
@@ -2117,6 +2209,7 @@ def plan_flash_flash_job(
         "flash_method": resolved_method,
         "cleanup_commands": cleanup_commands,
         "success_markers": _plan_success_markers(commands),
+        "plan_warnings": plan_warnings,
     }
 
 
@@ -2174,6 +2267,7 @@ def flash_flash_target(
         planned["commands"],
         timeout=900,
         success_markers=planned.get("success_markers"),
+        plan_warnings=planned.get("plan_warnings"),
     )
     # Mirror the job runner's semantics: cleanup (e.g. `systemctl start
     # klipper`) always runs after the main sequence — even on failure — so

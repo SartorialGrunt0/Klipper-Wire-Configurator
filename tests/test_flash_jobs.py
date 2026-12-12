@@ -313,3 +313,91 @@ def test_markers_for_other_commands_do_not_affect_this_one(tmp_path):
     assert _wait_until(lambda: not runner.status(job_id)['running'])
     assert runner.status(job_id)['raw_result']['success'] is True
 
+
+# ---------------------------------------------------------------------------
+# Phase 4 — failure honesty: a marker failure that leaves the board in its
+# ROM bootloader says so; a cancelled upload says the board may be left in
+# its bootloader; a failed upload after a -r entry names DTR auto-reset.
+# ---------------------------------------------------------------------------
+
+def test_marker_failure_appends_dfu_landing_hint(tmp_path, monkeypatch):
+    import services.flash_jobs as flash_jobs_module
+
+    scans = [set(), {'0483:df11'}]
+    monkeypatch.setattr(flash_jobs_module, '_bootloader_flash_device_ids',
+                        lambda: scans.pop(0) if scans else set())
+
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    command = _py(['print("Device is not Katapult, exiting...")'])
+
+    job_id = runner.start('klipper', 'flash', [command], str(tmp_path),
+                          success_markers=_markers_for(command))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    log = runner.status(job_id)['raw_result']['log']
+    assert 'ROM bootloader' in log
+    assert '0483:df11' in log
+
+
+def test_marker_failure_without_new_bootloader_id_adds_no_hint(tmp_path, monkeypatch):
+    import services.flash_jobs as flash_jobs_module
+
+    monkeypatch.setattr(flash_jobs_module, '_bootloader_flash_device_ids', lambda: set())
+
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    command = _py(['print("Device is not Katapult, exiting...")'])
+
+    job_id = runner.start('klipper', 'flash', [command], str(tmp_path),
+                          success_markers=_markers_for(command))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    assert 'ROM bootloader' not in runner.status(job_id)['raw_result']['log']
+
+
+def test_cancel_during_upload_adds_bootloader_recovery_hint(tmp_path):
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    command = _py(['import time; print("uploading", flush=True); time.sleep(30)'])
+
+    job_id = runner.start('klipper', 'flash', [command], str(tmp_path),
+                          success_markers=_markers_for(command))
+    assert _wait_until(lambda: any('uploading' in line for line in runner.status(job_id)['log_tail']))
+    runner.cancel(job_id)
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    log = runner.status(job_id)['raw_result']['log']
+    assert 'may be left in its bootloader' in log
+
+
+def _fake_flashtool(tmp_path: Path, name: str, body: str) -> list[str]:
+    script = tmp_path / name / 'flashtool.py'
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text('#!/bin/sh\n' + body + '\n', encoding='utf-8')
+    script.chmod(0o755)
+    return [str(script)]
+
+
+def test_failed_upload_after_entry_names_dtr_auto_reset(tmp_path):
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    entry = _fake_flashtool(tmp_path, 'entry', 'echo "Bootloader Request Complete"')
+    upload = _fake_flashtool(tmp_path, 'upload', 'echo "boom"; exit 1')
+    entry_cmd = entry + ['-r', '-d', '/dev/ttyUSB0']
+    upload_cmd = upload + ['-d', '/dev/ttyUSB0', '-f', 'klipper.bin']
+
+    job_id = runner.start('klipper', 'flash', [entry_cmd, upload_cmd], str(tmp_path),
+                          success_markers={' '.join(upload_cmd): ['Write complete']})
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    log = runner.status(job_id)['raw_result']['log']
+    assert 'CH340' in log or 'auto-reset' in log
+
+
+def test_plan_warnings_appear_in_the_job_log(tmp_path):
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    command = _py(['print("ok")'])
+
+    job_id = runner.start('klipper', 'flash', [command], str(tmp_path),
+                          plan_warnings=['WARNING: old flash tool'])
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    assert runner.status(job_id)['raw_result']['log'].startswith('WARNING: old flash tool')
+

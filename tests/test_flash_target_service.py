@@ -294,7 +294,7 @@ def test_flash_target_uses_flashtool_for_can_uuid(monkeypatch, tmp_path):
 
     script_path = tmp_path / 'scripts' / 'flashtool.py'
     script_path.parent.mkdir(exist_ok=True)
-    script_path.write_text('#!/usr/bin/env python3\n', encoding='utf-8')
+    script_path.write_text('#!/usr/bin/env python3\nis_usb_can_bridge = True\n', encoding='utf-8')
 
     monkeypatch.setattr(
         'services.flash_targets.resolve_flash_target_checkout',
@@ -340,6 +340,11 @@ def test_flash_target_uses_flashtool_for_can_uuid(monkeypatch, tmp_path):
 
     monkeypatch.setattr('services.flash_targets._run_commands', fake_run)
     monkeypatch.setattr('services.flash_targets.klipper_service_stop_command', lambda: None)
+    # The CAN branch now prechecks the interface (host has no can0).
+    monkeypatch.setattr(
+        'services.flash_targets.list_can_interfaces',
+        lambda: [{'name': 'can0', 'state': 'up', 'bitrate': 500000}],
+    )
 
     result = flash_flash_target('klipper', str(tmp_path), 'aabbccddeeff', _FLASH_METHOD_FLASHTOOL)
 
@@ -1244,13 +1249,16 @@ def test_scan_forwards_mode_from_dynamic_candidates(monkeypatch, tmp_path):
 # exit 0 alone.
 # ---------------------------------------------------------------------------
 
-def _flashtool_plan(monkeypatch, tmp_path, device):
+def _flashtool_plan(monkeypatch, tmp_path, device, *, bridge_supported=True, can_interfaces=None):
     artifacts_dir = tmp_path / 'out'
     artifacts_dir.mkdir(exist_ok=True)
     (artifacts_dir / 'klipper.bin').write_bytes(b'bin')
     script_path = tmp_path / 'scripts' / 'flashtool.py'
     script_path.parent.mkdir(exist_ok=True)
-    script_path.write_text('#!/usr/bin/env python3\nis_usb_can_bridge = True\n', encoding='utf-8')
+    script_text = '#!/usr/bin/env python3\n'
+    if bridge_supported:
+        script_text += 'is_usb_can_bridge = True\n'
+    script_path.write_text(script_text, encoding='utf-8')
 
     monkeypatch.setattr(
         'services.flash_targets.resolve_flash_target_checkout',
@@ -1272,6 +1280,9 @@ def _flashtool_plan(monkeypatch, tmp_path, device):
         },
     )
     monkeypatch.setattr('services.flash_targets.klipper_service_stop_command', lambda: None)
+    if can_interfaces is None:
+        can_interfaces = [{'name': 'can0', 'state': 'up', 'bitrate': 500000}]
+    monkeypatch.setattr('services.flash_targets.list_can_interfaces', lambda: can_interfaces)
 
     return plan_flash_flash_job('klipper', str(tmp_path), device, _FLASH_METHOD_FLASHTOOL)
 
@@ -1360,3 +1371,96 @@ def test_sync_flash_forwards_success_markers_to_executor(monkeypatch, tmp_path):
 
     assert received['success_markers'] == planned['success_markers']
     assert received['success_markers'], 'marker map must reach the sync executor'
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 — wiring matrix: CAN iface precheck, old-Katapult warn gate,
+# UART app-mode entry command.
+# ---------------------------------------------------------------------------
+
+def test_plan_fails_when_can_interface_is_missing(monkeypatch, tmp_path):
+    planned = _flashtool_plan(monkeypatch, tmp_path, 'aabbccddeeff', can_interfaces=[])
+
+    assert planned['immediate'] is True
+    assert planned['result']['success'] is False
+    assert 'can0' in planned['result']['error']
+    assert planned['commands'] is None
+
+
+def test_plan_fails_when_can_interface_is_down(monkeypatch, tmp_path):
+    planned = _flashtool_plan(
+        monkeypatch, tmp_path, 'aabbccddeeff',
+        can_interfaces=[{'name': 'can0', 'state': 'down', 'bitrate': 500000}],
+    )
+
+    assert planned['immediate'] is True
+    assert 'down' in planned['result']['error']
+
+
+def test_plan_fails_when_can_bitrate_is_unknown(monkeypatch, tmp_path):
+    planned = _flashtool_plan(
+        monkeypatch, tmp_path, 'aabbccddeeff',
+        can_interfaces=[{'name': 'can0', 'state': 'up', 'bitrate': None}],
+    )
+
+    assert planned['immediate'] is True
+    assert 'bitrate' in planned['result']['error']
+
+
+def test_can_precheck_fails_before_klipper_stop(monkeypatch, tmp_path):
+    """A precheck failure must not touch klipper: no stop command planned."""
+    monkeypatch.setattr(
+        'services.flash_targets.klipper_service_stop_command',
+        lambda: ['sudo', '-n', 'systemctl', 'stop', 'klipper'],
+    )
+    monkeypatch.setattr('services.flash_targets.klipper_service_can_control', lambda: True)
+
+    planned = _flashtool_plan(monkeypatch, tmp_path, 'aabbccddeeff', can_interfaces=[])
+
+    assert planned['immediate'] is True
+    assert planned['commands'] is None
+
+
+def test_plan_warns_when_flashtool_predates_bridge_handoff(monkeypatch, tmp_path):
+    planned = _flashtool_plan(monkeypatch, tmp_path, 'aabbccddeeff', bridge_supported=False)
+
+    assert planned['immediate'] is False
+    warnings = planned['plan_warnings']
+    assert len(warnings) == 1
+    assert 'b22330e' in warnings[0]
+
+
+def test_plan_is_silent_when_flashtool_supports_bridges(monkeypatch, tmp_path):
+    planned = _flashtool_plan(monkeypatch, tmp_path, 'aabbccddeeff')
+
+    assert planned['immediate'] is False
+    assert planned['plan_warnings'] == []
+
+
+def test_plan_prepends_entry_command_for_raw_uart(monkeypatch, tmp_path):
+    planned = _flashtool_plan(monkeypatch, tmp_path, '/dev/ttyUSB0')
+
+    commands = planned['commands']
+    upload = commands[-1]
+    entry = commands[-2]
+    assert entry[0] == 'python3' and entry[2] == '-r' and entry[3] == '-d' and entry[4] == '/dev/ttyUSB0'
+    assert upload[2] == '-d' and '-f' in upload
+    assert upload[2] != '-r'
+    # The entry command is exit-code-only; only the upload carries a marker.
+    assert list(planned['success_markers']) == [' '.join(upload)]
+
+
+def test_plan_skips_entry_command_for_usb_klipper_serial(monkeypatch, tmp_path):
+    planned = _flashtool_plan(monkeypatch, tmp_path, '/dev/serial/by-id/usb-Klipper_x-if00')
+
+    commands = planned['commands']
+    assert all('-r' not in command for command in commands)
+
+
+def test_plan_prepends_entry_for_katapult_serial(monkeypatch, tmp_path):
+    # A board already in Katapult has nothing to enter; -r is idempotent there,
+    # but the running-mode signal is bootloader, so no prepend is needed.
+    planned = _flashtool_plan(monkeypatch, tmp_path, '/dev/serial/by-id/usb-katapult_x-if00')
+
+    commands = planned['commands']
+    assert all('-r' not in command for command in commands)

@@ -21,7 +21,11 @@ import uuid
 from collections import deque
 from pathlib import Path
 
-from services.flash_targets import _flash_success_markers_error, _is_dfu_util_success
+from services.flash_targets import (
+    _bootloader_flash_device_ids,
+    _flash_success_markers_error,
+    _is_dfu_util_success,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +33,29 @@ _TAIL_LIMIT = 200
 _COMMAND_TIMEOUT_SECONDS = 900
 
 _SUPPORTED_TARGETS = {"klipper", "katapult"}
+
+# Failure-honesty lines (plan Phase 4). Job-log only, never UI.
+_BOOTLOADER_MAY_BE_LEFT_HINT = (
+    "The board may be left in its bootloader — re-run the flash to recover."
+)
+_DTR_AUTO_RESET_HINT = (
+    "Bootloader entry ran but the upload failed. USB-UART adapters that "
+    "auto-reset on open (CH340/CP210x) cannot be entered in software — use "
+    "the bootloader method or enter bootloader mode manually."
+)
+
+
+def _command_mentions_flashtool(command: list[str]) -> bool:
+    return any(Path(str(token)).name == "flashtool.py" for token in command)
+
+
+def _is_flashtool_entry_command(command: list[str]) -> bool:
+    return "-r" in command and _command_mentions_flashtool(command)
+
+
+def _has_preceding_entry_command(commands: list[list[str]], index: int) -> bool:
+    return any(_is_flashtool_entry_command(candidate) for candidate in commands[:index])
+
 
 
 class FlashJob:
@@ -45,6 +72,7 @@ class FlashJob:
         flash_method: str = "",
         cleanup_commands: list[list[str]] | None = None,
         success_markers: dict[str, list[str]] | None = None,
+        plan_warnings: list[str] | None = None,
     ) -> None:
         self.job_id = job_id
         self.target = target
@@ -52,6 +80,7 @@ class FlashJob:
         self.commands = commands
         self.cleanup_commands = cleanup_commands or []
         self.success_markers = success_markers or {}
+        self.plan_warnings = plan_warnings or []
         self.checkout_path = checkout_path
         self.log_path = log_path
         self.flash_device = flash_device
@@ -88,6 +117,7 @@ class FlashJobRunner:
         flash_method: str = "",
         cleanup_commands: list[list[str]] | None = None,
         success_markers: dict[str, list[str]] | None = None,
+        plan_warnings: list[str] | None = None,
     ) -> str:
         """Start a job and return its id. Raises ValueError if the target is busy."""
         normalized = str(target).strip().lower()
@@ -118,6 +148,7 @@ class FlashJobRunner:
                 flash_method=flash_method,
                 cleanup_commands=cleanup_commands,
                 success_markers=success_markers,
+                plan_warnings=plan_warnings,
             )
             self._jobs[job_id] = job
             self._active_by_target[normalized] = job_id
@@ -169,8 +200,15 @@ class FlashJobRunner:
 
     def _run(self, job: FlashJob) -> None:
         success, error = False, None
+        # Baseline for the "board fell into its ROM bootloader" hint: only
+        # flashtool uploads carry markers, so only they need the probe.
+        preexisting_bootloader_ids: set[str] | None = None
+        if job.success_markers:
+            preexisting_bootloader_ids = _bootloader_flash_device_ids()
         try:
-            for command in job.commands:
+            for warning in job.plan_warnings:
+                self._append(job, warning)
+            for index, command in enumerate(job.commands):
                 if self._is_cancelled(job):
                     success, error = False, "Cancelled."
                     break
@@ -224,9 +262,15 @@ class FlashJobRunner:
 
                 if cancelled:
                     success, error = False, "Cancelled."
+                    if " ".join(command) in job.success_markers:
+                        # Entry/upload had begun: the board is between modes.
+                        self._append(job, _BOOTLOADER_MAY_BE_LEFT_HINT)
                     break
                 if timed_out:
                     success, error = False, f"{' '.join(command)} timed out."
+                    hint = self._bootloader_landing_hint(preexisting_bootloader_ids)
+                    if hint is not None:
+                        self._append(job, hint)
                     break
                 if returncode != 0:
                     # dfu-util can exit non-zero *after* a successful download:
@@ -237,6 +281,10 @@ class FlashJobRunner:
                         logger.info("dfu-util reported success for %s despite exit code %s", " ".join(command), returncode)
                     else:
                         success, error = False, f"{' '.join(command)} failed with exit code {returncode}."
+                        if " ".join(command) in job.success_markers:
+                            self._append(job, _BOOTLOADER_MAY_BE_LEFT_HINT)
+                            if _has_preceding_entry_command(job.commands, index):
+                                self._append(job, _DTR_AUTO_RESET_HINT)
                         break
                 # Exit 0 is not proof of a flash: flashtool exits 0 when the
                 # board lands in the WRONG bootloader. Require the marker.
@@ -245,6 +293,10 @@ class FlashJobRunner:
                 if marker_error is not None:
                     self._append(job, marker_error)
                     success, error = False, marker_error
+                    hint = self._bootloader_landing_hint(preexisting_bootloader_ids)
+                    if hint is not None:
+                        self._append(job, hint)
+                    self._append(job, _BOOTLOADER_MAY_BE_LEFT_HINT)
                     break
             else:
                 success = True
@@ -288,6 +340,19 @@ class FlashJobRunner:
     def _is_cancelled(self, job: FlashJob) -> bool:
         with job.lock:
             return job.cancelled
+
+    @staticmethod
+    def _bootloader_landing_hint(preexisting: set[str] | None) -> str | None:
+        """Name newly-appeared ROM bootloaders after a marker failure/timeout."""
+        if preexisting is None:
+            return None
+        new_ids = _bootloader_flash_device_ids() - preexisting
+        if not new_ids:
+            return None
+        return (
+            f"The board fell into its ROM bootloader ({', '.join(sorted(new_ids))}) "
+            "(no Katapult installed) — flash it with the dfu-util method."
+        )
 
     def _timeout_process(self, job: FlashJob, process: subprocess.Popen) -> None:
         with job.lock:
