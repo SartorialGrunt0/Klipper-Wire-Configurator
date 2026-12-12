@@ -1566,7 +1566,12 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
         // is dropped rather than translated into a shorter window. With the
         // settings form open, the band's floor shrinks so the form (the thing
         // just clicked open) keeps the space and the composer stays on screen.
-        style={docked ? undefined : { minHeight: showSettings ? 120 : 350, maxHeight: 450 }}
+        // Closed, the floor yields to 45vh below ~778px viewport: an explicit
+        // 350px min defeats flex shrink, so against the 85vh panel cap it
+        // clipped the composer under ~554px (round-3 finding 3). 45vh keeps
+        // header + band + composer inside the cap; 350px holds on every
+        // normal window.
+        style={docked ? undefined : { minHeight: showSettings ? 120 : 'min(350px, 45vh)', maxHeight: 450 }}
       >
         <ChatMessageList
           messages={messages}
