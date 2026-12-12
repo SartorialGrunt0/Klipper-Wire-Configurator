@@ -28,6 +28,13 @@ import { clampLeftToViewport, clampTopToViewport } from '../utils/viewportClamp'
  *  - 'y'  — for RIGHT-anchored surfaces (HardwareNode confirm popover):
  *    writing `left` there would over-constrain the box and break the
  *    right anchor (left+right+width all set -> right is ignored).
+ *
+ * PRECONDITION for 'xy' (R5A-3): the element must be left-anchored with a
+ * determinate width. On a right/bottom-anchored element with width:auto,
+ * writing `left` stretches the box, the ResizeObserver re-fires on the size
+ * change, and the fixed point diverges (each pass shifts further). No
+ * in-tree consumer has that shape — HardwareNode passes 'y' — but a future
+ * right-anchored 'xy' consumer must add a 'right'/'bottom' axis mode first.
  */
 export function useViewportClamp(
   ref: RefObject<HTMLElement | null>,
@@ -79,6 +86,11 @@ export function useViewportClamp(
   // attach to null and never retry (probe-proven: a forced width change
   // left the clamp untouched). Each commit instead ensures the observer
   // watches exactly the current element, or nothing when disabled.
+  // The cleanup runs on every re-run AND on unmount (including StrictMode's
+  // simulated unmount): it disconnects AND clears the slot, so the next
+  // setup re-attaches instead of early-returning on a stale identity with a
+  // dead observer (R5A-1). Churn is bounded to commits while the popover is
+  // open — the effect body no-ops (null === null) while disabled.
   const observerRef = useRef<ResizeObserver | null>(null);
   const observedElRef = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -90,6 +102,10 @@ export function useViewportClamp(
     const observer = new ResizeObserver(() => clampNow());
     observer.observe(el);
     observerRef.current = observer;
+    return () => {
+      observerRef.current?.disconnect();
+      observerRef.current = null;
+      observedElRef.current = null;
+    };
   });
-  useEffect(() => () => observerRef.current?.disconnect(), []);
 }

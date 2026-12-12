@@ -23,6 +23,14 @@ describe('clampTopToViewport', () => {
     expect(clampTopToViewport(612, 80, 700)).toBe(612);
   });
 
+  it('keeps an exact-fit box whose top sits inside the margin band (<= vs < pin)', () => {
+    // 2 + 690 = 692 = 700 - 8: an exact fit at top=2 (inside the 8px band).
+    // A `<` boundary would push it to the margin (8); the law keeps it at 2.
+    // This is the discriminative case for the comparison operator (R5A-2):
+    // the 612 pin above returns 612 under BOTH operators.
+    expect(clampTopToViewport(2, 690, 700)).toBe(2);
+  });
+
   it('pulls a box past the bottom edge up so its bottom sits on the margin line', () => {
     // 620 + 80 = 700 > 692 -> top = 692 - 80 = 612
     expect(clampTopToViewport(620, 80, 700)).toBe(612);
@@ -61,5 +69,11 @@ describe('clampLeftToViewport', () => {
 
   it('never pushes a box that starts off-screen left further out', () => {
     expect(clampLeftToViewport(-9999, 220, 1600)).toBe(-9999);
+  });
+
+  it('keeps an exact-fit box whose left sits inside the margin band (<= vs < pin)', () => {
+    // 2 + 690 = 692 = 700 - 8: exact fit at left=2; a `<` boundary would
+    // push it to 8. Mirrors the top-axis pin (R5A-2).
+    expect(clampLeftToViewport(2, 690, 700)).toBe(2);
   });
 });
