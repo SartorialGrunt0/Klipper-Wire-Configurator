@@ -283,6 +283,41 @@ export function flashOutcomeLabel(
 }
 
 /**
+ * Small display chip describing which application a detected device is
+ * running right now. Display-only (plan decision D6): the scan cache is
+ * 30 s stale by build time, so this must never drive command selection —
+ * unknown mode returns null and the row renders without a chip.
+ */
+export function flashModeChip(
+  candidate: { mode?: 'app' | 'bootloader' } | null | undefined,
+): { label: string; tone: string } | null {
+  const mode = candidate?.mode;
+  if (mode === 'app') {
+    return { label: 'running klipper', tone: 'text-[var(--color-text-secondary)]' };
+  }
+  if (mode === 'bootloader') {
+    return { label: 'in bootloader', tone: 'text-[var(--color-warning-text-soft)]' };
+  }
+  return null;
+}
+
+/**
+ * True when a CAN flash is about to be attempted on a node that is not
+ * already in its bootloader — flashing over CAN requires Katapult on the
+ * board. Serial candidates deliberately get NO notice: mode=app only says
+ * what is RUNNING (a board with Katapult still enumerates as usb-Klipper_*
+ * while Klipper runs), so "app ⇒ no Katapult" would be false advice.
+ */
+export function flashNeedsKatapultNotice(
+  candidate: { transport?: string; mode?: 'app' | 'bootloader' } | null | undefined,
+): boolean {
+  if (!candidate) {
+    return false;
+  }
+  return candidate.transport === 'can_uuid' && candidate.mode !== 'bootloader';
+}
+
+/**
  * Orders preview responses against mutations (save/build/flash/checkout
  * changes). A preview captures the current epoch when it starts; if any
  * mutation lands before the response arrives, the epoch is bumped and the

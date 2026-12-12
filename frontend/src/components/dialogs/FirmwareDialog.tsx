@@ -26,6 +26,8 @@ import {
   fieldAssignments,
   fieldRecord,
   flashMethodRecord,
+  flashModeChip,
+  flashNeedsKatapultNotice,
   flashOutcomeLabel,
   formatBytes,
   formatModified,
@@ -75,6 +77,7 @@ interface FlashConfirmState {
   method: string;
   methodLabel: string;
   methodDescription: string;
+  katapultNotice: boolean;
 }
 
 type DialogStatus = 'idle' | 'loading' | 'previewing' | 'saving' | 'building' | 'flashing';
@@ -463,10 +466,24 @@ function FlashDeviceField({
               }}
               className={`block w-full px-3 py-2 text-left transition-colors hover:bg-[var(--color-bg-primary)] ${value === candidate.value ? 'bg-[var(--color-bg-primary)]/70' : ''}`}
             >
-              <p className="truncate text-xs font-mono text-[var(--color-text-primary)]">{candidate.value}</p>
-              {candidate.label !== candidate.value && (
-                <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{candidate.label}</p>
-              )}
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-mono text-[var(--color-text-primary)]">{candidate.value}</p>
+                  {candidate.label !== candidate.value && (
+                    <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{candidate.label}</p>
+                  )}
+                </div>
+                {(() => {
+                  const chip = flashModeChip(candidate);
+                  return chip ? (
+                    <span
+                      className={`shrink-0 rounded-full border border-[var(--color-bg-tertiary)] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] ${chip.tone}`}
+                    >
+                      {chip.label}
+                    </span>
+                  ) : null;
+                })()}
+              </div>
             </button>
           ))}
         </div>
@@ -898,12 +915,17 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
     }
 
     const resolvedDevice = panel.flashDevice.trim() || selectedMethodState.default_device || 'the auto-detected device';
+    const confirmCandidate = mergeDeviceCandidates(
+      panel.flashState?.flash_device_candidates || [],
+      panel.scannedDeviceCandidates,
+    ).find((candidate) => candidate.value === resolvedDevice);
     setFlashConfirm({
       target,
       device: resolvedDevice,
       method: selectedMethod,
       methodLabel: selectedMethodState.label,
       methodDescription: selectedMethodState.description,
+      katapultNotice: flashNeedsKatapultNotice(confirmCandidate),
     });
   }
 
@@ -2191,6 +2213,13 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
                 <p className="mt-1 text-sm font-medium text-[var(--color-text-primary)]">{flashConfirmView.methodLabel}</p>
                 <p className="mt-1 text-xs text-[var(--color-text-secondary)]">{flashConfirmView.methodDescription}</p>
               </div>
+              {flashConfirmView.katapultNotice && (
+                <div className="rounded-xl border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 p-3">
+                  <p className="text-xs text-[var(--color-warning-text)]">
+                    Flashing over CAN requires the Katapult bootloader on the board; if it isn&apos;t installed the job will fail with a recovery hint.
+                  </p>
+                </div>
+              )}
               <div className="rounded-xl border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 p-3">
                 <p className="text-xs text-[var(--color-warning-text)]">
                   Klipper will be stopped during the flash and restarted afterward (when the service is running).

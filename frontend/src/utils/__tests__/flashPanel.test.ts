@@ -7,6 +7,8 @@ import {
   buildPanelAssignments,
   fieldRecord,
   flashMethodRecord,
+  flashModeChip,
+  flashNeedsKatapultNotice,
   flashOutcomeLabel,
   formatBytes,
   inferFlashMethodForDevice,
@@ -378,3 +380,40 @@ describe('flashOutcomeLabel', () => {
     expect(flashOutcomeLabel('previewing', null)).toBe('idle');
   });
 });
+
+describe('flashModeChip', () => {
+  it('maps app and bootloader to labelled chips', () => {
+    expect(flashModeChip(makeDevice('a', { mode: 'app' }))?.label).toBe('running klipper');
+    expect(flashModeChip(makeDevice('a', { mode: 'bootloader' }))?.label).toBe('in bootloader');
+  });
+
+  it('returns null when the mode is unknown', () => {
+    expect(flashModeChip(makeDevice('a'))).toBeNull();
+    expect(flashModeChip(null)).toBeNull();
+    expect(flashModeChip(undefined)).toBeNull();
+  });
+
+  it('uses existing tone tokens, not raw colours', () => {
+    const appChip = flashModeChip(makeDevice('a', { mode: 'app' }));
+    const bootChip = flashModeChip(makeDevice('a', { mode: 'bootloader' }));
+    expect(appChip?.tone).toContain('var(--color-');
+    expect(bootChip?.tone).toContain('var(--color-');
+  });
+});
+
+describe('flashNeedsKatapultNotice', () => {
+  it('notices a CAN node not already in its bootloader', () => {
+    expect(flashNeedsKatapultNotice(makeDevice('aabbccddeeff', { transport: 'can_uuid', mode: 'app' }))).toBe(true);
+    expect(flashNeedsKatapultNotice(makeDevice('aabbccddeeff', { transport: 'can_uuid' }))).toBe(true);
+  });
+
+  it('stays silent for a CAN node already in Katapult', () => {
+    expect(flashNeedsKatapultNotice(makeDevice('aabbccddeeff', { transport: 'can_uuid', mode: 'bootloader' }))).toBe(false);
+  });
+
+  it('never warns for serial candidates — mode=app does not mean "no Katapult"', () => {
+    expect(flashNeedsKatapultNotice(makeDevice('/dev/x', { transport: 'serial', mode: 'app' }))).toBe(false);
+    expect(flashNeedsKatapultNotice(null)).toBe(false);
+  });
+});
+
