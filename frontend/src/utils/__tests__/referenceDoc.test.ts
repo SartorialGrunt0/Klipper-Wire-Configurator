@@ -160,7 +160,7 @@ describe('findSectionHeading', () => {
   // costs nothing: the only corpus flips are those two wrong landings.
   describe('strip-tail shape law', () => {
     const doc = extractHeadings(
-      ['### [display]', '### [led]', '### [stepper]', '### [foo_bar]', '### [foo]'].join('\n'),
+      ['### [display]', '### [led]', '### [stepper]', '### [foo_bar]', '### [foo]', '### [lis2dw]'].join('\n'),
     );
 
     it('never lands an undocumented compound on a longer-word stem', () => {
@@ -178,8 +178,12 @@ describe('findSectionHeading', () => {
       expect(findSectionHeading('foo_longtail', doc)).toBeNull();
     });
 
-    it('digit-stem never invents a match (negative sibling of the extruder2 positive)', () => {
-      expect(findSectionHeading('lis2dw9', doc)).toBeNull();
+    it('digit-stem: a documented family resolves, an undocumented stem stays null', () => {
+      // Positive mirrors the extruder2 case inside this fixture so the
+      // digit-stem link is file-level load-bearing here, not just in the
+      // candidate-chain block.
+      expect(findSectionHeading('lis2dw9', doc)?.id).toBe('lis2dw');
+      expect(findSectionHeading('zzzq9', doc)).toBeNull();
     });
 
     it('slugless names never match a heading whose slug is the fallback', () => {
