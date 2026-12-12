@@ -25,6 +25,7 @@ from services.native_services import (
     save_settings,
     list_uart_devices,
     list_usb_serial_devices,
+    _query_moonraker_print_status,
 )
 
 _SUPPORTED_TARGETS = {"klipper", "katapult"}
@@ -1786,6 +1787,27 @@ def plan_flash_flash_job(
             "flash_device": flash_device or "",
             "flash_method": flash_method or "",
         }
+
+    # Print guard (Cliff's D2 ruling, 2026-12-10): the Pi lives INSIDE the
+    # printer, so no flash method is safe mid-print — including dfu-util or
+    # USB-bootloader flashes (a human is still near moving parts). Deliberately
+    # method-INDEPENDENT, so it runs before the expensive state read.
+    # ``print_state == "unknown"`` is Moonraker answering unreadably, never a
+    # fake "not printing" (PR #48 posture) — it proceeds. Unreachable-by-
+    # network keeps the not-printing fallback. The 1.0 s timeout keeps a
+    # blackholed :7125 from delaying every flash POST.
+    print_status = _query_moonraker_print_status(timeout=1.0)
+    if print_status.get("is_printing"):
+        state_label = print_status.get("print_state") or "active"
+        return immediate(_command_result(
+            normalized_target,
+            False,
+            f"A print is active (state={state_label}) — stop or cancel it before flashing.",
+            "",
+            resolved_path,
+            flash_device,
+            flash_method,
+        ))
 
     state = get_flash_target_state(normalized_target, str(resolved_path))
     if not state["flash_supported"]:

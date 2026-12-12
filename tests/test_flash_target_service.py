@@ -1,6 +1,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
 from services.flash_targets import (  # noqa: E402
@@ -968,3 +970,162 @@ def test_flash_flash_target_runs_cleanup_after_main_commands(monkeypatch, tmp_pa
 
     assert result['success'] is True
     assert ran_cleanup == [['sudo', '-n', 'systemctl', 'start', 'klipper']]
+
+
+# ---------------------------------------------------------------------------
+# Phase 1 — print guard: EVERY flash method is blocked while a print is
+# active (printing or paused). An unreadable print state is NOT a fake
+# "not printing" — it proceeds, honestly.
+# ---------------------------------------------------------------------------
+
+_NOT_PRINTING_STATUS = {
+    'is_printing': False,
+    'print_state': 'standby',
+    'print_filename': None,
+}
+
+
+@pytest.fixture(autouse=True)
+def _stub_moonraker_print_status(monkeypatch):
+    """No test may fire a real Moonraker HTTP call from the plan path.
+
+    tests/conftest.py has no network guard and the print check now runs on
+    EVERY plan call, so an unstubbed module would hit :7125 for real.
+    """
+    monkeypatch.setattr(
+        'services.flash_targets._query_moonraker_print_status',
+        lambda *args, **kwargs: dict(_NOT_PRINTING_STATUS),
+    )
+
+
+def _stub_plan_target(monkeypatch, tmp_path, method=_FLASH_METHOD_MAKE_FLASH, device=''):
+    """Stub checkout + state so plan_flash_flash_job can build a make-flash plan."""
+    checkout = tmp_path / 'klipper'
+    checkout.mkdir()
+    (checkout / '.config').write_text('CONFIG_MACH_STM32=y\n', encoding='utf-8')
+
+    state_calls = []
+
+    def fake_state(target, path):
+        state_calls.append(path)
+        return {
+            'flash_supported': True,
+            'flash_reason': None,
+            'flash_method_candidates': [{
+                'value': method,
+                'label': method,
+                'supported': True,
+                'device_required': bool(device),
+                'default_device': device,
+            }],
+            'flash_device_candidates': [],
+            'default_flash_method': method,
+            'default_flash_device': device,
+        }
+
+    monkeypatch.setattr(flash_targets, 'resolve_flash_target_checkout',
+                        lambda target, path=None, **kw: (checkout, None))
+    monkeypatch.setattr(flash_targets, 'get_flash_target_state', fake_state)
+    monkeypatch.setattr(flash_targets, 'klipper_service_stop_command', lambda: None)
+    return checkout, state_calls
+
+
+def test_plan_blocks_every_flash_while_printing(monkeypatch, tmp_path):
+    checkout, state_calls = _stub_plan_target(monkeypatch, tmp_path)
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': True, 'print_state': 'printing',
+                                         'print_filename': 'part.gcode'})
+
+    planned = plan_flash_flash_job('klipper', str(checkout))
+
+    assert planned['immediate'] is True
+    assert planned['result']['success'] is False
+    assert 'print is active' in planned['result']['error'].lower()
+    assert 'printing' in planned['result']['error']
+    # The guard bails before the expensive Kconfig state read.
+    assert state_calls == []
+
+
+def test_plan_blocks_every_flash_while_paused(monkeypatch, tmp_path):
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path)
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': True, 'print_state': 'paused',
+                                         'print_filename': 'part.gcode'})
+
+    planned = plan_flash_flash_job('klipper', str(checkout))
+
+    assert planned['immediate'] is True
+    assert planned['result']['success'] is False
+    assert 'paused' in planned['result']['error']
+
+
+def test_plan_blocks_printing_even_for_dfu_util(monkeypatch, tmp_path):
+    """D2: no bench carve-out — the Pi is inside the printer, so DFU while
+    printing is blocked too."""
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path,
+                                    method=_FLASH_METHOD_DFU_UTIL, device='0483:df11')
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': True, 'print_state': 'printing',
+                                         'print_filename': None})
+
+    planned = plan_flash_flash_job('klipper', str(checkout), '0483:df11', _FLASH_METHOD_DFU_UTIL)
+
+    assert planned['immediate'] is True
+    assert planned['result']['success'] is False
+
+
+def test_plan_proceeds_when_print_state_is_unknown(monkeypatch, tmp_path):
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path)
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': False, 'print_state': 'unknown',
+                                         'print_filename': None})
+
+    planned = plan_flash_flash_job('klipper', str(checkout))
+
+    assert planned['immediate'] is False
+    assert planned['commands'][0][0] == 'make'
+
+
+def test_plan_proceeds_when_moonraker_unreachable(monkeypatch, tmp_path):
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path)
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': False, 'print_state': None,
+                                         'print_filename': None})
+
+    planned = plan_flash_flash_job('klipper', str(checkout))
+
+    assert planned['immediate'] is False
+
+
+def test_plan_print_query_uses_short_timeout(monkeypatch, tmp_path):
+    """A blackholed :7125 must not add seconds to every flash POST."""
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path)
+    seen = {}
+
+    def fake_query(*args, **kwargs):
+        seen.update(kwargs)
+        return dict(_NOT_PRINTING_STATUS)
+
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status', fake_query)
+
+    plan_flash_flash_job('klipper', str(checkout))
+
+    assert seen.get('timeout') == 1.0
+
+
+def test_sync_flash_blocks_while_printing_without_running_commands(monkeypatch, tmp_path):
+    """The legacy sync twin shares the planner — it must block identically and
+    never reach the command executor."""
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path)
+    ran = []
+    monkeypatch.setattr(flash_targets, '_run_commands',
+                        lambda *a, **k: ran.append(a) or {'success': True, 'log': ''})
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': True, 'print_state': 'printing',
+                                         'print_filename': None})
+
+    result = flash_flash_target('klipper', str(checkout))
+
+    assert result['success'] is False
+    assert 'print is active' in result['error'].lower()
+    assert ran == []
