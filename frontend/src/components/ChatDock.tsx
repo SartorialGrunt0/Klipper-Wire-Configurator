@@ -15,6 +15,7 @@
  */
 import { useEffect, useRef } from 'react';
 import { useDialogMotion } from '../hooks/useDialogMotion';
+import { shouldPublishDockHost } from '../utils/dialogMotion';
 import { MOTION } from '../utils/motion';
 
 export interface ChatDockProps {
@@ -50,9 +51,10 @@ function ChatDock({ collapsed, configured, onRegisterHost }: ChatDockProps) {
   // ref, never re-run, and leave `dockHost` null forever — the dock renders
   // as a blank empty column until something remounts it (2026-12-11).
   // Including `motion.mounted` makes the effect re-run on the very commit
-  // that attaches the real node.
+  // that attaches the real node. The law itself is the pure predicate
+  // shouldPublishDockHost (utils/dialogMotion.ts), pinned by its test table.
   useEffect(() => {
-    onRegisterHost(showPanel && motion.mounted ? hostRef.current : null);
+    onRegisterHost(shouldPublishDockHost(showPanel, motion.mounted) ? hostRef.current : null);
     return () => onRegisterHost(null);
   }, [onRegisterHost, showPanel, motion.mounted]);
 
