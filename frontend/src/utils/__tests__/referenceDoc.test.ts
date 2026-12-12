@@ -151,4 +151,39 @@ describe('findSectionHeading', () => {
       expect(findSectionHeading('totally_bogus_thing', doc)).toBeNull();
     });
   });
+
+  // Review round 3 (2026-12-11): stripping is for INSTANCE shapes. A long
+  // trailing WORD strip crosses into another module — 'display_status' →
+  // [display] and 'led_effect' → [led] were wrong landings, not fallbacks.
+  // A stripped tail must look like an instance suffix (≤2 chars like '_x'/
+  // '_z1', or purely numeric); measured against both shipped docsets this
+  // costs nothing: the only corpus flips are those two wrong landings.
+  describe('strip-tail shape law', () => {
+    const doc = extractHeadings(
+      ['### [display]', '### [led]', '### [stepper]', '### [foo_bar]', '### [foo]'].join('\n'),
+    );
+
+    it('never lands an undocumented compound on a longer-word stem', () => {
+      expect(findSectionHeading('display_status', doc)).toBeNull();
+      expect(findSectionHeading('led_effect', doc)).toBeNull();
+    });
+
+    it('still strips instance-style tails, and never a long-tail root', () => {
+      expect(findSectionHeading('stepper_x', doc)?.id).toBe('stepper');
+      // The '_x' tail strips one segment: foo_bar (slug foo-bar) before any
+      // thought of the root.
+      expect(findSectionHeading('foo_bar_x', doc)?.id).toBe('foo-bar');
+      // [foo] IS documented, but the long 'longtail' tail marks a different
+      // module — the display_status -> [display] shape: honest null.
+      expect(findSectionHeading('foo_longtail', doc)).toBeNull();
+    });
+
+    it('digit-stem never invents a match (negative sibling of the extruder2 positive)', () => {
+      expect(findSectionHeading('lis2dw9', doc)).toBeNull();
+    });
+
+    it('slugless names never match a heading whose slug is the fallback', () => {
+      expect(findSectionHeading('__', extractHeadings('# section'))).toBeNull();
+    });
+  });
 });

@@ -57,11 +57,13 @@ export function extractHeadings(markdown: string): ReferenceHeading[] {
 /**
  * Candidate slugs for a config section name, most specific first: the full
  * name; its first word (template-object form — 'tmc2209 stepper_x' →
- * 'tmc2209'); then trailing `_segments` stripped one at a time
- * ('stepper_x' → 'stepper', 'stepper_z1' → 'stepper_z' → 'stepper').
- * Klipper's Config_Reference documents types and only some instances
- * (`### [stepper]` covers the axes; `### [tmc2209]` every driver block),
- * so an exact heading miss must try its type's heading before giving up.
+ * 'tmc2209'); then trailing `_segments` stripped one at a time — but ONLY
+ * instance-shape tails: a strip removes one trailing segment of <=2 chars
+ * or digits ('stepper_x' → 'stepper', 'extruder2' → 'extruder'). Klipper's
+ * Config_Reference documents types and only some instances (`### [stepper]`
+ * covers the axes; `### [tmc2209]` every driver block), so an exact heading
+ * miss must try its type's heading before giving up — but a long WORD tail
+ * marks a different module, and an honest null beats a wrong landing.
  */
 function candidateSlugs(sectionName: string): string[] {
   const out: string[] = [];
@@ -86,7 +88,16 @@ function candidateSlugs(sectionName: string): string[] {
   }
   for (const v of variants) {
     const parts = v.split('_');
-    for (let i = parts.length - 1; i > 0; i -= 1) add(parts.slice(0, i).join('_'));
+    for (let i = parts.length - 1; i > 0; i -= 1) {
+      // Instance-shape guard: the stripped tail must itself be one short
+      // segment (<=2 chars, e.g. '_x'/'_z1') or purely numeric — an
+      // instance suffix. A longer WORD tail crosses into a different
+      // module: 'display_status' → [display] and 'led_effect' → [led]
+      // were wrong landings, not fallbacks (review round 3, 2026-12-11).
+      const tail = parts.slice(i).join('_');
+      if (tail.length > 2 && !/^\d+$/.test(tail)) continue;
+      add(parts.slice(0, i).join('_'));
+    }
   }
   return out;
 }
