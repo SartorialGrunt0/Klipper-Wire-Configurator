@@ -10,7 +10,11 @@ from services.flash_targets import (  # noqa: E402
     _FLASH_METHOD_FLASHTOOL,
     _FLASH_METHOD_MAKE_FLASH,
     _is_dfu_util_success,
+    _katapult_can_flash_device_candidates,
+    _parse_dfu_util_flash_candidates,
+    _parse_lsusb_flash_candidates,
     _resolve_dfu_util_flash_command,
+    _serial_device_mode,
     _truncate_help,
     delete_flash_target_artifact,
     get_flash_field_help,
@@ -142,6 +146,7 @@ def test_get_flash_target_state_keeps_dynamic_serial_candidates_in_scan_results(
             'value': '/dev/serial/by-id/usb-Klipper_atmega32u4-if00',
             'label': 'USB serial: usb-Klipper_atmega32u4-if00 (/dev/ttyACM0)',
             'transport': 'serial',
+            'mode': 'app',
         },
         {
             'value': '/dev/ttyS0',
@@ -250,6 +255,7 @@ def test_get_flash_target_state_keeps_dynamic_can_candidates_in_scan_results(mon
             'label': 'CAN UUID: aabbccddeeff (can0, Katapult)',
             'transport': 'can_uuid',
             'interface': 'can0',
+            'mode': 'bootloader',
         }],
     )
 
@@ -273,6 +279,7 @@ def test_get_flash_target_state_keeps_dynamic_can_candidates_in_scan_results(mon
                 'label': 'CAN UUID: aabbccddeeff (can0, Katapult)',
                 'transport': 'can_uuid',
                 'interface': 'can0',
+                'mode': 'bootloader',
             },
         ],
         'error': None,
@@ -1129,3 +1136,103 @@ def test_sync_flash_blocks_while_printing_without_running_commands(monkeypatch, 
     assert result['success'] is False
     assert 'print is active' in result['error'].lower()
     assert ran == []
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 — device `mode` on scan candidates (display-only).
+#
+# mode is set where candidate dicts are BUILT (parsers), never in the
+# filters. Unknown means the key is ABSENT — no literal "unknown" string.
+# ---------------------------------------------------------------------------
+
+def test_serial_device_mode_classifies_by_id_manufacturer():
+    assert _serial_device_mode('/dev/serial/by-id/usb-Klipper_stm32f042x6-if00') == 'app'
+    assert _serial_device_mode('/dev/serial/by-id/usb-katapult_stm32f042x6-if00') == 'bootloader'
+    assert _serial_device_mode('/dev/serial/by-id/usb-canboot_stm32f042x6-if00') == 'bootloader'
+    assert _serial_device_mode('/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0') is None
+    assert _serial_device_mode('/dev/ttyS0') is None
+    assert _serial_device_mode('') is None
+
+
+def test_serial_candidates_carry_mode_from_by_id_name(monkeypatch):
+    monkeypatch.setattr(
+        'services.flash_targets.list_usb_serial_devices',
+        lambda: [
+            {'path': '/dev/ttyACM0', 'by_id': '/dev/serial/by-id/usb-Klipper_rp2040_ABC-if00', 'description': ''},
+            {'path': '/dev/ttyACM1', 'by_id': '/dev/serial/by-id/usb-katapult_stm32f042x6-if00', 'description': ''},
+        ],
+    )
+    monkeypatch.setattr('services.flash_targets.list_uart_devices', lambda: [])
+
+    candidates = flash_targets._serial_flash_device_candidates()
+
+    assert [c.get('mode') for c in candidates] == ['app', 'bootloader']
+
+
+def test_dfu_util_parser_marks_bootloader_mode():
+    output = 'Found DFU: [0483:df11] ver=2200, devnum=8, cfg=1, intf=0, path="1-1", alt=0, name="@Internal Flash", serial="ABC"'
+
+    candidates = _parse_dfu_util_flash_candidates(output)
+
+    assert len(candidates) == 1
+    assert candidates[0]['value'] == '0483:df11'
+    assert candidates[0]['mode'] == 'bootloader'
+
+
+def test_lsusb_parser_marks_bootloader_mode():
+    output = (
+        'Bus 001 Device 005: ID 2e8a:0003 Raspberry Pi RP2 Boot\n'
+        'Bus 001 Device 006: ID 0483:df11 STMicroelectronics STM Device in DFU Mode\n'
+    )
+
+    candidates = _parse_lsusb_flash_candidates(output)
+
+    assert {c['value'] for c in candidates} == {'2e8a:0003', '0483:df11'}
+    assert all(c['mode'] == 'bootloader' for c in candidates)
+
+
+def test_can_parser_mode_from_application_string(monkeypatch, tmp_path):
+    script = tmp_path / 'flashtool.py'
+    script.write_text('#!/usr/bin/env python3\n', encoding='utf-8')
+    monkeypatch.setattr(
+        'services.flash_targets._run_optional_text_command',
+        lambda command, timeout=5: (
+            'Detected UUID: aabbccddeeff, Application: Klipper\n'
+            'Detected UUID: 112233445566, Application: Katapult\n'
+            'Detected UUID: 665544332211, Application: Unknown\n'
+        ),
+    )
+
+    candidates = _katapult_can_flash_device_candidates(script)
+
+    modes = {c['value']: c.get('mode') for c in candidates}
+    assert modes == {
+        'aabbccddeeff': 'app',
+        '112233445566': 'bootloader',
+        '665544332211': None,  # key absent for unknown
+    }
+    assert 'mode' not in next(c for c in candidates if c['value'] == '665544332211')
+
+
+def test_scan_forwards_mode_from_dynamic_candidates(monkeypatch, tmp_path):
+    """The rebuild sites must forward `mode` or the parsers' work is dropped."""
+    monkeypatch.setattr(
+        'services.flash_targets.resolve_flash_target_checkout',
+        lambda target, checkout_path=None, **kw: (tmp_path, None),
+    )
+    monkeypatch.setattr(
+        'services.flash_targets._load_target_kconfig_state',
+        lambda target, checkout_path: (object(), _FakeKconf(MACH_STM32='y'), tmp_path / '.config'),
+    )
+    monkeypatch.setattr('services.flash_targets._serialize_kconfig_fields', lambda kconfiglib, kconf, help_limit=0: [])
+    monkeypatch.setattr(
+        'services.flash_targets._dfu_flash_device_candidates',
+        lambda: [{'value': '0483:df11', 'label': 'DFU device: 0483:df11', 'transport': 'usb_id', 'mode': 'bootloader'}],
+    )
+    monkeypatch.setattr('services.flash_targets._rp2040_usb_flash_device_candidates', lambda: [])
+    monkeypatch.setattr('services.flash_targets.list_usb_serial_devices', lambda: [])
+    monkeypatch.setattr('services.flash_targets.list_uart_devices', lambda: [])
+
+    result = scan_flash_target_devices('katapult', str(tmp_path), force_refresh=True)
+
+    assert result['candidates'][0]['mode'] == 'bootloader'

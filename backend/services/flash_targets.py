@@ -622,6 +622,7 @@ def _append_flash_device_candidate(
     transport: str | None = None,
     interface: str | None = None,
     preferred_flash_method: str | None = None,
+    mode: str | None = None,
 ) -> None:
     normalized_value = value.strip()
     if not normalized_value or normalized_value in seen_values:
@@ -637,6 +638,8 @@ def _append_flash_device_candidate(
         candidate["interface"] = interface.strip()
     if preferred_flash_method:
         candidate["preferred_flash_method"] = preferred_flash_method
+    if mode:
+        candidate["mode"] = mode
     candidates.append(candidate)
 
 
@@ -663,6 +666,38 @@ def _is_usb_id(value: str) -> bool:
     return _USB_ID_RE.fullmatch(value.strip()) is not None
 
 
+def _serial_device_mode(device_value: str) -> str | None:
+    """Classify a serial device by the USB manufacturer in its by-id name.
+
+    Klipper's USB CDC advertises "Klipper"; Katapult/canboot advertise
+    "katapult"/"canboot" (klipper/klipper src/generic/usb_cdc.c:141 vs
+    katapult src/generic/usb_cdc.c:136). This says which application the
+    board is RUNNING right now — NOT whether a bootloader is installed:
+    a board with Katapult flashes still enumerates as usb-Klipper_* while
+    Klipper runs. Display/advisory only (D6); unknown → None (key absent).
+    """
+    name = Path(str(device_value or "").strip()).name.lower()
+    if name.startswith("usb-klipper_"):
+        return "app"
+    if name.startswith("usb-katapult_") or name.startswith("usb-canboot_"):
+        return "bootloader"
+    return None
+
+
+def _can_application_mode(application: str | None) -> str | None:
+    """Map flashtool -q's Application field to a display mode.
+
+    Upstream only ever prints Klipper, Katapult or Unknown; anything else
+    (incl. Unknown / a failed query) omits the key.
+    """
+    normalized = (application or "").strip().lower()
+    if normalized == "klipper":
+        return "app"
+    if normalized == "katapult":
+        return "bootloader"
+    return None
+
+
 def _serial_flash_device_candidates() -> list[dict[str, str]]:
     candidates: list[dict[str, str]] = []
     seen_values: set[str] = set()
@@ -684,6 +719,7 @@ def _serial_flash_device_candidates() -> list[dict[str, str]]:
             label,
             transport="serial",
             preferred_flash_method=_FLASH_METHOD_FLASHTOOL,
+            mode=_serial_device_mode(device_value),
         )
 
     for device in list_uart_devices():
@@ -747,6 +783,7 @@ def _parse_dfu_util_flash_candidates(output: str) -> list[dict[str, str]]:
             label,
             transport="usb_id",
             preferred_flash_method=_FLASH_METHOD_DFU_UTIL,
+            mode="bootloader",
         )
     return candidates
 
@@ -785,6 +822,7 @@ def _parse_lsusb_flash_candidates(output: str) -> list[dict[str, str]]:
             label,
             transport="usb_id",
             preferred_flash_method=_FLASH_METHOD_MAKE_FLASH if is_rp2040_boot else _FLASH_METHOD_DFU_UTIL,
+            mode="bootloader",
         )
     return candidates
 
@@ -857,6 +895,7 @@ def _katapult_can_flash_device_candidates(script_path: Path, interface: str = "c
             transport="can_uuid",
             interface=interface,
             preferred_flash_method=_FLASH_METHOD_FLASHTOOL,
+            mode=_can_application_mode(application),
         )
     return candidates
 
@@ -1394,6 +1433,7 @@ def scan_flash_target_devices(
                 candidate["value"], candidate["label"],
                 transport=candidate.get("transport") or "usb_id",
                 interface=candidate.get("interface"),
+                mode=candidate.get("mode"),
             )
 
     # STM32 DFU devices (dfu-util -l or lsusb, fast). Same reasoning: both
@@ -1404,6 +1444,7 @@ def scan_flash_target_devices(
             candidate["value"], candidate["label"],
             transport=candidate.get("transport") or "usb_id",
             interface=candidate.get("interface"),
+            mode=candidate.get("mode"),
         )
 
     # Katapult CAN bus UUIDs (flashtool.py -q, potentially slow)
@@ -1415,6 +1456,7 @@ def scan_flash_target_devices(
                 transport=candidate.get("transport") or "can_uuid",
                 interface=candidate.get("interface") or "can0",
                 preferred_flash_method=candidate.get("preferred_flash_method"),
+                mode=candidate.get("mode"),
             )
 
     # Serial / UART devices (fast filesystem scan)
@@ -1425,6 +1467,7 @@ def scan_flash_target_devices(
                 candidate["value"], candidate["label"],
                 transport=candidate.get("transport") or "serial",
                 interface=candidate.get("interface"),
+                mode=candidate.get("mode"),
             )
 
     _DEVICE_SCAN_CACHE[cache_key] = {"candidates": candidates, "timestamp": now}

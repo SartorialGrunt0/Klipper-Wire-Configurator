@@ -561,6 +561,8 @@ export interface NativeFlashDeviceCandidate {
   transport?: 'serial' | 'usb_id' | 'can_uuid' | 'mass_storage';
   interface?: string;
   preferred_flash_method?: string;
+  /** Which application the board is running right now (display-only). */
+  mode?: 'app' | 'bootloader';
 }
 
 export interface NativeFlashProfileAssignment {
