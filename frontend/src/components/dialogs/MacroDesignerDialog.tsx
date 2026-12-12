@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useConfigStore } from '../../stores/configStore';
 import { useGraphStore } from '../../stores/graphStore';
+import { useViewportClamp } from '../../hooks/useViewportClamp';
 import { createDefaultDraft, useMacroDesignerStore } from '../../stores/macroDesignerStore';
 import * as api from '../../services/api';
 import type { ConfigFile } from '../../types/config';
@@ -367,6 +368,13 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
   const [zMoveIndicator, setZMoveIndicator] = useState<'up' | 'down' | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [canvasContextMenu, setCanvasContextMenu] = useState<CanvasContextMenuState | null>(null);
+  // Short-viewport law: both menus anchor at the raw cursor position, so a
+  // right-click near any edge clips rows off-screen. Clamp both axes; the
+  // kl-menu ceiling carries the height floor.
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const canvasContextMenuRef = useRef<HTMLDivElement | null>(null);
+  useViewportClamp(contextMenuRef, Boolean(contextMenu));
+  useViewportClamp(canvasContextMenuRef, Boolean(canvasContextMenu));
   const [dragState, setDragState] = useState<DragState | null>(null);
   const [toolheadDragPos, setToolheadDragPos] = useState<ToolheadPosition | null>(null);
   const [lastMovementTrace, setLastMovementTrace] = useState<MovementTrace | null>(null);
@@ -2863,7 +2871,8 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
 
         {canvasContextMenu && (
           <div
-            className="fixed z-[65] min-w-[180px] rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] py-1 shadow-xl"
+            ref={canvasContextMenuRef}
+            className="kl-menu fixed z-[65] min-w-[180px] rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] py-1 shadow-xl"
             style={{ left: canvasContextMenu.x, top: canvasContextMenu.y }}
             onClick={(event) => event.stopPropagation()}
           >
@@ -2934,7 +2943,8 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
         {/* Context menu */}
         {contextMenu && (
           <div
-            className="fixed z-[60] min-w-[140px] rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] py-1 shadow-xl"
+            ref={contextMenuRef}
+            className="kl-menu fixed z-[60] min-w-[140px] rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] py-1 shadow-xl"
             style={{ left: contextMenu.x, top: contextMenu.y }}
             onClick={(e) => e.stopPropagation()}
           >

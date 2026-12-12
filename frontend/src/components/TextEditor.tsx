@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useRef, useEffect, useLayoutEffect } from 'react';
+import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { useConfigStore } from '../stores/configStore';
 import { useGraphStore } from '../stores/graphStore';
 import { useVisibility } from '../stores/validationSettingsStore';
@@ -75,6 +75,7 @@ import type { ExampleConfig, ConfigFile, ConfigSection, ValidationError } from '
 import Modal from './Modal';
 import { CategoryChip } from './CategoryChip';
 import { useDialogMotion } from '../hooks/useDialogMotion';
+import { useViewportClamp } from '../hooks/useViewportClamp';
 import { MOTION } from '../utils/motion';
 
 interface SearchResult {
@@ -306,19 +307,11 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; file: string } | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const contextMenuMotion = useDialogMotion(Boolean(contextMenu), { enterMs: MOTION.menuMs });
-  // Short-viewport law: the menu anchors at the cursor, and a fixed popover
-  // contributes no page scroll — anything past the bottom edge is unreachable.
-  // Measure post-layout instead of assuming an item count (that assumption is
-  // the bug class). No dep array: React rewrites the inline `top` on every
-  // commit, so the clamp is re-applied after each render, not just on open.
-  useLayoutEffect(() => {
-    const el = contextMenuRef.current;
-    if (!el || !contextMenu) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.bottom > window.innerHeight - 8) {
-      el.style.top = `${Math.max(8, window.innerHeight - 8 - rect.height)}px`;
-    }
-  });
+  // Short-viewport law: the menu anchors at the raw cursor position, and a
+  // fixed popover contributes no page scroll — anything past an edge is
+  // unreachable. Both axes: a right-edge right-click clipped the Delete row
+  // horizontally (measured in the round-4 review) until the x-clamp landed.
+  useViewportClamp(contextMenuRef, Boolean(contextMenu));
   const [confirmDelete, setConfirmDelete] = useState<{ file: string } | null>(null);
   const confirmDeleteMotion = useDialogMotion(Boolean(confirmDelete));
   const [renameDialog, setRenameDialog] = useState<{ file: string; value: string } | null>(null);
