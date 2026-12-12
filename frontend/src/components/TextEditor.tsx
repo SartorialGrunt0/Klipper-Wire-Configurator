@@ -11,6 +11,9 @@ import { resolveIssueLine } from '../utils/issueLine';
 import { ISSUE_MARKER } from '../utils/issueMarker';
 import { filterFindings } from '../utils/validationVisibility';
 import { indentCaret, indentSelection, outdentSelection, insertNewlineWithIndent } from '../utils/textIndent';
+import { toggleComment } from '../utils/editorComment';
+import { matchPairKey, pairActionAt, pairKeyDecision } from '../utils/editorPairs';
+import { captureViewport, restoreOffset, type ViewMemory } from '../utils/viewMemory';
 import { autoScrollDelta } from '../utils/editorAutoScroll';
 import { buildHighlightedHtml, escapeHtml } from '../utils/editorHighlight';
 import { lineSeverities, worstSeverity, type IssueSeverity } from '../utils/issueSummary';
@@ -26,7 +29,7 @@ import {
 } from '../utils/configCompletion';
 import { caretLineColumn, measureCaretRect } from '../utils/caretGeometry';
 import { useGcodeCommandStore } from '../stores/gcodeCommandStore';
-import { sectionAtLine } from '../utils/configOutline';
+import { headerNameAtLine, sectionAtLine } from '../utils/configOutline';
 import EditorIssueStrip from './EditorIssueStrip';
 import ConfigTree from './ConfigTree';
 import ChatDock from './ChatDock';
@@ -59,7 +62,7 @@ import {
 } from '../services/reviewEngine';
 import { useChangeSetStore } from '../stores/changeSetStore';
 import { useUiStore } from '../stores/uiStore';
-import { matchEditorShortcut } from '../utils/editorShortcuts';
+import { matchCommentToggle, matchEditorShortcut } from '../utils/editorShortcuts';
 import { useAiStore } from '../stores/aiStore';
 import { chatStatusActive, chatStatusButtonClass, chatStatusTitle } from '../utils/chatStatusDisplay';
 import { useChatReferenceStore } from '../stores/chatReferenceStore';
@@ -72,6 +75,7 @@ import type { ExampleConfig, ConfigFile, ConfigSection, ValidationError } from '
 import Modal from './Modal';
 import { CategoryChip } from './CategoryChip';
 import { useDialogMotion } from '../hooks/useDialogMotion';
+import { useViewportClamp } from '../hooks/useViewportClamp';
 import { MOTION } from '../utils/motion';
 
 interface SearchResult {
@@ -84,6 +88,12 @@ interface SearchResult {
 
 /** A pasted line is not something to complete. */
 const MAX_COMPLETION_LINE = 200;
+
+/** How long the pointer must rest on a section header before the docs hover
+ *  card pops (300ms kills fly-through popups while staying snappy for
+ *  deliberate hovers). */
+const HOVER_SHOW_DELAY_MS = 300;
+
 
 function TextEditor({ isActive = true }: { isActive?: boolean }) {
   const {
@@ -262,6 +272,28 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
   const [issueStripCollapsed, setIssueStripCollapsed] = useState(() => readIssueStripCollapsed());
   const [showReferenceViewer, setShowReferenceViewer] = useState(false);
   const referenceViewerMotion = useDialogMotion(showReferenceViewer);
+  // ── docs hover card (G1) ────────────────────────────────────────────────
+  /** Section under the pointer + the trigger point (viewport px). */
+  const [hoverDoc, setHoverDoc] = useState<{ name: string; x: number; y: number } | null>(null);
+  /** Deep-link target for ConfigReferenceDialog. Cleared on close — the
+   *  toolbar path opens target-less and must not inherit the last hover. */
+  const [referenceSection, setReferenceSection] = useState<string | null>(null);
+  const hoverRafRef = useRef(0);
+  const hoverClearRef = useRef(0);
+  /** Show-delay timer (HOVER_SHOW_DELAY_MS below), the hoverDoc ref mirror
+   *  (mousemove decides from it, never from state that may be stale inside
+   *  the rAF closure), and the section name currently armed to show. */
+  const hoverShowRef = useRef(0);
+  const hoverDocRef = useRef<{ name: string; x: number; y: number } | null>(null);
+  const pendingHoverNameRef = useRef<string | null>(null);
+  const clearHoverCard = () => {
+    cancelAnimationFrame(hoverRafRef.current); // a queued move must not resurrect the card (review B4)
+    window.clearTimeout(hoverShowRef.current);
+    window.clearTimeout(hoverClearRef.current);
+    pendingHoverNameRef.current = null;
+    hoverDocRef.current = null;
+    setHoverDoc(null);
+  };
   const [searchQuery, setSearchQuery] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lineNumbersRef = useRef<HTMLDivElement>(null);
@@ -273,7 +305,13 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
 
   // File management state
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; file: string } | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const contextMenuMotion = useDialogMotion(Boolean(contextMenu), { enterMs: MOTION.menuMs });
+  // Short-viewport law: the menu anchors at the raw cursor position, and a
+  // fixed popover contributes no page scroll — anything past an edge is
+  // unreachable. Both axes: a right-edge right-click clipped the Delete row
+  // horizontally (measured in the round-4 review) until the x-clamp landed.
+  useViewportClamp(contextMenuRef, Boolean(contextMenu));
   const [confirmDelete, setConfirmDelete] = useState<{ file: string } | null>(null);
   const confirmDeleteMotion = useDialogMotion(Boolean(confirmDelete));
   const [renameDialog, setRenameDialog] = useState<{ file: string; value: string } | null>(null);
@@ -619,6 +657,82 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     [reviewDisplay],
   );
 
+  // Display-space lines for the hover hit-test — the textarea's value
+  // expression itself, memoized: splitting el.value per rAF would allocate a
+  // 700-element array per frame while the pointer moves (round-2 m7).
+  const displayLines = useMemo(
+    () => (ghostsShowing ? reviewDisplay.display : editText).split('\n'),
+    [ghostsShowing, reviewDisplay, editText],
+  );
+
+  // G1 hover card: estimate the line under the pointer from computed metrics
+  // and regex-match it as a section header. The estimate can only ever MISS
+  // the card (fractional-zoom drift) — never show a wrong one — and the card
+  // sits at the trigger point, so there is no placement math.
+  const handleEditorMouseMove = (e: React.MouseEvent<HTMLTextAreaElement>) => {
+    if (e.buttons !== 0) return; // drag-selection: no card mid-drag
+    const el = e.currentTarget;
+    const { clientX, clientY } = e;
+    cancelAnimationFrame(hoverRafRef.current);
+    hoverRafRef.current = requestAnimationFrame(() => {
+      if (completionListOpen) { clearHoverCard(); return; }
+      const rect = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      const lineHeight = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.625; // leading-relaxed
+      const padTop = parseFloat(cs.paddingTop) || 0;
+      const lineIdx = Math.floor((clientY - rect.top + el.scrollTop - padTop) / lineHeight);
+      const line = displayLines[lineIdx];
+      const name = line !== undefined ? headerNameAtLine(line) : null;
+      if (name) {
+        window.clearTimeout(hoverClearRef.current); // grace: traveling to the card crosses plain lines
+        if (hoverDocRef.current) {
+          // A card is already showing: swap SECTIONS immediately (the user is
+          // already engaged with the card — the delay guards first APPEARANCE
+          // only). Same name = no churn: coordinates freeze at the trigger
+          // point, so sitting on a header does not re-render per frame.
+          window.clearTimeout(hoverShowRef.current);
+          pendingHoverNameRef.current = null;
+          if (hoverDocRef.current.name !== name) {
+            hoverDocRef.current = { name, x: clientX, y: clientY };
+            setHoverDoc(hoverDocRef.current);
+          }
+        } else if (pendingHoverNameRef.current !== name) {
+          // Nothing showing: arm the show-delay once per section NAME —
+          // mousemove within the same header does not restart it, so a slow
+          // drag across the line still pops. Leaving the header (else
+          // branch) or any clearHoverCard path cancels the pending pop.
+          pendingHoverNameRef.current = name;
+          const x = clientX;
+          const y = clientY;
+          window.clearTimeout(hoverShowRef.current);
+          hoverShowRef.current = window.setTimeout(() => {
+            pendingHoverNameRef.current = null;
+            hoverDocRef.current = { name, x, y };
+            setHoverDoc(hoverDocRef.current);
+          }, HOVER_SHOW_DELAY_MS);
+        }
+      } else {
+        // Hysteresis: a ~180ms grace before clearing, cancelled by re-entering
+        // a header or by the card's own mouseenter — otherwise the card
+        // flickers out while the pointer travels the 12/16px gap to it.
+        // Also cancels any still-pending show-delay pop.
+        window.clearTimeout(hoverShowRef.current);
+        pendingHoverNameRef.current = null;
+        window.clearTimeout(hoverClearRef.current);
+        hoverClearRef.current = window.setTimeout(() => clearHoverCard(), 180);
+      }
+    });
+  };
+  useEffect(() => () => {
+    cancelAnimationFrame(hoverRafRef.current);
+    window.clearTimeout(hoverClearRef.current);
+    window.clearTimeout(hoverShowRef.current);
+  }, []);
+  // Clear on file switch (round-2 M3): nothing else clears the card when the
+  // pointer leaves the textarea for the file tree — a stale card would
+  // deep-link a section that is not in the file now on screen.
+  useEffect(() => { clearHoverCard(); }, [activeFile]);
+
   // Ghost rows are READ-ONLY (Sir 2026-10-13, Zed/VS Code law): the red
   // pending-deletion preview is fiction — the caret may rest on it (reading,
   // copy), but no browser-native mutation (typing, paste, cut, drop, delete,
@@ -932,6 +1046,10 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
         ? undefined
         : (livePending ? new Set(livePending.removedAnchors.keys()) : undefined),
       ghostRows: ghostsShowing ? ghostDisplayLineSet : undefined,
+      // G3: the gcode context walk blanks these rows (display fiction law) —
+      // a removed frame line must never become an indent stop and flicker
+      // the highlights between review states.
+      ghostDisplayLines: reviewDisplay.ghostDisplayLines,
       // Zero-width pair anchors: one marker per undecided run, at the run's
       // top line (for a pure deletion, the line it would return to — the
       // same line the red mark owns). The floating Keep/Undo pairs measure
@@ -1108,6 +1226,26 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     setCompletion((current) => (sameCompletionTarget(current, result) ? current : result));
   }, [isActive, completionSources, usedParamKeysAt, completionDismissed]);
 
+  // ── G5: per-file caret/scroll memory (session-only, D5) ─────────────
+  // Component lifetime: the editor stays mounted across text/graph toggling,
+  // so the memory survives pane switches; a reload clears it (accepted).
+  // Rename/delete leaves a stale entry — a renamed file simply starts fresh.
+  const viewMemoryRef = useRef(new Map<string, ViewMemory>());
+
+  // Capture on EVERY caret event and scroll WHILE THE FILE IS ON SCREEN: at
+  // that moment the ghosts are still the current file's, so the display→live
+  // conversion is correct by construction. A snapshot effect keyed on
+  // activeFile would read display offsets after the ghosts were already
+  // dropped on the switch render (round-1 blocker).
+  const captureViewMemory = useCallback(() => {
+    const el = textareaRef.current;
+    if (!el || editTextFile !== activeFile) return;
+    viewMemoryRef.current.set(
+      activeFile,
+      captureViewport(el.value, el.selectionStart, el.scrollTop, reviewDisplay.ghostDisplayLines),
+    );
+  }, [activeFile, editTextFile, reviewDisplay]);
+
   /** Caret bookkeeping shared by the textarea's key/click/select handlers. */
   const syncCaret = useCallback((el: HTMLTextAreaElement) => {
     setCaret(displayToLiveOffset(el.value, reviewDisplay.ghostDisplayLines, el.selectionStart));
@@ -1123,7 +1261,8 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     // must know where the user actually is.
     bridgeCaretFromDom(el);
     updateCompletion(el);
-  }, [updateCompletion, bridgeCaretFromDom, reviewDisplay]);
+    captureViewMemory();
+  }, [updateCompletion, bridgeCaretFromDom, reviewDisplay, captureViewMemory]);
 
   // Focus for the current-line tint: an OUTBOUND blur (to a node outside the
   // editor column) dims the line; the state lives beside `caretLine`.
@@ -1312,6 +1451,17 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     const ghostTouched =
       ghostsShowing &&
       editTouchesGhost(el.value, reviewDisplay.ghostDisplayLines, el.selectionStart, el.selectionEnd);
+    if (matchCommentToggle(e)) {
+      e.preventDefault(); // nothing else binds Ctrl/Cmd+/ in-editor
+      if (ghostTouched) return; // ghost rows read-only — refuse, keep focus (Tab law)
+      // The toggle rewrites text under any open completion: dismiss it (the
+      // accept path does the same) instead of leaving a popup that describes
+      // the pre-toggle buffer.
+      setCompletion(null);
+      setCompletionListOpen(false);
+      applyTextEdit(toggleComment(el.value, el.selectionStart, el.selectionEnd));
+      return;
+    }
     if (
       (e.key === 'ArrowRight' || e.key === 'End') &&
       !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey &&
@@ -1370,6 +1520,37 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
         setCompletionDismissed(null);
       }
       return;
+    }
+    // G6: bracket/quote auto-close. The whole disposition table lives in
+    // pairKeyDecision (round-1 A-02): ghost-touched keys refuse UNSWALLOWED
+    // (the native beforeinput veto answers for them), but a skip refused
+    // while other ghosts show must refuse SWALLOWED — the key's native
+    // action is inserting the closer, and unswallowed it doubled a char
+    // (`[]]`) on a live row where no veto exists.
+    if (matchPairKey(e)) {
+      const action = pairActionAt(el.value, el.selectionStart, el.selectionEnd, e.key);
+      if (!action) return; // 'literal': native typing proceeds (selection / not a pair / gated)
+      const decision = pairKeyDecision(action, ghostTouched, ghostsShowing);
+      if (decision !== 'apply') {
+        if (decision === 'refuse-swallowed') e.preventDefault();
+        return; // 'refuse-unswallowed': native veto proceeds; 'refuse-swallowed': key dies
+      }
+      e.preventDefault();
+      if (action.kind === 'insert') {
+        applyTextEdit({ text: action.text, start: action.caret, end: action.caret });
+      } else {
+        el.setSelectionRange(action.caret, action.caret);
+        // Invariant 6 (round-2 M2): a direct DOM caret move must also feed
+        // the bridge and the tint line — display==live here (the skip path
+        // refuses while ghostsShowing), so the offset is its own live
+        // promise. Without this, a ghost forming/dissolving between keydown
+        // and keyup makes the re-place effect re-apply the PREVIOUS bridge
+        // and yank the caret back. Same shape as syncCaret.
+        caretBridgeRef.current = [action.caret, action.caret];
+        setCaret(action.caret); // caret contract: setSelectionRange fires no select
+        setCaretLine(caretLineColumn(el.value, action.caret).lineIndex + 1);
+      }
+      return; // pair keys are consumed — never fall through to Enter/Tab
     }
     if (e.key === 'Enter' && !e.ctrlKey && !e.altKey && !e.metaKey && !ghostTouched) {
       // Enter keeps the line's indentation (Sir 2026-10-13): G-code blocks
@@ -1551,6 +1732,46 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     useConfigStore.getState().consumeLineJump();
     setTimeout(() => jumpToLine(line), 0);
   }, [pendingLineJump, activeFile, editText, editTextFile, isActive, jumpToLine, setActiveFile]);
+
+  // G5 restore: ONE-SHOT per arrival, gated on the editTextFile transition
+  // (round-2 m1): a switch walks editTextFile A → '' → B (or batched A → B);
+  // the first render where it EQUALS activeFile with non-empty text is the
+  // arrival. A same-file re-export (undo/import) has no transition, and an
+  // empty file on arrival has nothing to restore — so a stale memory can
+  // never yank the caret mid-typing.
+  const lastEditTextFieldRef = useRef<string | null>(null);
+  useEffect(() => {
+    const transitioned = editTextFile !== lastEditTextFieldRef.current;
+    lastEditTextFieldRef.current = editTextFile;
+    if (!isActive || !transitioned || editTextFile !== activeFile || !editText) return;
+    const mem = viewMemoryRef.current.get(activeFile);
+    if (!mem) return;
+    if (pendingLineJump && pendingLineJump.file === activeFile) {
+      viewMemoryRef.current.delete(activeFile); // the jump owns the viewport; memory consumed
+      return;
+    }
+    const el = textareaRef.current;
+    if (!el) return;
+    const displayLine = ghostsShowing ? liveLineToDisplayLine(reviewGhosts, mem.line) : mem.line;
+    const charPos = restoreOffset(el.value.split('\n'), mem, displayLine);
+    if (charPos === null) { viewMemoryRef.current.delete(activeFile); return; } // file shrank
+    el.setSelectionRange(charPos, charPos);
+    // jumpToLine's tail MINUS its focus() — an automatic restore must not
+    // steal focus from the file tree (round-2 m2); the caret paints on the
+    // next click/Tab into the editor. Order matters: selection first, then
+    // scrollTop LAST (a focused textarea scrolls the caret into view on
+    // setSelectionRange, clobbering an earlier scrollTop assignment).
+    caretBridgeRef.current = [
+      displayToLiveOffset(el.value, reviewDisplay.ghostDisplayLines, charPos),
+      displayToLiveOffset(el.value, reviewDisplay.ghostDisplayLines, charPos),
+    ];
+    setCaret(caretBridgeRef.current[0]); // caret state is LIVE (contract)
+    setCaretLine(displayLine);
+    useChatReferenceStore.getState().setSelection(null);
+    el.scrollTop = mem.scrollTop;
+    syncLineNumbersScroll();
+    viewMemoryRef.current.set(activeFile, mem); // keep the entry fresh for the next visit
+  }, [isActive, activeFile, editText, editTextFile, pendingLineJump, ghostsShowing, reviewGhosts, reviewDisplay, syncLineNumbersScroll]);
 
   const handleSearchResultClick = (file: string, line: number) => {
     // Same routing as the tree: a cross-file hit must switch files and wait
@@ -1919,6 +2140,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       {/* File context menu */}
       {contextMenuView && contextMenuMotion.mounted && (
         <div
+          ref={contextMenuRef}
           className="kl-menu fixed z-50 bg-[var(--color-bg-secondary)] border border-[var(--color-bg-tertiary)] rounded-lg shadow-xl py-1 min-w-[140px]"
           style={{ left: contextMenuView.x, top: contextMenuView.y, ...contextMenuMotion.vars }}
           data-phase={contextMenuMotion.phase}
@@ -2570,6 +2792,35 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                   </div>
                 )}
 
+                {/* G1 docs hover card (kl-menu idiom, completion-popup law):
+                    floats at the trigger point, viewport-clamped; onMouseDown
+                    is suppressed to keep editor focus. */}
+                {hoverDoc && !completionListOpen && (
+                  <div
+                    className="kl-menu fixed z-40 rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shadow-2xl"
+                    style={{
+                      left: Math.min(hoverDoc.x + 12, window.innerWidth - 240),
+                      top: Math.min(hoverDoc.y + 16, window.innerHeight - 56),
+                    }}
+                    onMouseEnter={() => window.clearTimeout(hoverClearRef.current)}
+                    onMouseLeave={clearHoverCard}
+                  >
+                    <button
+                      onMouseDown={(ev) => ev.preventDefault()}
+                      onClick={() => {
+                        setReferenceSection(hoverDoc.name);
+                        setShowReferenceViewer(true);
+                        clearHoverCard();
+                      }}
+                      className="flex items-center gap-2 px-3 py-2 text-xs text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
+                      aria-label={`Open Config Reference for ${hoverDoc.name}`}
+                    >
+                      <span className="font-mono text-[var(--color-syntax-section)]">[{hoverDoc.name}]</span>
+                      <span>Open reference ↗</span>
+                    </button>
+                  </div>
+                )}
+
                 <textarea
                   ref={textareaRef}
                   aria-label="Configuration text editor with syntax highlighting overlay"
@@ -2582,14 +2833,20 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
                   value={ghostsShowing ? reviewDisplay.display : editText}
                   onChange={(e) => handleTextChange(e.target.value)}
                   onKeyDown={handleEditorKeyDown}
+                  onMouseMove={handleEditorMouseMove}
                   onKeyUp={(e) => { syncCaret(e.currentTarget); publishSelectionReference(e.currentTarget); }}
                   onClick={(e) => { syncCaret(e.currentTarget); publishSelectionReference(e.currentTarget); }}
                   onSelect={(e) => { syncCaret(e.currentTarget); publishSelectionReference(e.currentTarget); }}
                   onCompositionStart={() => { composingRef.current = true; }}
                   onCompositionEnd={(e) => { composingRef.current = false; syncCaret(e.currentTarget); }}
-                  onBlur={() => { setCompletion(null); setCompletionListOpen(false); }}
+                  onBlur={() => { setCompletion(null); setCompletionListOpen(false); clearHoverCard(); }}
+                  onMouseDown={clearHoverCard}
                   onDragStart={startDragAutoScroll}
-                  onScroll={syncLineNumbersScroll}
+                  // Shared wrapper: gutter sync + G5 view-memory capture +
+                  // G1 card clear. syncLineNumbersScroll itself must NOT be
+                  // edited — it is declared BEFORE reviewDisplay, so a dep
+                  // there is a render-time TDZ crash.
+                  onScroll={() => { syncLineNumbersScroll(); captureViewMemory(); clearHoverCard(); }}
                   spellCheck={false}
                   wrap="off"
                   // Text is intentionally transparent; syntax-highlighted text is rendered in the overlay <pre>.
@@ -2629,7 +2886,13 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
             along and colors the Save button instead of gating anything. */}
 
         {referenceViewerMotion.mounted && (
-          <ConfigReferenceDialog motion={referenceViewerMotion} onClose={() => setShowReferenceViewer(false)} />
+          <ConfigReferenceDialog
+            motion={referenceViewerMotion}
+            // The clear is load-bearing: without it every later toolbar open
+            // deep-links to the last hovered section (round-1 blocker).
+            onClose={() => { setShowReferenceViewer(false); setReferenceSection(null); }}
+            initialSection={referenceSection ?? undefined}
+          />
         )}
       </div>
 

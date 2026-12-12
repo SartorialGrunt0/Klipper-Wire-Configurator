@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   initialMotionState,
   nextMotionState,
+  shouldPublishDockHost,
   type MotionState,
 } from '../dialogMotion';
 
@@ -95,5 +96,21 @@ describe('nextMotionState — reduced motion (instant)', () => {
   });
   it('initialMotionState honors instant (reduced-motion mount)', () => {
     expect(initialMotionState(true, true)).toEqual({ phase: 'open', epoch: 1 });
+  });
+});
+
+describe('shouldPublishDockHost', () => {
+  // The fold/unfold blank-dock defect (2026-12-11) was exactly the (true,
+  // false) cell: showPanel flips true one commit before the dock node
+  // exists, and registering on that commit strands dockHost null forever.
+  it('never publishes while folded or unconfigured', () => {
+    expect(shouldPublishDockHost(false, true)).toBe(false);
+    expect(shouldPublishDockHost(false, false)).toBe(false);
+  });
+  it('never publishes on the commit before the node mounts', () => {
+    expect(shouldPublishDockHost(true, false)).toBe(false);
+  });
+  it('publishes exactly when the panel shows and the node exists', () => {
+    expect(shouldPublishDockHost(true, true)).toBe(true);
   });
 });

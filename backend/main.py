@@ -10,6 +10,7 @@ import ipaddress
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 
 from api.routes import router
@@ -117,6 +118,13 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Wire compression (perf 2026-12-11): the prod page load ships a ~1.6 MB JS
+# bundle and ~216 KB reference JSON; identity-encoded that costs 2-5 s of
+# first-visit LAN bytes on Pi hosts. Every response here is whole-body (no
+# SSE/streaming endpoints), so stream buffering is not a concern.
+# minimum_size keeps small JSON (health, status) uncompressed.
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 # ── DNS-rebinding Host guard (security-work 3.3) ────────────────────
 # Loopback trust survives a shared LAN but NOT DNS rebinding: a rebound

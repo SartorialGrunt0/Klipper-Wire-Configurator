@@ -354,9 +354,12 @@ function HelpPopover({
         i
       </button>
       {open && createPortal(
+        // kl-menu carries the global viewport floor (index.css): ceiling +
+        // internal scroll. updatePosition reads the RENDERED offsetHeight, so
+        // the ceiling also makes the above/below flip decision correct.
         <div
           ref={popoverRef}
-          className="fixed rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] p-3 shadow-2xl"
+          className="kl-menu fixed rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] p-3 shadow-2xl"
           style={{
             top: position?.top ?? 0,
             left: position?.left ?? HELP_POPOVER_MARGIN,

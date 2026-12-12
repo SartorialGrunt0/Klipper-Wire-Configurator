@@ -523,7 +523,7 @@ export default function Toolbar({
       {visibilityMenuMotion.mounted && (
         <div
           ref={settingsMenuRef}
-          className="kl-menu fixed z-50 w-60 rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shadow-2xl shadow-black/30"
+          className="kl-menu fixed z-50 w-60 max-h-[calc(100vh-64px)] overflow-y-auto rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shadow-2xl shadow-black/30"
           style={{ top: visibilityMenuPosition.top, left: visibilityMenuPosition.left, ...visibilityMenuMotion.vars }}
           data-phase={visibilityMenuMotion.phase}
           inert={visibilityMenuMotion.phase === 'closing'}

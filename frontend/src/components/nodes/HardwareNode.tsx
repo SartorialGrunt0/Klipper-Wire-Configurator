@@ -13,6 +13,7 @@ import {
 import { HARDWARE_COLORS, HARDWARE_SHAPES, withAlpha } from '../../constants/graphColors';
 import NodeActions from './NodeActions';
 import WarningBadge from './WarningBadge';
+import { useViewportClamp } from '../../hooks/useViewportClamp';
 import { validationDotsVisible } from '../../utils/validationVisibility';
 import { useVisibility } from '../../stores/validationSettingsStore';
 import type { ValidationStatus } from '../../types/graph';
@@ -46,6 +47,12 @@ function HardwareNode({ data, selected, id }: NodeProps) {
 
   const [isHovered, setIsHovered] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  // Short-viewport law: a node near the canvas bottom anchors the fixed
+  // confirm popover past the fold. Vertical clamp only — the popover is
+  // RIGHT anchored (top + right), and writing `left` would over-constrain
+  // the box and break the anchor.
+  const deleteConfirmRef = useRef<HTMLDivElement | null>(null);
+  useViewportClamp(deleteConfirmRef, showDeleteConfirm, 'y');
   // The confirm is portaled to document.body: child cards render at z-index
   // 200–300 inside this container's stacking context, so an in-tree popover
   // would appear behind them.
@@ -105,7 +112,8 @@ function HardwareNode({ data, selected, id }: NodeProps) {
 
       {showDeleteConfirm && createPortal(
         <div
-          className="fixed z-[1000] w-56 rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] p-3 shadow-2xl"
+          ref={deleteConfirmRef}
+          className="kl-menu fixed z-[1000] w-56 rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] p-3 shadow-2xl"
           style={{
             top: (nodeRef.current?.getBoundingClientRect().top ?? 0) + 44,
             // Anchor the popover's right edge just inside the node's right edge

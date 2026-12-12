@@ -25,13 +25,13 @@ describe('buildHighlightedHtml — plain output', () => {
     'plain text',
   ].join('\n');
 
-  it('renders a mixed file exactly as the original implementation did', () => {
+  it('renders a mixed file with the value token (key/sep/value, G3)', () => {
     expect(buildHighlightedHtml(text)).toBe(
       '<span style="color: var(--color-text-secondary)"># a comment</span>\n' +
         '<span style="color: var(--color-syntax-section)">[stepper_x]</span>\n' +
-        '<span style="color: var(--color-syntax-key)">microsteps</span><span style="color: var(--color-text-secondary)">: </span><span style="color: var(--color-text-primary)">16</span>\n' +
+        '<span style="color: var(--color-syntax-key)">microsteps</span><span style="color: var(--color-text-secondary)">: </span><span style="color: var(--color-syntax-value)">16</span>\n' +
         '<span style="color: var(--color-text-secondary)">  # indented comment</span>\n' +
-        '<span style="color: var(--color-syntax-section)">[include macros.cfg]</span>\n' +
+        '<span style="color: var(--color-syntax-include)">[include macros.cfg]</span>\n' +
         ' \n' +
         'plain text',
     );
@@ -46,9 +46,12 @@ describe('buildHighlightedHtml — plain output', () => {
     );
   });
 
-  it('renders an [include ...] line as a section header (same precedence quirk)', () => {
+  it('renders an [include ...] line with the include token (branch order fixed, round-1 A-03)', () => {
+    // The INCLUDE branch now runs BEFORE the section branch: SECTION_RE also
+    // matches `[include …]`, so the include color was unreachable and every
+    // include header painted as a plain section header.
     expect(buildHighlightedHtml('[include macros.cfg]')).toBe(
-      '<span style="color: var(--color-syntax-section)">[include macros.cfg]</span>',
+      '<span style="color: var(--color-syntax-include)">[include macros.cfg]</span>',
     );
   });
 
@@ -56,7 +59,7 @@ describe('buildHighlightedHtml — plain output', () => {
     expect(buildHighlightedHtml('<b>')).toBe('&lt;b&gt;');
     expect(buildHighlightedHtml('[a<b]')).toBe('<span style="color: var(--color-syntax-section)">[a&lt;b]</span>');
     expect(buildHighlightedHtml('key: <value>')).toBe(
-      '<span style="color: var(--color-syntax-key)">key</span><span style="color: var(--color-text-secondary)">: </span><span style="color: var(--color-text-primary)">&lt;value&gt;</span>',
+      '<span style="color: var(--color-syntax-key)">key</span><span style="color: var(--color-text-secondary)">: </span><span style="color: var(--color-syntax-value)">&lt;value&gt;</span>',
     );
   });
 
@@ -122,7 +125,7 @@ describe('buildHighlightedHtml — inline tints', () => {
 
   it('escapes once with a tint present', () => {
     expect(buildHighlightedHtml('key: <v>', { lineSeverities: sev([[1, 'error']]) })).toBe(
-      '<span class="kl-line-error"><span style="color: var(--color-syntax-key)">key</span><span style="color: var(--color-text-secondary)">: </span><span style="color: var(--color-text-primary)">&lt;v&gt;</span></span>',
+      '<span class="kl-line-error"><span style="color: var(--color-syntax-key)">key</span><span style="color: var(--color-text-secondary)">: </span><span style="color: var(--color-syntax-value)">&lt;v&gt;</span></span>',
     );
   });
 });
@@ -342,5 +345,130 @@ describe('buildHighlightedHtml — ghost rows (Sir, 2026-10-08)', () => {
   it('is byte-identical with no ghost rows', () => {
     expect(buildHighlightedHtml(DISPLAY, { ghostRows: new Set() }))
       .toBe(buildHighlightedHtml(DISPLAY));
+  });
+});
+
+describe('buildHighlightedHtml — G3: values, Jinja, gcode bodies', () => {
+  // A real macro body: `gcode:` opens the block, members are INDENTED.
+  // B2 law — insideGcodeBlock returns false at indent 0 (configCompletion),
+  // so every fixture below is indented exactly like a real macro.
+  const MACRO = ['[gcode_macro HOME_ALL]', 'gcode:', '  G28 ; home', '  G1 X10 Y10'].join('\n');
+
+  it('paints a param value with the value token (key/sep unchanged)', () => {
+    expect(buildHighlightedHtml('microsteps: 16')).toBe(
+      '<span style="color: var(--color-syntax-key)">microsteps</span>' +
+      '<span style="color: var(--color-text-secondary)">: </span>' +
+      '<span style="color: var(--color-syntax-value)">16</span>',
+    );
+  });
+
+  it('keeps Jinja inside a param value out of the jinja token (scope law, round-2 m5)', () => {
+    // The param branch runs first: a value's Jinja stays the value color.
+    expect(buildHighlightedHtml('run: {% if x %}')).toBe(
+      '<span style="color: var(--color-syntax-key)">run</span>' +
+      '<span style="color: var(--color-text-secondary)">: </span>' +
+      '<span style="color: var(--color-syntax-value)">{% if x %}</span>',
+    );
+  });
+
+  it('colors a {% … %} fallback line as ONE Jinja span', () => {
+    expect(buildHighlightedHtml('{% if printer.idle_timeout.state == "Idle" %}')).toBe(
+      '<span style="color: var(--color-syntax-jinja)">{% if printer.idle_timeout.state == "Idle" %}</span>',
+    );
+  });
+
+  it('colors a {# … #} line as one Jinja span (the {# branch)', () => {
+    expect(buildHighlightedHtml('{# a comment #}')).toBe(
+      '<span style="color: var(--color-syntax-jinja)">{# a comment #}</span>',
+    );
+  });
+
+  it('colors a {{ … }} interpolation as one Jinja span', () => {
+    expect(buildHighlightedHtml('{{ my_var }}')).toBe(
+      '<span style="color: var(--color-syntax-jinja)">{{ my_var }}</span>',
+    );
+  });
+
+  it('colors an INDENTED gcode body: leading ws + command + ; tail', () => {
+    const rows = buildHighlightedHtml(MACRO).split('\n');
+    // The tail carries the space before ';' (the plan's ` ; home` pin);
+    // the leading whitespace is an uncolored token (inline law: no padding,
+    // no line boxes — plain text only).
+    expect(rows[2]).toBe(
+      '  <span style="color: var(--color-syntax-gcode)">G28</span>' +
+      '<span style="color: var(--color-text-secondary)"> ; home</span>',
+    );
+    expect(rows[3]).toBe('  <span style="color: var(--color-syntax-gcode)">G1</span> X10 Y10');
+  });
+
+  it('renders {% if x %}G28{% endif %} as jinja/gcode/jinja in order', () => {
+    const html = buildHighlightedHtml(['gcode:', '  {% if x %}G28{% endif %}'].join('\n'));
+    expect(html.split('\n')[1]).toBe(
+      '  <span style="color: var(--color-syntax-jinja)">{% if x %}</span>' +
+      '<span style="color: var(--color-syntax-gcode)">G28</span>' +
+      '<span style="color: var(--color-syntax-jinja)">{% endif %}</span>',
+    );
+  });
+
+  it('renders a blank line inside a gcode block as the plain space fallback', () => {
+    const rows = buildHighlightedHtml(['gcode:', '  G28', '', '  G1 X10'].join('\n')).split('\n');
+    expect(rows[2]).toBe(' ');
+    expect(rows[1]).toContain('var(--color-syntax-gcode)');
+    expect(rows[3]).toContain('var(--color-syntax-gcode)');
+  });
+
+  it('slices ghost-split gcode tokens at the column — no re-coloring, no tearing', () => {
+    const text = ['gcode:', '  G28 ; home'].join('\n');
+    const unsplit = buildHighlightedHtml(text).split('\n')[1];
+    // Cut BETWEEN tokens (col 5, the space before ';'): the halves minus the
+    // ghost span rejoin to the unsplit markup byte-for-byte (the invariant).
+    const clean = buildHighlightedHtml(text, { ghost: { line: 2, column: 5, text: 'X' } }).split('\n')[1];
+    expect(clean.replace('<span class="kl-ghost">X</span>', '')).toBe(unsplit);
+    // Cut MID-WORD (col 3, inside 'G28'): the remainder keeps its gcode
+    // color — the legacy suffix re-render would have painted '28' plain.
+    const mid = buildHighlightedHtml(text, { ghost: { line: 2, column: 3, text: 'X' } }).split('\n')[1];
+    expect(mid).toContain('<span style="color: var(--color-syntax-gcode)">28</span>');
+    // Text invariant: ghost span removed, tags stripped → the original line.
+    expect(mid.replace('<span class="kl-ghost">X</span>', '').replace(/<[^>]+>/g, '')).toBe('  G28 ; home');
+  });
+
+  it('keeps the inGcode walk transparent across a ghost row', () => {
+    // A removed frame line at indent 0 (a comment) would STOP the upward
+    // walk and flip inGcode for every following line — the walk blanks
+    // ghost rows (they are display fiction).
+    const text = ['gcode:', '# removed frame line', '  G28 ; home', '  G1 X10 Y10'].join('\n');
+    // Without ghost info the comment line stops the walk → the body renders plain.
+    expect(buildHighlightedHtml(text).split('\n')[2]).toBe('  G28 ; home');
+    const rows = buildHighlightedHtml(text, { ghostDisplayLines: [2], ghostRows: new Set([2]) }).split('\n');
+    // The ghost row still paints red and keeps its text (!important law).
+    expect(rows[1].startsWith('<span class="kl-line-ghost kl-row-full">')).toBe(true);
+    expect(rows[1].replace(/<[^>]+>/g, '')).toBe('# removed frame line');
+    // Lines below the ghost keep their gcode coloring.
+    expect(rows[2]).toContain('var(--color-syntax-gcode)');
+    expect(rows[3]).toContain('var(--color-syntax-gcode)');
+  });
+
+  it('escapes < and & inside gcode and Jinja tokens', () => {
+    const rows = buildHighlightedHtml(['gcode:', '  G28 ; home <b> & more'].join('\n')).split('\n');
+    expect(rows[1]).toContain('&lt;b&gt;');
+    expect(rows[1]).toContain('&amp;');
+    expect(buildHighlightedHtml('{% if a < b %}')).toBe(
+      '<span style="color: var(--color-syntax-jinja)">{% if a &lt; b %}</span>',
+    );
+  });
+
+  it('leaves a prose line outside any block plain (unchanged fallback)', () => {
+    expect(buildHighlightedHtml('some prose here')).toBe('some prose here');
+  });
+
+  it('section/comment/include rendering is byte-identical (regression pin)', () => {
+    // Case 9 of the plan: the legacy branches keep today's slice behavior.
+    // Include headers render through the INCLUDE branch (fixed round-1 A-03:
+    // it runs before the section branch), everything else is unchanged.
+    expect(buildHighlightedHtml('# c\n[sec]\n[include x.cfg]')).toBe(
+      '<span style="color: var(--color-text-secondary)"># c</span>\n' +
+      '<span style="color: var(--color-syntax-section)">[sec]</span>\n' +
+      '<span style="color: var(--color-syntax-include)">[include x.cfg]</span>',
+    );
   });
 });

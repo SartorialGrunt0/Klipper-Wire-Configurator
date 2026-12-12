@@ -137,6 +137,9 @@
   --color-syntax-section: #22d3ee;
   --color-syntax-include: #a78bfa;
   --color-syntax-key: #60a5fa;
+  --color-syntax-value: #d19a66;
+  --color-syntax-jinja: #f472b6;
+  --color-syntax-gcode: #7ee787;
 
   /* Graph identity hues — "what a thing is", not "how a thing is".
      Node/edge fills reference these via constants/graphColors.ts. Values
@@ -229,6 +232,9 @@
   --color-syntax-section: #0e7490;
   --color-syntax-include: #6d28d9;
   --color-syntax-key: #2563eb;
+  --color-syntax-value: #b45309;
+  --color-syntax-jinja: #be185d;
+  --color-syntax-gcode: #1a7f37;
 
   --color-chat-tool-text: #047857;
   --color-chat-tool-surface: #059669;
@@ -894,4 +900,22 @@ input[type="radio"] {
   left: 50%;
   transform: translate(-50%, -50%);
   border-radius: 50%;
+}
+
+/* Short-viewport law: a fixed-position menu contributes no page scroll, so a
+   menu taller than the viewport is permanently unreachable (the AI-chat
+   Settings menu, V2.9.3). Every kl-menu gets a viewport-relative ceiling with
+   internal scroll as the floor guarantee. It lives INSIDE @layer utilities on
+   purpose: unlayered CSS outranks ALL layered rules, so a floor declared
+   outside the layer would leap over per-surface caps (the completion popup's
+   max-h-64) — inside the layer, the :where() selector's zero specificity lets
+   every per-surface utility (the Toolbar menu's max-h-[calc(100vh-64px)]) and
+   any inline style keep winning. Short menus opened at the bottom edge need
+   the post-layout position clamp (useViewportClamp) — a ceiling never moves
+   content that already fits. */
+@layer utilities {
+  :where(.kl-menu) {
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
+  }
 }

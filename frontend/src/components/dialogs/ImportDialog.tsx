@@ -342,7 +342,7 @@ export default function ImportDialog({ onClose, motion }: ImportDialogProps) {
       onClose={onClose}
       label="Import Klipper Configuration"
       backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-      panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[520px] overflow-hidden"
+      panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[520px] max-h-[85vh] overflow-hidden overflow-y-auto"
     >
         <div className="flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
           <h2 className="text-sm font-semibold">Import Klipper Configuration</h2>

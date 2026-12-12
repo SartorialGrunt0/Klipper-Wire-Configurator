@@ -71,3 +71,18 @@ export function nextMotionState(
       return open ? { phase: 'open', epoch: prev.epoch + 1 } : prev;
   }
 }
+
+/**
+ * Chat dock host publication law (the ChatDock registration effect): the
+ * portal host is live only while the panel shows AND the column node is
+ * mounted. Fold START nulls it even though the shell node survives the
+ * closing window (stale-host law — the portal detaches at fold start);
+ * RE-OPEN publishes exactly on the commit that attaches the node, because
+ * `showPanel` flips true one COMMIT before `mounted` (useDialogMotion
+ * advances this machine inside an effect) and registering on that early
+ * commit reads a null ref and never re-runs — dockHost stranded null, the
+ * dock a blank column forever (2026-12-11).
+ */
+export function shouldPublishDockHost(showPanel: boolean, mounted: boolean): boolean {
+  return showPanel && mounted;
+}

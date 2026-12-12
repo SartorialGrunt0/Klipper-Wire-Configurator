@@ -1,22 +1,27 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import * as api from '../../services/api';
-import { extractHeadings, slugifyHeading } from '../../utils/referenceDoc';
+import { extractHeadings, findSectionHeading, slugifyHeading } from '../../utils/referenceDoc';
+import { loadReferenceDoc } from '../../utils/referenceDocCache';
+import { anchorJumpBehavior } from '../../utils/referenceJump';
 import { buildReferenceIndex, searchReference, hitHeadings } from '../../utils/referenceSearch';
 import Modal from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
 
-const LIVE_REFERENCE_URL = 'https://raw.githubusercontent.com/Klipper3d/klipper/master/docs/Config_Reference.md';
 const LOCAL_REFERENCE_URL = '/reference/docs/Config_Reference.md';
-const FETCH_TIMEOUT_MS = 10_000;
 
-type ReferenceSource = 'live' | 'mirror';
+type ReferenceSource = 'installed' | 'mirror';
 
 interface ConfigReferenceDialogProps {
   /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
   motion?: DialogMotion;
   onClose: () => void;
+  /** Section name from the editor's hover card ('stepper_x'). When the
+   *  document lands, deep-link to that section's heading; undocumented
+   *  sections open normally (search remains the fallback). */
+  initialSection?: string;
 }
 
 // ── rehype plugin: deterministic anchor ids for h1-h4 ───────────────────
@@ -53,62 +58,130 @@ const headingIdsPlugin = () => (tree: unknown) => {
   walkAssignHeadingIds(tree as HastNode, new Map());
 };
 
-export default function ConfigReferenceDialog({ onClose, motion }: ConfigReferenceDialogProps) {
+// Stable ReactMarkdown props (perf probe 2026-12-11): fresh array/object
+// identity every render makes react-markdown re-reconcile the whole
+// 10k-line tree — a search keystroke cost ~0.7-1.1 s of main thread.
+// Module scope keeps all three referentially constant; the component body
+// memoizes the rendered element on `content`.
+const REMARK_PLUGINS = [remarkGfm];
+const REHYPE_PLUGINS = [headingIdsPlugin];
+
+const MARKDOWN_COMPONENTS: Components = {
+  h1: ({ node: _node, ...props }) => (
+    <h1 className="mb-3 mt-1 text-base font-bold" {...props} />
+  ),
+  h2: ({ node: _node, ...props }) => (
+    <h2 className="mb-2 mt-5 border-b border-[var(--color-bg-tertiary)] pb-1 text-sm font-semibold" {...props} />
+  ),
+  h3: ({ node: _node, ...props }) => (
+    <h3 className="mb-1.5 mt-4 text-[13px] font-semibold" {...props} />
+  ),
+  h4: ({ node: _node, ...props }) => (
+    <h4 className="mb-1 mt-3 text-xs font-semibold" {...props} />
+  ),
+  p: ({ children }) => <p className="mb-2 last:mb-0">{children}</p>,
+  ul: ({ children }) => <ul className="mb-2 list-disc pl-5 last:mb-0">{children}</ul>,
+  ol: ({ children }) => <ol className="mb-2 list-decimal pl-5 last:mb-0">{children}</ol>,
+  li: ({ children }) => <li className="mb-1 last:mb-0">{children}</li>,
+  a: ({ href, children }) => {
+    let resolved = href;
+    // Relative links in the doc (e.g. Installation.md, ../config/example-cartesian.cfg)
+    // → point at the real repo so they aren't dead links in the viewer
+    if (href && !/^[a-z][a-z0-9+.-]*:/i.test(href) && !href.startsWith('#')) {
+      const clean = href.replace(/^\.\//, '');
+      if (clean.startsWith('../config/')) {
+        resolved = `https://github.com/Klipper3d/klipper/blob/master/${clean.replace(/^\.\.\//, '')}`;
+      } else {
+        resolved = `https://github.com/Klipper3d/klipper/blob/master/docs/${clean}`;
+      }
+    }
+    return (
+      <a className="text-[var(--color-accent)] underline" href={resolved} target="_blank" rel="noreferrer">
+        {children}
+      </a>
+    );
+  },
+  pre: ({ children }) => (
+    <pre className="my-3 overflow-x-auto rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] p-3 font-mono text-[11px] leading-5">
+      {children}
+    </pre>
+  ),
+  code: ({ className, children }) => {
+    const contentStr = String(children ?? '');
+    const isBlock = Boolean(className) || contentStr.includes('\n');
+    if (isBlock) {
+      return <code className="font-mono">{children}</code>;
+    }
+    return (
+      <code className="rounded bg-[var(--color-bg-secondary)] px-1 py-0.5 font-mono text-[11px]">
+        {children}
+      </code>
+    );
+  },
+  blockquote: ({ children }) => (
+    <blockquote className="my-2 border-l-2 border-[var(--color-bg-tertiary)] pl-3 text-[var(--color-text-secondary)]">
+      {children}
+    </blockquote>
+  ),
+  table: ({ children }) => (
+    <div className="my-2 overflow-x-auto">
+      <table className="min-w-full border-collapse text-left text-[11px]">{children}</table>
+    </div>
+  ),
+  th: ({ children }) => (
+    <th className="border border-[var(--color-bg-tertiary)] px-2 py-1 font-semibold">{children}</th>
+  ),
+  td: ({ children }) => (
+    <td className="border border-[var(--color-bg-tertiary)] px-2 py-1 align-top">{children}</td>
+  ),
+  hr: () => <hr className="my-3 border-[var(--color-bg-tertiary)]" />,
+};
+
+export default function ConfigReferenceDialog({ onClose, motion, initialSection }: ConfigReferenceDialogProps) {
   const [content, setContent] = useState('');
   const [source, setSource] = useState<ReferenceSource | null>(null);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
 
-  // Load order: live Klipper repo → backend mirror → bundled asset
+  // Load order: backend → bundled asset, through a module-level cache so
+  // re-opens in the same page session skip the refetch entirely. The
+  // backend serves the INSTALLED Klipper's docs when KWC is deployed
+  // alongside Klipper (klipper_paths resolution — version-matched to the
+  // user's firmware); otherwise the bundled mirror. The GitHub-master
+  // fetch was dropped 2026-12-11: every other docs consumer (validator,
+  // MCP tools) already reads the resolved docs dir, and master can
+  // document options the user's install lacks.
   useEffect(() => {
     let cancelled = false;
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
     async function load() {
       try {
-        const res = await fetch(LIVE_REFERENCE_URL, { signal: controller.signal });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const text = await res.text();
+        const doc = await loadReferenceDoc(async () => {
+          try {
+            const res = await api.getConfigReference();
+            return {
+              content: res.content,
+              source: res.source === 'installed' ? ('installed' as const) : ('bundled' as const),
+            };
+          } catch {
+            // backend unavailable — fall back to the bundled asset
+            const res = await fetch(LOCAL_REFERENCE_URL);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return { content: await res.text(), source: 'bundled' as const };
+          }
+        });
         if (!cancelled) {
-          setContent(text);
-          setSource('live');
+          setContent(doc.content);
+          setSource(doc.source === 'installed' ? 'installed' : 'mirror');
         }
-        return;
-      } catch {
-        // live fetch failed (offline / blocked) — fall through to the mirror
-      }
-      try {
-        const res = await api.getConfigReference();
-        if (!cancelled) {
-          setContent(res.content);
-          setSource('mirror');
-        }
-        return;
-      } catch {
-        // fall through to the bundled asset
-      }
-      try {
-        const res = await fetch(LOCAL_REFERENCE_URL);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const text = await res.text();
-        if (!cancelled) {
-          setContent(text);
-          setSource('mirror');
-        }
-        return;
       } catch {
         if (!cancelled) setError('Config reference could not be loaded.');
       }
     }
 
     void load();
-    return () => {
-      cancelled = true;
-      controller.abort();
-      window.clearTimeout(timeout);
-    };
+    return () => { cancelled = true; };
   }, []);
 
   const headings = useMemo(() => (content ? extractHeadings(content) : []), [content]);
@@ -134,9 +207,47 @@ export default function ConfigReferenceDialog({ onClose, motion }: ConfigReferen
   const searchHeadings = useMemo(() => hitHeadings(hits), [hits]);
   const searching = query.trim().length > 0;
 
+  // Memoized doc element: query/TOC/scroll state changes re-render the
+  // dialog, and without the memo react-markdown re-reconciles the whole
+  // 10k-line tree per keystroke (~0.7-1.1 s blocked, probed).
+  const docView = useMemo(
+    () => (
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={MARKDOWN_COMPONENTS}>
+        {content}
+      </ReactMarkdown>
+    ),
+    [content],
+  );
+
+  const docPaneRef = useRef<HTMLDivElement>(null);
   const scrollToHeading = (id: string) => {
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const el = document.getElementById(id);
+    if (!el) return;
+    const pane = docPaneRef.current;
+    const behavior: ScrollBehavior = pane
+      ? anchorJumpBehavior({
+          distancePx: el.getBoundingClientRect().top - pane.getBoundingClientRect().top,
+          viewportPx: pane.clientHeight,
+        })
+      : 'smooth';
+    el.scrollIntoView({ behavior, block: 'start' });
   };
+
+  // One-shot deep-link from the editor's hover card. Placed AFTER
+  // scrollToHeading's declaration — an effect above it would put a TDZ
+  // reference in the render-phase dep array (round-2 m4).
+  const sectionJumpedRef = useRef(false);
+  useEffect(() => {
+    if (!initialSection || sectionJumpedRef.current || !content) return;
+    sectionJumpedRef.current = true;
+    const heading = findSectionHeading(initialSection, headings);
+    if (!heading) return;
+    // Instant jump (Cliff 2026-12-11): effects run after the content commit,
+    // so the heading element already exists — react-markdown renders
+    // synchronously. behavior 'auto' lands NOW instead of smooth-scrolling
+    // across a 10k-line document. (Retires the untracked rAF — review C2.)
+    document.getElementById(heading.id)?.scrollIntoView({ behavior: 'auto', block: 'start' });
+  }, [initialSection, content, headings]);
 
   return (
     <Modal
@@ -152,12 +263,12 @@ export default function ConfigReferenceDialog({ onClose, motion }: ConfigReferen
             {source && (
               <span
                 className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                  source === 'live'
+                  source === 'installed'
                     ? 'bg-[var(--color-success)]/15 text-[var(--color-success-text)]'
                     : 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]'
                 }`}
               >
-                {source === 'live' ? 'Live Klipper docs (master)' : 'Bundled mirror'}
+                {source === 'installed' ? 'Installed Klipper docs' : 'Bundled mirror'}
               </span>
             )}
           </div>
@@ -274,84 +385,9 @@ export default function ConfigReferenceDialog({ onClose, motion }: ConfigReferen
                 ))}
               </nav>
             )}
-            <div className="flex-1 overflow-auto p-4">
+            <div ref={docPaneRef} className="flex-1 overflow-auto p-4">
               <div className="mx-auto max-w-3xl text-xs leading-5 text-[var(--color-text-primary)]">
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
-                  rehypePlugins={[headingIdsPlugin]}
-                  components={{
-                    h1: ({ node: _node, ...props }) => (
-                      <h1 className="mb-3 mt-1 text-base font-bold" {...props} />
-                    ),
-                    h2: ({ node: _node, ...props }) => (
-                      <h2 className="mb-2 mt-5 border-b border-[var(--color-bg-tertiary)] pb-1 text-sm font-semibold" {...props} />
-                    ),
-                    h3: ({ node: _node, ...props }) => (
-                      <h3 className="mb-1.5 mt-4 text-[13px] font-semibold" {...props} />
-                    ),
-                    h4: ({ node: _node, ...props }) => (
-                      <h4 className="mb-1 mt-3 text-xs font-semibold" {...props} />
-                    ),
-                    p: ({ children }) => <p className="mb-2 last:mb-0">{children}</p>,
-                    ul: ({ children }) => <ul className="mb-2 list-disc pl-5 last:mb-0">{children}</ul>,
-                    ol: ({ children }) => <ol className="mb-2 list-decimal pl-5 last:mb-0">{children}</ol>,
-                    li: ({ children }) => <li className="mb-1 last:mb-0">{children}</li>,
-                    a: ({ href, children }) => {
-                      let resolved = href;
-                      // Relative links in the doc (e.g. Installation.md, ../config/example-cartesian.cfg)
-                      // → point at the real repo so they aren't dead links in the viewer
-                      if (href && !/^[a-z][a-z0-9+.-]*:/i.test(href) && !href.startsWith('#')) {
-                        const clean = href.replace(/^\.\//, '');
-                        if (clean.startsWith('../config/')) {
-                          resolved = `https://github.com/Klipper3d/klipper/blob/master/${clean.replace(/^\.\.\//, '')}`;
-                        } else {
-                          resolved = `https://github.com/Klipper3d/klipper/blob/master/docs/${clean}`;
-                        }
-                      }
-                      return (
-                        <a className="text-[var(--color-accent)] underline" href={resolved} target="_blank" rel="noreferrer">
-                          {children}
-                        </a>
-                      );
-                    },
-                    pre: ({ children }) => (
-                      <pre className="my-3 overflow-x-auto rounded-lg border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] p-3 font-mono text-[11px] leading-5">
-                        {children}
-                      </pre>
-                    ),
-                    code: ({ className, children }) => {
-                      const contentStr = String(children ?? '');
-                      const isBlock = Boolean(className) || contentStr.includes('\n');
-                      if (isBlock) {
-                        return <code className="font-mono">{children}</code>;
-                      }
-                      return (
-                        <code className="rounded bg-[var(--color-bg-secondary)] px-1 py-0.5 font-mono text-[11px]">
-                          {children}
-                        </code>
-                      );
-                    },
-                    blockquote: ({ children }) => (
-                      <blockquote className="my-2 border-l-2 border-[var(--color-bg-tertiary)] pl-3 text-[var(--color-text-secondary)]">
-                        {children}
-                      </blockquote>
-                    ),
-                    table: ({ children }) => (
-                      <div className="my-2 overflow-x-auto">
-                        <table className="min-w-full border-collapse text-left text-[11px]">{children}</table>
-                      </div>
-                    ),
-                    th: ({ children }) => (
-                      <th className="border border-[var(--color-bg-tertiary)] px-2 py-1 font-semibold">{children}</th>
-                    ),
-                    td: ({ children }) => (
-                      <td className="border border-[var(--color-bg-tertiary)] px-2 py-1 align-top">{children}</td>
-                    ),
-                    hr: () => <hr className="my-3 border-[var(--color-bg-tertiary)]" />,
-                  }}
-                >
-                  {content}
-                </ReactMarkdown>
+                {docView}
               </div>
             </div>
           </div>

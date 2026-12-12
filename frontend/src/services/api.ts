@@ -300,7 +300,7 @@ export async function getExample(filename: string): Promise<{
   return request(`/examples/${encodeURIComponent(filename)}`);
 }
 
-export async function getConfigReference(): Promise<{ content: string }> {
+export async function getConfigReference(): Promise<{ content: string; source?: 'installed' | 'bundled' }> {
   return request('/reference/config-reference');
 }
 
