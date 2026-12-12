@@ -155,3 +155,42 @@ Per method: record pre-flash identity → flash → confirm MCU state → recomm
 - [ ] flashtool serial: by-id path switches to `usb-katapult-*` during flash and returns after; klipper stopped first
 - [ ] RP2040: app boots after picoboot/UF2; `FIRMWARE_RESTART` suffices
 - [ ] Klipper restart via KWC socket (`gcode/firmware_restart`) returns green state
+
+## Entry mechanisms per transport (shipped 2026-12-12, `fix/flash-bootloader-entry`)
+
+KWC does not need a bootloader-entry helper script: the upstream tools already
+own software entry for every transport they support. What KWC adds is the
+hardening that makes those paths trustworthy.
+
+| Transport | Who enters the bootloader | KWC command shape |
+| --- | --- | --- |
+| USB-serial board running Klipper (`usb-Klipper_*`) | `flashtool -f` itself (DTR@1200 via `_request_usb_bootloader`) | unchanged `flashtool -d <dev> -f <bin>` |
+| USB-serial board already in Katapult (`usb-katapult_*`) | nothing to enter | unchanged `flashtool -d <dev> -f <bin>` |
+| Raw UART (non-USB serial, e.g. `/dev/ttyUSB0`) | **KWC prepends** `flashtool -r -d <dev>` — `-f` alone never sends the magic string (SERIAL_BL_REQ is gated behind `-r`) | `flashtool -r -d <dev>` then `flashtool -d <dev> -f <bin>` |
+| CAN node | `flashtool -f -i <if> -u <uuid>` (admin jump + bridge → serial re-dispatch in one call) | unchanged `flashtool -i <if> -f <bin> -u <uuid>` |
+| `make flash FLASH_DEVICE=<serial by-id>` | Klipper's `flash_usb.py` (DTR@1200 + wait) | unchanged |
+| `make flash FLASH_DEVICE=<VID:PID>` / direct dfu-util | board must already be in its ROM bootloader (jumper/button) — no software entry exists for a non-Katapult STM32 without USB CDC | unchanged |
+
+Hardening rules that now apply on every flash path:
+
+- **Print guard**: any `printing`/`paused` print state from Moonraker blocks
+  EVERY flash method (the Pi lives inside the printer). Unreadable/unreachable
+  print state proceeds honestly (PR #48 posture).
+- **Success is a positive marker**: `flashtool` exits 0 when the board lands in
+  the WRONG bootloader ("Device is not Katapult, exiting…"), so an exit-0
+  flashtool upload must also print `Write complete` (flashtool.py:457) or the
+  job fails. Without this, a plain-Klipper Pico flashed over USB-serial
+  reported green with unchanged firmware.
+- **CAN precheck**: the interface must exist, be `up` and report a bitrate;
+  flashtool swallows CAN send errors, so silence must never reach the upload.
+- **Old-Katapult version gate**: a flashtool without `is_usb_can_bridge`
+  (before Katapult b22330e, 2025-03) gets a job-log WARNING about USB-CAN
+  bridge boards — never a hard fail (plain CAN flashes have worked since 2023).
+- **Failure honesty (job log)**: a marker failure/timeout that leaves a new
+  `0483:df11`/`2e8a:0003` on the bus says the board fell into its ROM
+  bootloader (no Katapult) and to use the dfu-util method; a cancelled or
+  failed upload warns the board may be left in its bootloader; a failed
+  upload after a `-r` entry names DTR auto-reset adapters (CH340/CP210x) as
+  not reliably enterable in software.
+- **Known limit**: a CAN node WITHOUT Katapult cannot be entered by software
+  (the STM32 ROM bootloader does not speak CAN) — manual BOOT0/jumper.
