@@ -40,12 +40,21 @@ function ChatDock({ collapsed, configured, onRegisterHost }: ChatDockProps) {
   // host would render the panel into a detached node — an invisible chat that
   // still owns the in-flight request.
   //
-  // A ref callback would work too, but React 19 reads a returned function as
-  // a cleanup, so this stays an effect where the contract is unambiguous.
+  // Two laws, one effect. Fold START stays keyed on `showPanel`: folding
+  // nulls the host immediately, even though the shell node survives the
+  // closing window (stale-host law — the portal detaches at fold start).
+  // And registration must follow the NODE: `useDialogMotion` reacts to the
+  // open flag inside an effect, so on re-open after the closing window
+  // fully elapsed, `showPanel` flips true one COMMIT before this node is
+  // mounted. An effect keyed only on `showPanel` would then read a null
+  // ref, never re-run, and leave `dockHost` null forever — the dock renders
+  // as a blank empty column until something remounts it (2026-12-11).
+  // Including `motion.mounted` makes the effect re-run on the very commit
+  // that attaches the real node.
   useEffect(() => {
-    onRegisterHost(showPanel ? hostRef.current : null);
+    onRegisterHost(showPanel && motion.mounted ? hostRef.current : null);
     return () => onRegisterHost(null);
-  }, [onRegisterHost, showPanel]);
+  }, [onRegisterHost, showPanel, motion.mounted]);
 
   if (!motion.mounted) return null;
   const shrinking = motion.phase === 'entering' || motion.phase === 'closing';
