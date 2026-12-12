@@ -1,4 +1,5 @@
 import type { IssueSeverity } from './issueSummary';
+import { insideGcodeBlock } from './configCompletion';
 
 /**
  * Syntax highlighting for the text view's overlay `<pre>`.
@@ -79,6 +80,15 @@ export interface HighlightOptions {
   currentLine?: number | null;
   /** Focused editor: the caret line paints stronger than an unfocused one. */
   currentLineFocused?: boolean;
+  /**
+   * DISPLAY rows that are ghost rows, from the review display. The gcode
+   * context walk blanks them (display fiction law — a removed frame line at
+   * smaller indent would otherwise become the walk's stop and flip
+   * `inGcode` for every following line, flickering highlights between
+   * review states). Optional: callers without review state get the
+   * identity walk (a required field would break the no-options pin).
+   */
+  ghostDisplayLines?: readonly number[];
 }
 
 /**
@@ -139,26 +149,185 @@ export function escapeHtml(value: string): string {
     .replace(/>/g, '&gt;');
 }
 
-function renderLine(line: string): string {
+// ── G3: token rendering for fallback lines (Jinja, gcode bodies) ─────────
+
+interface LineContext {
+  /**
+   * The line sits inside a `gcode:` / `gcode_on_error:` block. Computed with
+   * the SAME `insideGcodeBlock` the completion uses — one definition of
+   * "what is a gcode block", so the two cannot drift.
+   */
+  inGcode: boolean;
+}
+
+/**
+ * Ghost rows are blanked in the WALK copy only (display fiction law — they
+ * are not part of the live file): a removed frame line at smaller indent
+ * would become the indent walk's stop and flip `inGcode` for every following
+ * line. Rendering classification still uses the REAL lines; ghost rows keep
+ * their text and the `.kl-line-ghost` !important law keeps them red.
+ */
+function lineContexts(lines: string[], ghostDisplayLines: readonly number[] = []): LineContext[] {
+  const ghostSet = new Set(ghostDisplayLines);
+  const walkLines = lines.map((l, i) => (ghostSet.has(i + 1) ? '' : l));
+  return walkLines.map((line, i) => ({
+    inGcode: line.trim() ? insideGcodeBlock(walkLines, i, line) : false,
+  }));
+}
+
+/** The three Jinja branches: statement, comment, expression. Per-line input — multi-line Jinja stays plain by construction (v1 scope). */
+const JINJA_RE = /\{%[\s\S]*?%\}|\{#[\s\S]*?#\}|\{\{[\s\S]*?\}\}/g;
+/** "Line contains Jinja" probe (no /g — .test must not advance lastIndex). */
+const HAS_JINJA_RE = /\{[%#]|\{\{/;
+
+interface Token {
+  text: string;
+  /** CSS color variable; undefined = plain (primary) text, no span. */
+  color?: string;
+}
+
+/**
+ * Leading command word of a gcode line. B2 law: `^\s*` — real macro bodies
+ * are INDENTED and insideGcodeBlock returns false at indent 0, so a regex
+ * without the whitespace class would color nothing where it matters.
+ */
+const GCODE_LEAD_RE = /^(\s*)(G\d+|M\d+|T\d+|[A-Za-z_][A-Za-z0-9_]*)/;
+
+/**
+ * ONE pass over the line: Jinja spans first, then in each non-Jinja segment
+ * the `;` tail, then the leading command word. The ghost-split path slices
+ * THIS array at the caret column instead of re-running anchored regexes on a
+ * suffix (which would re-color mid-line tokens and tear Jinja spans).
+ */
+function tokenizeGcodeLine(line: string): Token[] {
+  const tokens: Token[] = [];
+  let last = 0;
+  for (const m of line.matchAll(JINJA_RE)) {
+    const idx = m.index ?? 0;
+    if (idx > last) pushPlainSegments(tokens, line.slice(last, idx));
+    tokens.push({ text: m[0], color: 'var(--color-syntax-jinja)' });
+    last = idx + m[0].length;
+  }
+  if (last < line.length) pushPlainSegments(tokens, line.slice(last));
+  return tokens;
+}
+
+/**
+ * Within a non-Jinja segment: the FIRST `;` splits the comment tail (it
+ * carries the whitespace before it, so `G28 ; home` tails ` ; home`); the
+ * head gets the leading command word.
+ */
+function pushPlainSegments(tokens: Token[], seg: string): void {
+  const semi = seg.indexOf(';');
+  if (semi === -1) {
+    pushHead(tokens, seg);
+    return;
+  }
+  let tailStart = semi;
+  while (tailStart > 0 && (seg[tailStart - 1] === ' ' || seg[tailStart - 1] === '\t')) tailStart -= 1;
+  pushHead(tokens, seg.slice(0, tailStart));
+  tokens.push({ text: seg.slice(tailStart), color: 'var(--color-text-secondary)' });
+}
+
+function pushHead(tokens: Token[], head: string): void {
+  const m = GCODE_LEAD_RE.exec(head);
+  if (!m) {
+    if (head) tokens.push({ text: head });
+    return;
+  }
+  if (m[1]) tokens.push({ text: m[1] }); // leading whitespace: plain, never padded
+  tokens.push({ text: m[2], color: 'var(--color-syntax-gcode)' });
+  const rest = head.slice(m[0].length);
+  if (rest) tokens.push({ text: rest });
+}
+
+function tokensHtml(tokens: readonly Token[]): string {
+  return tokens
+    .map((t) => (t.color ? `<span style="color: ${t.color}">${escapeHtml(t.text)}</span>` : escapeHtml(t.text)))
+    .join('');
+}
+
+/** Split the token list at a CHARACTER column, cutting any straddling token. */
+function sliceTokensAt(tokens: readonly Token[], column: number): [Token[], Token[]] {
+  const before: Token[] = [];
+  const after: Token[] = [];
+  let consumed = 0;
+  let splitting = false;
+  for (const t of tokens) {
+    if (splitting) { after.push({ ...t }); continue; }
+    const end = consumed + t.text.length;
+    if (end <= column) { before.push({ ...t }); consumed = end; continue; }
+    const cut = Math.max(0, column - consumed);
+    if (cut > 0) before.push({ text: t.text.slice(0, cut), color: t.color });
+    const rest = t.text.slice(cut);
+    if (rest) after.push({ text: rest, color: t.color });
+    splitting = true;
+  }
+  return [before, after];
+}
+
+// The four legacy branches, extracted so the ghost-split path can ask which
+// renderer owns a line without duplicating the regexes.
+const COMMENT_RE = /^\s*#/;
+const SECTION_RE = /^\s*(#?)\[([^\]]+)\]\s*$/;
+const INCLUDE_RE = /^\s*\[include\s+[^\]]+\]\s*$/i;
+const PARAM_RE = /^(\s*)(#?)([A-Za-z0-9_][A-Za-z0-9_\-]*)(\s*[:=]\s*)(.*)$/;
+
+function renderLine(line: string, ctx: LineContext): string {
   const escaped = escapeHtml(line);
-  if (/^\s*#/.test(line)) {
+  if (COMMENT_RE.test(line)) {
     return `<span style="color: var(--color-text-secondary)">${escaped}</span>`;
   }
-  const sectionMatch = line.match(/^\s*(#?)\[([^\]]+)\]\s*$/);
+  const includeMatch = line.match(INCLUDE_RE);
+  if (includeMatch) {
+    // Round-1 A-03: this branch must run BEFORE the section branch —
+    // SECTION_RE also matches `[include …]`, so with the old order the
+    // include token was unreachable dead code. The whole line paints with
+    // the include color (whitespace and case preserved; INCLUDE_RE has no
+    // capture group to rebuild the header from).
+    return `<span style="color: var(--color-syntax-include)">${escaped}</span>`;
+  }
+  const sectionMatch = line.match(SECTION_RE);
   if (sectionMatch) {
     const prefix = sectionMatch[1] ? '<span style="color: var(--color-text-secondary)">#</span>' : '';
     return `${prefix}<span style="color: var(--color-syntax-section)">[${escapeHtml(sectionMatch[2])}]</span>`;
   }
-  const includeMatch = line.match(/^\s*\[include\s+([^\]]+)\]\s*$/i);
-  if (includeMatch) {
-    return `<span style="color: var(--color-syntax-include)">[include ${escapeHtml(includeMatch[1])}]</span>`;
-  }
-  const paramMatch = line.match(/^(\s*)(#?)([A-Za-z0-9_][A-Za-z0-9_\-]*)(\s*[:=]\s*)(.*)$/);
+  const paramMatch = line.match(PARAM_RE);
   if (paramMatch) {
     const [, ws, hash, key, sep, rawValue] = paramMatch;
-    return `${escapeHtml(ws)}${hash ? '<span style="color: var(--color-text-secondary)">#</span>' : ''}<span style="color: var(--color-syntax-key)">${escapeHtml(key)}</span><span style="color: var(--color-text-secondary)">${escapeHtml(sep)}</span><span style="color: var(--color-text-primary)">${escapeHtml(rawValue)}</span>`;
+    return `${escapeHtml(ws)}${hash ? '<span style="color: var(--color-text-secondary)">#</span>' : ''}<span style="color: var(--color-syntax-key)">${escapeHtml(key)}</span><span style="color: var(--color-text-secondary)">${escapeHtml(sep)}</span><span style="color: var(--color-syntax-value)">${escapeHtml(rawValue)}</span>`;
+  }
+  // Fallback: Jinja or a gcode-body line renders through the token list;
+  // everything else stays plain (the blank-line ' ' fallback law survives —
+  // tokenizeGcodeLine of an empty line yields no tokens).
+  if (HAS_JINJA_RE.test(line) || ctx.inGcode) {
+    return tokensHtml(tokenizeGcodeLine(line)) || ' ';
   }
   return escaped || ' ';
+}
+
+/**
+ * Ghost split: token-rendered lines tokenize ONCE and slice at the column —
+ * never re-render the suffix through anchored regexes (mid-line words would
+ * re-color and Jinja spans would tear). Legacy-branch lines keep today's
+ * slice behavior: their regexes are line-anchored and the suffix divergence
+ * is pre-existing law.
+ */
+function renderLineWithGhost(
+  line: string,
+  ghost: { column: number; text: string },
+  ctx: LineContext,
+): string {
+  const tokenOwned = !COMMENT_RE.test(line) && !SECTION_RE.test(line) &&
+    !INCLUDE_RE.test(line) && !PARAM_RE.test(line) &&
+    (HAS_JINJA_RE.test(line) || ctx.inGcode);
+  if (!tokenOwned) {
+    return renderLine(line.slice(0, ghost.column), ctx) +
+      ghostHtml(ghost.text) +
+      renderLine(line.slice(ghost.column), ctx);
+  }
+  const [before, after] = sliceTokensAt(tokenizeGcodeLine(line), ghost.column);
+  return tokensHtml(before) + ghostHtml(ghost.text) + (tokensHtml(after) || ' ');
 }
 
 /** Ghost span markup for a suggestion at `column` of the line. */
@@ -175,18 +344,21 @@ export function buildHighlightedHtml(text: string, options: HighlightOptions = {
   const anchors = options.runAnchors;
   const current = options.currentLine ?? null;
   const escapeAttr = (value: string) => escapeHtml(value).replace(/"/g, '&quot;');
-  return text
-    .split('\n')
+  const lines = text.split('\n');
+  // G3 context pre-pass: computed ONCE per render from the ghost-blanked
+  // walk copy, so the per-line upward walk cannot flicker between review
+  // states (a removed frame line must never become an indent stop).
+  const contexts = lineContexts(lines, options.ghostDisplayLines ?? []);
+  return lines
     .map((line, idx) => {
       const lineNumber = idx + 1;
+      const ctx = contexts[idx];
       // The ghost sits inside the line's markup at the caret column, so it
       // shares the line box and cannot shift the text that follows it.
       const atGhost = ghost && ghost.line === lineNumber && ghost.text.length > 0;
       let html = atGhost
-        ? renderLine(line.slice(0, ghost.column)) +
-          ghostHtml(ghost.text) +
-          renderLine(line.slice(ghost.column))
-        : renderLine(line);
+        ? renderLineWithGhost(line, ghost, ctx)
+        : renderLine(line, ctx);
 
       const isGhostRow = ghostRows?.has(lineNumber) ?? false;
       const tint = tintClassFor({

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { scanSections, sectionAtLine } from '../configOutline';
+import { headerNameAtLine, scanSections, sectionAtLine } from '../configOutline';
 
 describe('scanSections', () => {
   it('collects sections with their line numbers and params', () => {
@@ -116,5 +116,31 @@ describe('sectionAtLine', () => {
 
   it('clamps a line index past the end', () => {
     expect(sectionAtLine(text, 99)?.title).toBe('a');
+  });
+});
+
+describe('headerNameAtLine', () => {
+  it('returns the section name of a live header line', () => {
+    expect(headerNameAtLine('[stepper_x]')).toBe('stepper_x');
+    expect(headerNameAtLine('[gcode_macro FOO]')).toBe('gcode_macro FOO');
+    expect(headerNameAtLine('  [printer]  ')).toBe('printer');
+  });
+
+  it('returns null for commented-out headers (A5 — Mainsail parity)', () => {
+    expect(headerNameAtLine('#[stepper_x]')).toBeNull();
+    expect(headerNameAtLine('# [stepper_x]')).toBeNull();
+  });
+
+  it('returns null for include lines, case-insensitively', () => {
+    expect(headerNameAtLine('[include printer.cfg]')).toBeNull();
+    expect(headerNameAtLine('[Include printer.cfg]')).toBeNull();
+    expect(headerNameAtLine('[include macros/*.cfg]')).toBeNull();
+  });
+
+  it('returns null for non-header lines', () => {
+    expect(headerNameAtLine('key: value')).toBeNull();
+    expect(headerNameAtLine('')).toBeNull();
+    expect(headerNameAtLine('   ')).toBeNull();
+    expect(headerNameAtLine('[printer] extra')).toBeNull(); // trailing text: not a bare header
   });
 });

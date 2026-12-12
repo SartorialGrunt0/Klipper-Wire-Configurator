@@ -152,8 +152,13 @@ export function sectionTypeOf(header: string | null): string | undefined {
  * True when the caret sits inside a `gcode:` / `gcode_on_error:` block: walk up
  * to the first line with less indentation, and check whether it opens a
  * G-code block.
+ *
+ * Exported for the syntax highlighter (G3): highlighting reuses this ONE
+ * definition of "what is a gcode block" so completion and highlighting
+ * cannot drift. The per-line upward walk is bounded by block size — fine at
+ * config-file scale; hoist to a forward pass if a huge macro body ever lags.
  */
-function insideGcodeBlock(lines: string[], lineIndex: number, currentLine: string): boolean {
+export function insideGcodeBlock(lines: string[], lineIndex: number, currentLine: string): boolean {
   const indentOf = (line: string) => line.length - line.trimStart().length;
   const currentIndent = indentOf(currentLine);
   if (currentIndent === 0) return false;
