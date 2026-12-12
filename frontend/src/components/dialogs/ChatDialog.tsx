@@ -1397,9 +1397,9 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
       motion={overlayMotion}
         onClose={onClose}
         label="AI Chat"
-        panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[600px] overflow-hidden"
+        panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[600px] overflow-hidden flex flex-col max-h-[85vh]"
       >
-          <div className="flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
+          <div className="shrink-0 flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
             <h2 className="text-sm font-semibold">AI Chat</h2>
             <button aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
               <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
@@ -1407,7 +1407,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
               </svg>
             </button>
           </div>
-          <div className="p-6">
+          <div className="p-6 min-h-0 overflow-y-auto">
             <ChatSettingsPanel
               standalone
               {...settingsPanelProps}
@@ -1549,9 +1549,10 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
     <>
       {header}
 
-      {/* Inline Settings Panel */}
+      {/* Inline Settings Panel — the shrinkable scroll region: a tall form
+          must never push the header/composer out of a short viewport. */}
       {showSettings && (
-        <div className="kl-bar">
+        <div className="kl-bar min-h-0 overflow-y-auto">
           <ChatSettingsPanel standalone={false} {...settingsPanelProps} />
         </div>
       )}
@@ -1562,8 +1563,10 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
         onScroll={handleMessagesScroll}
         className={docked ? 'flex-1 overflow-y-auto p-3' : 'flex-1 overflow-y-auto p-4'}
         // The dock is a full-height column, so the modal's fixed height band
-        // is dropped rather than translated into a shorter window.
-        style={docked ? undefined : { minHeight: 350, maxHeight: 450 }}
+        // is dropped rather than translated into a shorter window. With the
+        // settings form open, the band's floor shrinks so the form (the thing
+        // just clicked open) keeps the space and the composer stays on screen.
+        style={docked ? undefined : { minHeight: showSettings ? 120 : 350, maxHeight: 450 }}
       >
         <ChatMessageList
           messages={messages}
@@ -1743,7 +1746,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
       motion={overlayMotion}
       onClose={onClose}
       label="AI Chat"
-      panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[620px] overflow-hidden flex flex-col"
+      panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[620px] overflow-hidden flex flex-col max-h-[85vh]"
     >
       {body}
       {overlays}
