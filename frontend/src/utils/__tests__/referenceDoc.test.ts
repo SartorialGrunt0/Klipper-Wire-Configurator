@@ -84,4 +84,71 @@ describe('findSectionHeading', () => {
     const spaced = extractHeadings('### [mcu my_extra_mcu]');
     expect(findSectionHeading('mcu my_extra_mcu', spaced)?.id).toBe('mcu-my-extra-mcu');
   });
+
+  // Defect fix (Cliff 2026-12-11): real configs name sections by TYPE +
+  // INSTANCE (`[tmc2209 stepper_x]`, `[neopixel led]`) or by a variant the
+  // doc folds into a generic section (`[stepper_x]` under `### [stepper]`).
+  // Resolution walks a candidate chain: exact name → first word → stripped
+  // trailing `_segments` — exact matches always win, no-candidate = null.
+  describe('candidate chain (template objects & variants)', () => {
+    const doc = extractHeadings(
+      [
+        '### [mcu]',
+        '### [mcu my_extra_mcu]',
+        '### [stepper]',
+        '### [stepper_z1]',
+        '### [gcode_macro]',
+        '### [neopixel]',
+        '### [fan_generic]',
+        '### [tmc2209]',
+        '### [extruder]',
+        '### [extruder1]',
+        '### [temperature_sensor]',
+        '### [bed_mesh]',
+        '### [probe]',
+      ].join('\n'),
+    );
+
+    it('template objects land on their type heading', () => {
+      expect(findSectionHeading('tmc2209 stepper_x', doc)?.id).toBe('tmc2209');
+      expect(findSectionHeading('neopixel led_strip', doc)?.id).toBe('neopixel');
+      expect(findSectionHeading('fan_generic housekeeping', doc)?.id).toBe('fan-generic');
+      expect(findSectionHeading('temperature_sensor mcu_temp', doc)?.id).toBe('temperature-sensor');
+      expect(findSectionHeading('gcode_macro PARK', doc)?.id).toBe('gcode-macro');
+      expect(findSectionHeading('mcu rpi', doc)?.id).toBe('mcu');
+    });
+
+    it('underscore variants strip to the generic section', () => {
+      expect(findSectionHeading('stepper_x', doc)?.id).toBe('stepper');
+      expect(findSectionHeading('stepper_y', doc)?.id).toBe('stepper');
+    });
+
+    it('exact matches win over candidates', () => {
+      // stepper_z1 has its own heading — must not degrade to [stepper]
+      expect(findSectionHeading('stepper_z1', doc)?.id).toBe('stepper-z1');
+      expect(findSectionHeading('mcu my_extra_mcu', doc)?.id).toBe('mcu-my-extra-mcu');
+      // bed_mesh must stay on itself, never drift via a 'bed' candidate
+      expect(findSectionHeading('bed_mesh', doc)?.id).toBe('bed-mesh');
+    });
+
+    it('stripping never creates a prefix false-positive', () => {
+      // 'bed_screws' strips to 'bed' → no heading 'bed' exists, and the
+      // no-prefix rule must keep it from landing on bed_mesh/bed_screws kin
+      expect(findSectionHeading('bed_oxygen', doc)).toBeNull();
+    });
+
+    it('trailing-digit variants fall back to the family docs', () => {
+      // extruder1 has its own heading (exact wins); 2+ are documented under [extruder]
+      expect(findSectionHeading('extruder2', doc)?.id).toBe('extruder');
+      expect(findSectionHeading('extruder12', doc)?.id).toBe('extruder');
+      // a numbered type whose STEM is undocumented stays null — digit
+      // stripping must never invent a match
+      expect(findSectionHeading('bme280', doc)).toBeNull();
+    });
+
+    it('null when no candidate is documented', () => {
+      expect(findSectionHeading('totally_bogus thing', doc)).toBeNull();
+      expect(findSectionHeading('totally_bogus_thing', doc)).toBeNull();
+    });
+  });
 });
