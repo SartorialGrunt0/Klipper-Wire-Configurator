@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
+import { useState, useCallback, useMemo, useRef, useEffect, useLayoutEffect } from 'react';
 import { useConfigStore } from '../stores/configStore';
 import { useGraphStore } from '../stores/graphStore';
 import { useVisibility } from '../stores/validationSettingsStore';
@@ -304,7 +304,21 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
 
   // File management state
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; file: string } | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const contextMenuMotion = useDialogMotion(Boolean(contextMenu), { enterMs: MOTION.menuMs });
+  // Short-viewport law: the menu anchors at the cursor, and a fixed popover
+  // contributes no page scroll — anything past the bottom edge is unreachable.
+  // Measure post-layout instead of assuming an item count (that assumption is
+  // the bug class). No dep array: React rewrites the inline `top` on every
+  // commit, so the clamp is re-applied after each render, not just on open.
+  useLayoutEffect(() => {
+    const el = contextMenuRef.current;
+    if (!el || !contextMenu) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.bottom > window.innerHeight - 8) {
+      el.style.top = `${Math.max(8, window.innerHeight - 8 - rect.height)}px`;
+    }
+  });
   const [confirmDelete, setConfirmDelete] = useState<{ file: string } | null>(null);
   const confirmDeleteMotion = useDialogMotion(Boolean(confirmDelete));
   const [renameDialog, setRenameDialog] = useState<{ file: string; value: string } | null>(null);
@@ -2133,6 +2147,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       {/* File context menu */}
       {contextMenuView && contextMenuMotion.mounted && (
         <div
+          ref={contextMenuRef}
           className="kl-menu fixed z-50 bg-[var(--color-bg-secondary)] border border-[var(--color-bg-tertiary)] rounded-lg shadow-xl py-1 min-w-[140px]"
           style={{ left: contextMenuView.x, top: contextMenuView.y, ...contextMenuMotion.vars }}
           data-phase={contextMenuMotion.phase}

@@ -2677,7 +2677,7 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
             onClose={() => setShowExitDialog(false)}
             label="Unapplied macro changes"
             backdropClassName="fixed inset-0 z-[68] flex items-center justify-center bg-black/45"
-            panelClassName="w-[min(92vw,760px)] rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] p-4 shadow-2xl"
+            panelClassName="w-[min(92vw,760px)] max-h-[85vh] overflow-y-auto rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] p-4 shadow-2xl"
           >
               <div className="mb-4 flex items-start justify-between gap-4">
                 <div>

@@ -901,3 +901,20 @@ input[type="radio"] {
   transform: translate(-50%, -50%);
   border-radius: 50%;
 }
+
+/* Short-viewport law: a fixed-position menu contributes no page scroll, so a
+   menu taller than the viewport is permanently unreachable (the AI-chat
+   Settings menu, V2.9.3). Every kl-menu gets a viewport-relative ceiling with
+   internal scroll as the floor guarantee. It lives INSIDE @layer utilities:
+   unlayered CSS outranks layered rules regardless of specificity, and
+   per-surface caps (the completion popup's max-h-64, the Toolbar menu's
+   calc(100vh-64px)) must keep winning. Short menus opened at the bottom edge
+   need the post-layout position clamp (TextEditor file context menu,
+   NodeActions confirm popover) — a ceiling never moves content that already
+   fits. */
+@layer utilities {
+  :where(.kl-menu) {
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
+  }
+}

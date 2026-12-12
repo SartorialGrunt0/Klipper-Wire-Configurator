@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef, useState } from 'react';
+import { memo, useCallback, useRef, useState, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useGraphStore } from '../../stores/graphStore';
 import { useDialogMotion } from '../../hooks/useDialogMotion';
@@ -59,6 +59,19 @@ function NodeActions({ nodeId, color, onDeleteRequested }: NodeActionsProps) {
   const confirmStyle = rect
     ? { top: rect.bottom + 6, left: Math.max(8, rect.right - 220), width: 220, zIndex: CONFIRM_Z_INDEX }
     : { top: -9999, left: -9999, width: 220, zIndex: CONFIRM_Z_INDEX };
+  // Short-viewport law: a node card at the canvas bottom anchors the fixed
+  // popover past the fold, where it contributes no page scroll. Measure the
+  // mounted popover instead of hard-coding its height (the copy wraps; an
+  // assumed height is the bug class this clamp replaces).
+  const confirmRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const el = confirmRef.current;
+    if (!el || !showConfirm) return;
+    const popoverRect = el.getBoundingClientRect();
+    if (popoverRect.bottom > window.innerHeight - 8) {
+      el.style.top = `${Math.max(8, window.innerHeight - 8 - popoverRect.height)}px`;
+    }
+  });
 
   return (
     <div className="flex items-center gap-0.5 ml-auto shrink-0">
@@ -86,6 +99,7 @@ function NodeActions({ nodeId, color, onDeleteRequested }: NodeActionsProps) {
 
       {confirmMotion.mounted && createPortal(
         <div
+          ref={confirmRef}
           className="kl-menu fixed rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] p-3 shadow-2xl"
           style={{ ...confirmStyle, ...confirmMotion.vars }}
           data-phase={confirmMotion.phase}
