@@ -18,16 +18,21 @@ from typing import Any
 
 from services.flash_log import logger
 from services.native_services import (
+    get_default_config_path,
     klipper_service_can_control,
     klipper_service_start_command,
+    klipper_service_state,
     klipper_service_stop_command,
     load_settings,
     save_settings,
     list_uart_devices,
     list_usb_serial_devices,
     list_can_interfaces,
+    query_canbus_uuids,
+    _query_moonraker_klippy_state,
     _query_moonraker_print_status,
 )
+from parser.config_parser import parse_config_file
 
 _SUPPORTED_TARGETS = {"klipper", "katapult"}
 
@@ -1038,6 +1043,109 @@ def _katapult_can_flash_device_candidates(script_path: Path, interface: str = "c
     return candidates
 
 
+_CAN_CONFIG_UUID_RE = re.compile(r"[0-9a-f]{12}")
+
+
+def _config_can_uuid_candidates(config_dir: str | Path | None = None) -> list[dict[str, Any]]:
+    """CAN UUIDs from the Klipper config files on disk.
+
+    A node bound through ``canbus_uuid`` answers no passive query whatsoever
+    (QUERY_UNASSIGNED-style queries list only UNBOUND boards), and klipper
+    derives each node's CANID from exactly these config values at connect —
+    so while a klippy owns the bus, the config it loaded IS the live list of
+    assigned nodes. Zero bus traffic, zero risk; the only staleness is an
+    edit made since klipper's last start.
+    """
+    if config_dir is None:
+        config_dir = str(load_settings().get("config_path") or "").strip() or get_default_config_path()
+    candidates: list[dict[str, Any]] = []
+    try:
+        paths = sorted(Path(config_dir).glob("*.cfg"))
+    except OSError:
+        return candidates
+    for path in paths:
+        try:
+            parsed = parse_config_file(path)
+        except Exception:
+            continue  # one unreadable file must not hide the others
+        for section in parsed.sections:
+            if section.section_type != "mcu" or section.is_commented_out:
+                continue
+            uuid = ""
+            interface = ""
+            for param in section.params:
+                if param.is_commented_out:
+                    continue
+                if param.key == "canbus_uuid":
+                    uuid = str(param.value or "").strip().lower()
+                elif param.key == "canbus_interface":
+                    interface = str(param.value or "").strip()
+            if not _CAN_CONFIG_UUID_RE.fullmatch(uuid) or uuid == "0" * 12:
+                continue
+            candidates.append({
+                "value": uuid,
+                "label": f"CAN UUID: {uuid} ({interface or 'can0'}, Klipper (config))",
+                "transport": "can_uuid",
+                "interface": interface or "can0",
+                "preferred_flash_method": _FLASH_METHOD_FLASHTOOL,
+                "mode": "app",
+            })
+    return candidates
+
+
+def _safe_can_device_candidates(interface: str = "can0") -> list[dict[str, Any]]:
+    """CAN candidates from bus-safe sources: the UNASSIGNED-only query first
+    (an observation beats an inference, so probe entries dedupe ahead of
+    config entries), then the config-derived assigned UUIDs.
+
+    Responders to the unassigned query are, by definition, boards NO klippy
+    owns — bootloaders or unbound firmware — which is why 'bootloader' is an
+    honest mode for them. The existing query_canbus_uuids service drops the
+    Application field; it is not needed for that claim.
+    """
+    candidates: list[dict[str, Any]] = []
+    query = query_canbus_uuids(interface)
+    for raw_uuid in query.get("uuids", []):
+        uuid = str(raw_uuid).strip().lower()
+        if not _CAN_CONFIG_UUID_RE.fullmatch(uuid):
+            continue
+        candidates.append({
+            "value": uuid,
+            "label": f"CAN UUID: {uuid} ({interface}, Unassigned)",
+            "transport": "can_uuid",
+            "interface": interface,
+            "preferred_flash_method": _FLASH_METHOD_FLASHTOOL,
+            "mode": "bootloader",
+        })
+    candidates.extend(_config_can_uuid_candidates())
+    return candidates
+
+
+def _can_broadcast_query_is_safe() -> bool:
+    """True only when NOTHING can own the CAN bus. Moonraker's explicit
+    'disconnected' wins; an UNKNOWN klippy state falls back to the klipper
+    service probe (Moonraker-less benches); absent/unknown answers stay
+    conservative — never gamble a CLEAR_NODE_ID broadcast on a bus that
+    cannot be read."""
+    state = _query_moonraker_klippy_state(timeout=1.0)
+    if state is not None:
+        return state == "disconnected"
+    return klipper_service_state() in {"inactive", "failed"}
+
+
+def _can_flash_device_candidates(script_path: Path | None, interface: str = "can0") -> list[dict[str, Any]]:
+    """CAN UUID candidates, enumerated by a probe that fits bus ownership.
+
+    ``flashtool -q`` enumerates EVERYTHING by first broadcasting
+    CLEAR_NODE_ID — which un-assigns every node a running klippy owns and
+    faults klippy out (self-healing only when klipper next starts). Run it
+    only when the bus is provably idle; otherwise fall back to the two
+    zero-impact sources (_safe_can_device_candidates)."""
+    if script_path is not None and _can_broadcast_query_is_safe():
+        return _katapult_can_flash_device_candidates(script_path, interface)
+    return _safe_can_device_candidates(interface)
+
+
 def _preferred_flash_method_for_device(
     flash_device: str,
     method_candidates: list[dict[str, Any]],
@@ -1594,17 +1702,18 @@ def scan_flash_target_devices(
             mode=candidate.get("mode"),
         )
 
-    # Katapult CAN bus UUIDs (flashtool.py -q, potentially slow)
-    if katapult_script_path is not None:
-        for candidate in _katapult_can_flash_device_candidates(katapult_script_path):
-            _append_flash_device_candidate(
-                candidates, seen_values,
-                candidate["value"], candidate["label"],
-                transport=candidate.get("transport") or "can_uuid",
-                interface=candidate.get("interface") or "can0",
-                preferred_flash_method=candidate.get("preferred_flash_method"),
-                mode=candidate.get("mode"),
-            )
+    # CAN UUIDs — the probe depends on bus ownership: flashtool -q starts
+    # with a CLEAR_NODE_ID broadcast and would un-assign every node a
+    # running klippy owns. See _can_flash_device_candidates.
+    for candidate in _can_flash_device_candidates(katapult_script_path):
+        _append_flash_device_candidate(
+            candidates, seen_values,
+            candidate["value"], candidate["label"],
+            transport=candidate.get("transport") or "can_uuid",
+            interface=candidate.get("interface") or "can0",
+            preferred_flash_method=candidate.get("preferred_flash_method"),
+            mode=candidate.get("mode"),
+        )
 
     # Serial / UART devices (fast filesystem scan)
     if machine_symbols & {"MACH_ATSAM", "MACH_ATSAMD", "MACH_AVR", "MACH_LPC176X", "MACH_STM32"}:

@@ -9,6 +9,8 @@ from services.flash_targets import (  # noqa: E402
     _FLASH_METHOD_DFU_UTIL,
     _FLASH_METHOD_FLASHTOOL,
     _FLASH_METHOD_MAKE_FLASH,
+    _can_flash_device_candidates,
+    _config_can_uuid_candidates,
     _is_dfu_util_success,
     _katapult_can_flash_device_candidates,
     _parse_dfu_util_flash_candidates,
@@ -28,6 +30,19 @@ from services.flash_targets import (  # noqa: E402
 )
 
 import services.flash_targets as flash_targets  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _neutralize_live_can_probes(monkeypatch):
+    """No test in this file may reach a live CAN probe, a Moonraker port, or
+    the real config dir (pitfall 14 — the CAN scan leg now asks who owns the
+    bus): klippy state -> unknown (conservative), service -> absent, safe
+    probe -> empty, config-derived -> empty. Individual tests override."""
+    monkeypatch.setattr(flash_targets, '_query_moonraker_klippy_state', lambda timeout=1.0: None)
+    monkeypatch.setattr(flash_targets, 'klipper_service_state', lambda: '')
+    monkeypatch.setattr(flash_targets, 'query_canbus_uuids',
+                        lambda interface='can0': {'uuids': [], 'interface': interface, 'error': None})
+    monkeypatch.setattr(flash_targets, '_config_can_uuid_candidates', lambda **kw: [])
 
 
 class _FakeSymbol:
@@ -249,7 +264,7 @@ def test_get_flash_target_state_keeps_dynamic_can_candidates_in_scan_results(mon
     monkeypatch.setattr('services.flash_targets.list_usb_serial_devices', lambda: [])
     monkeypatch.setattr('services.flash_targets.list_uart_devices', lambda: [])
     monkeypatch.setattr(
-        'services.flash_targets._katapult_can_flash_device_candidates',
+        'services.flash_targets._can_flash_device_candidates',
         lambda script, interface='can0': [{
             'value': 'aabbccddeeff',
             'label': 'CAN UUID: aabbccddeeff (can0, Katapult)',
@@ -1692,3 +1707,154 @@ def test_plan_prepends_entry_for_by_path_device(monkeypatch, tmp_path):
     planned = _flashtool_plan(monkeypatch, tmp_path, '/dev/serial/by-path/platform-x-usb-0:1.2:1.0-port0')
 
     assert any('-r' in command for command in planned['commands'])
+
+
+# --- CAN scan vs bus ownership (2026-12: flashtool -q starts with a
+# CLEAR_NODE_ID broadcast, which un-assigns every node a running klippy owns) ---
+
+def _stub_can_scan(monkeypatch, tmp_path, *, klippy_state=None, service_state='',
+                   script=True, q_calls=None, probe_uuids=(), config_candidates=()):
+    """Standard checkout + all scan legs stubbed; the CAN seams record/return
+    what the test asks for. q_calls collects every -q invocation."""
+    config_path = tmp_path / '.config'
+    config_path.write_text('CONFIG_MACH_STM32F042=y\n', encoding='utf-8')
+    monkeypatch.setattr('services.flash_targets.resolve_flash_target_checkout',
+                        lambda target, checkout_path=None, **kw: (tmp_path, None))
+    monkeypatch.setattr('services.flash_targets._load_target_kconfig_state',
+                        lambda target, checkout_path: (object(), _FakeKconf(MACH_STM32F042='y'), config_path))
+    monkeypatch.setattr('services.flash_targets._rp2040_usb_flash_device_candidates', lambda: [])
+    monkeypatch.setattr('services.flash_targets._dfu_flash_device_candidates', lambda: [])
+    monkeypatch.setattr('services.flash_targets.list_usb_serial_devices', lambda: [])
+    monkeypatch.setattr('services.flash_targets.list_uart_devices', lambda: [])
+    monkeypatch.setattr(flash_targets, '_katapult_flashtool_path',
+                        lambda target, checkout_path: (tmp_path / 'flashtool.py') if script else None)
+    monkeypatch.setattr(flash_targets, '_query_moonraker_klippy_state', lambda timeout=1.0: klippy_state)
+    monkeypatch.setattr(flash_targets, 'klipper_service_state', lambda: service_state)
+    monkeypatch.setattr(flash_targets, 'query_canbus_uuids',
+                        lambda interface='can0': {'uuids': list(probe_uuids), 'interface': interface, 'error': None})
+    monkeypatch.setattr(flash_targets, '_config_can_uuid_candidates', lambda **kw: list(config_candidates))
+
+    def _q(script_path, interface='can0'):
+        if q_calls is not None:
+            q_calls.append(script_path)
+        return [{
+            'value': 'cafe00000000',
+            'label': f'CAN UUID: cafe00000000 ({interface}, Katapult)',
+            'transport': 'can_uuid',
+            'interface': interface,
+            'preferred_flash_method': _FLASH_METHOD_FLASHTOOL,
+            'mode': 'bootloader',
+        }]
+
+    monkeypatch.setattr(flash_targets, '_katapult_can_flash_device_candidates', _q)
+
+
+def _config_candidate(uuid, interface='can0'):
+    return {
+        'value': uuid,
+        'label': f'CAN UUID: {uuid} ({interface}, Klipper (config))',
+        'transport': 'can_uuid',
+        'interface': interface,
+        'preferred_flash_method': _FLASH_METHOD_FLASHTOOL,
+        'mode': 'app',
+    }
+
+
+def test_scan_can_runs_broadcast_query_only_when_klippy_disconnected(monkeypatch, tmp_path):
+    calls = []
+    _stub_can_scan(monkeypatch, tmp_path, klippy_state='disconnected', q_calls=calls)
+
+    scan_result = scan_flash_target_devices('klipper', str(tmp_path))
+
+    assert len(calls) == 1
+    assert [candidate['value'] for candidate in scan_result['candidates']] == ['cafe00000000']
+
+
+def test_scan_can_uses_safe_enumeration_while_klippy_connected(monkeypatch, tmp_path):
+    calls = []
+    _stub_can_scan(monkeypatch, tmp_path, klippy_state='ready', q_calls=calls,
+                   probe_uuids=['a1b2c3d4e5f6'],
+                   config_candidates=[_config_candidate('f3cc6f667348')])
+
+    scan_result = scan_flash_target_devices('klipper', str(tmp_path))
+
+    # The broadcast must never fire while klippy owns the bus, and both safe
+    # sources must land: config = assigned (app) nodes, query = unassigned ones.
+    assert calls == []
+    by_value = {candidate['value']: candidate for candidate in scan_result['candidates']}
+    assert set(by_value) == {'f3cc6f667348', 'a1b2c3d4e5f6'}
+    assert by_value['f3cc6f667348']['mode'] == 'app'
+    assert by_value['f3cc6f667348']['transport'] == 'can_uuid'
+    assert by_value['a1b2c3d4e5f6']['mode'] == 'bootloader'
+
+
+def test_scan_can_runs_query_when_state_unknown_but_service_inactive(monkeypatch, tmp_path):
+    # Moonraker-less bench with Klipper stopped: the service probe answers the
+    # ownership question, so the full -q enumeration is safe and useful.
+    calls = []
+    _stub_can_scan(monkeypatch, tmp_path, klippy_state=None, service_state='inactive', q_calls=calls)
+
+    scan_result = scan_flash_target_devices('klipper', str(tmp_path))
+
+    assert len(calls) == 1
+    assert scan_result['candidates'][0]['value'] == 'cafe00000000'
+
+
+def test_scan_can_unknown_state_active_service_stays_conservative(monkeypatch, tmp_path):
+    calls = []
+    _stub_can_scan(monkeypatch, tmp_path, klippy_state=None, service_state='active',
+                   q_calls=calls, probe_uuids=['a1b2c3d4e5f6'])
+
+    scan_result = scan_flash_target_devices('klipper', str(tmp_path))
+
+    assert calls == []
+    assert [candidate['value'] for candidate in scan_result['candidates']] == ['a1b2c3d4e5f6']
+
+
+def test_scan_can_without_katapult_still_lists_config_uuids(monkeypatch, tmp_path):
+    # Config-derived candidates need no flashtool script; the method gating
+    # (Katapult notice/reason) happens at capability level, not here.
+    calls = []
+    _stub_can_scan(monkeypatch, tmp_path, klippy_state='ready', script=False,
+                   q_calls=calls, config_candidates=[_config_candidate('f3cc6f667348')])
+
+    scan_result = scan_flash_target_devices('klipper', str(tmp_path))
+
+    assert calls == []
+    assert [candidate['value'] for candidate in scan_result['candidates']] == ['f3cc6f667348']
+
+
+def test_scan_can_probe_candidate_wins_dedup_over_config(monkeypatch, tmp_path):
+    # A UUID both in config and answering as UNASSIGNED was re-flashed (or is
+    # a first boot): the observation beats the inference — bootloader mode
+    # shows the right notice and skips any app-mode assumption.
+    shared = 'f3cc6f667348'
+    _stub_can_scan(monkeypatch, tmp_path, klippy_state='ready',
+                   probe_uuids=[shared], config_candidates=[_config_candidate(shared)])
+
+    scan_result = scan_flash_target_devices('klipper', str(tmp_path))
+
+    assert [candidate['value'] for candidate in scan_result['candidates']] == [shared]
+    by_value = {candidate['value']: candidate for candidate in scan_result['candidates']}
+    assert by_value[shared]['mode'] == 'bootloader'
+
+
+def test_config_can_uuid_candidates_reads_mcu_sections_from_disk(tmp_path):
+    (tmp_path / 'printer.cfg').write_text(
+        '[mcu]\nserial: /dev/ttyS0\n', encoding='utf-8')
+    (tmp_path / 'EBB.cfg').write_text(
+        '[mcu EBBCan]\ncanbus_uuid: F3CC6F667348\ncanbus_interface: can1\n', encoding='utf-8')
+    (tmp_path / 'old.cfg').write_text(
+        '[mcu old]\n# canbus_uuid: aabbccddeeff\n', encoding='utf-8')
+    (tmp_path / 'broken.cfg').write_text(
+        '[mcu bad]\ncanbus_uuid: not-a-uuid\n', encoding='utf-8')
+    (tmp_path / 'zero.cfg').write_text(
+        '[mcu zero]\ncanbus_uuid: 000000000000\n', encoding='utf-8')
+
+    candidates = _config_can_uuid_candidates(tmp_path)
+
+    assert [candidate['value'] for candidate in candidates] == ['f3cc6f667348']
+    assert candidates[0]['interface'] == 'can1'
+    assert candidates[0]['mode'] == 'app'
+    assert candidates[0]['transport'] == 'can_uuid'
+    assert candidates[0]['preferred_flash_method'] == _FLASH_METHOD_FLASHTOOL

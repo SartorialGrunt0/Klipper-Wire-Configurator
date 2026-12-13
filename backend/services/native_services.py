@@ -953,6 +953,33 @@ def _query_moonraker_print_status(timeout: float = 2.0) -> dict[str, Any]:
     return fallback
 
 
+def _query_moonraker_klippy_state(timeout: float = 1.0) -> str | None:
+    """klippy's connection state as Moonraker reports it ('ready',
+    'startup', 'disconnected', ...), or None when UNKNOWN.
+
+    Deliberately stricter than _query_moonraker_print_status's
+    unreachable-fallback: an unreachable Moonraker stays UNKNOWN here. The
+    only current caller (the CAN scan leg) treats unknown as "klippy might
+    own the bus", because what it prevents — a CLEAR_NODE_ID broadcast on a
+    live bus — is disruptive, while the cost of being conservative is only
+    a thinner candidate list.
+    """
+    api_key = _moonraker_api_key()
+    headers = {"X-Api-Key": api_key} if api_key else None
+
+    for base_url in _moonraker_base_urls():
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                response = client.get(f"{base_url}/printer/info", headers=headers)
+                response.raise_for_status()
+            state = response.json().get("result", {}).get("state")
+        except (httpx.HTTPError, ValueError, AttributeError):
+            continue
+        if isinstance(state, str) and state.strip():
+            return state.strip().lower()
+    return None
+
+
 def _build_klippy_log_search_terms(section_name: str | None = None, error_text: str | None = None) -> list[str]:
     """Build a small list of useful search fragments for a klippy log excerpt."""
     terms: list[str] = []
