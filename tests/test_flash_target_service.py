@@ -1,5 +1,6 @@
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -559,6 +560,40 @@ def test_get_flash_target_state_reuses_cached_kconfig_tree(monkeypatch, tmp_path
     assert kconf.syms['MACH_STM32'].str_value == 'y'
     assert kconf.syms['MACH_AVR'].str_value == 'n', 'stale symbol from the first request leaked'
     assert len(kconf.loads) == 2, 'config must be reloaded fresh on every request'
+
+
+class _TypeLib:
+    """Stand-in for the kconfiglib module's type constants."""
+    BOOL, TRISTATE, STRING, INT, HEX = range(5)
+
+
+def test_assignment_string_value_in_menuconfig_quotes_is_not_double_escaped():
+    # The writer adds the quotes, so a value pasted in menuconfig shape
+    # ("PD3") must be unwrapped first — otherwise .config gets
+    # CONFIG_X="\"PD3\"" and the firmware build dies in the
+    # compile-time-request step (bench repro, 2026-12-13).
+    sym = SimpleNamespace(orig_type=_TypeLib.STRING)
+    line = flash_targets._assignment_to_config_line(_TypeLib(), 'STATUS_LED_PIN', sym, '"PD3"')
+    assert line == 'CONFIG_STATUS_LED_PIN="PD3"'
+
+
+def test_assignment_plain_string_value_is_quoted_once():
+    sym = SimpleNamespace(orig_type=_TypeLib.STRING)
+    line = flash_targets._assignment_to_config_line(_TypeLib(), 'STATUS_LED_PIN', sym, 'PD3')
+    assert line == 'CONFIG_STATUS_LED_PIN="PD3"'
+
+
+def test_run_commands_children_do_not_inherit_srctree(monkeypatch, tmp_path):
+    # Same process-wide srctree window as the job-runner test: the sync
+    # executor's children (make olddefconfig/genconfig, flashtool) must not
+    # see the ambient parse scratch either.
+    monkeypatch.setenv('srctree', str(tmp_path / 'poisoned-checkout'))
+    script = "import os; print('SRCTREE=' + repr(os.environ.get('srctree')))"
+
+    result = flash_targets._run_commands('klipper', tmp_path, [[sys.executable, '-c', script]], 30)
+
+    assert result['success'] is True
+    assert 'SRCTREE=None' in result['log']
 
 
 def test_save_flash_target_config_invalidates_kconfig_cache(monkeypatch, tmp_path):
