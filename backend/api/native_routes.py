@@ -502,7 +502,9 @@ def set_flash_checkout_path(target: str, data: FlashCheckoutPathUpdate):
 @router.get("/flash/{target}")
 def flash_target_state(target: str, checkout_path: str | None = None, help_limit: int = 0):
     """Return menuconfig fields and artifacts for a local flash target checkout."""
-    return get_flash_target_state(_validated_target(target), checkout_path, help_limit=help_limit)
+    return get_flash_target_state(
+        _validated_target(target), checkout_path,
+        help_limit=help_limit, include_print_guard=True)
 
 
 @router.get("/flash/{target}/field-help")

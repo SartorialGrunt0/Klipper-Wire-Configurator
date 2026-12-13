@@ -63,6 +63,41 @@ class _FakeJobRunner:
         return True
 
 
+def test_flash_state_route_includes_print_guard(monkeypatch, tmp_path):
+    """r2-03 wiring: the dialog-facing GET carries print_guard (opt-in at the
+    service layer); config checkout/kconfig stubs keep it HTTP-free."""
+    import services.flash_targets as flash_targets_module
+
+    config = tmp_path / '.config'
+    config.write_text('CONFIG_MACH_AVR=y\n', encoding='utf-8')
+    monkeypatch.setattr(flash_targets_module, 'resolve_flash_target_checkout',
+                        lambda target, checkout_path=None, **kw: (tmp_path, None))
+    class _ShimKconf:
+        syms = {}
+
+        def node_iter(self):
+            return iter([])
+
+        def load_config(self, filename):
+            pass
+
+        def unset_values(self):
+            pass
+
+    monkeypatch.setattr(flash_targets_module, '_load_target_kconfig_state',
+                        lambda target, checkout_path: (object(), _ShimKconf(), config))
+    monkeypatch.setattr(flash_targets_module, '_serialize_kconfig_fields',
+                        lambda kconfiglib, kconf, help_limit=0: [])
+    monkeypatch.setattr(flash_targets_module, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': False, 'print_state': 'unknown',
+                                         'print_filename': None})
+
+    response = client.get('/api/native/flash/klipper', params={'checkout_path': str(tmp_path)})
+
+    assert response.status_code == 200
+    assert response.json()['print_guard'] == 'unreadable'
+
+
 def test_blocking_subprocess_routes_are_sync():
     """Blocking subprocess/socket/file routes must run in the threadpool,
     not on the FastAPI event loop (a frozen loop stalls AI chat, config
@@ -253,6 +288,7 @@ def test_flash_target_route_starts_job_and_forwards_device(monkeypatch):
             'flash_device': flash_device or '',
             'flash_method': flash_method or '',
             'plan_warnings': [],
+            'success_markers': {'make flash NOSUDO=1': ['Write complete']},
         }
 
     monkeypatch.setattr(native_routes, 'plan_flash_flash_job', fake_plan)
@@ -278,7 +314,9 @@ def test_flash_target_route_starts_job_and_forwards_device(monkeypatch):
         'flash_device': '0483:df11',
         'flash_method': 'dfu_util',
         'cleanup_commands': None,
-        'success_markers': None,
+        # F10 lock: the plan's marker map must actually be forwarded — the
+        # old fake omitted the key so this asserted None either way.
+        'success_markers': {'make flash NOSUDO=1': ['Write complete']},
         'plan_warnings': [],
     }]
 

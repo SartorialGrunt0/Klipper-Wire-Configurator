@@ -25,6 +25,8 @@ from services.flash_targets import (
     _bootloader_flash_device_ids,
     _flash_success_markers_error,
     _is_dfu_util_success,
+    _is_klipper_stop_command,
+    _print_recheck_before_stop,
 )
 
 logger = logging.getLogger(__name__)
@@ -40,8 +42,9 @@ _BOOTLOADER_MAY_BE_LEFT_HINT = (
 )
 _DTR_AUTO_RESET_HINT = (
     "Bootloader entry ran but the upload failed. USB-UART adapters that "
-    "auto-reset on open (CH340/CP210x) cannot be entered in software — use "
-    "the bootloader method or enter bootloader mode manually."
+    "auto-reset on open (CH340/CP210x class) are not reliably enterable in "
+    "software — retry via the bootloader method or enter bootloader mode "
+    "manually."
 )
 
 
@@ -213,6 +216,18 @@ class FlashJobRunner:
                     success, error = False, "Cancelled."
                     break
                 self._append(job, f"$ {' '.join(command)}")
+                if _is_klipper_stop_command(command):
+                    # TOCTOU gate: the plan-time check only covered the
+                    # instant of the POST. A print that started after the
+                    # user confirmed must abort before Klipper goes down;
+                    # an unreadable state proceeds (already confirmed blind)
+                    # with a job-log record.
+                    recheck_error, recheck_log = _print_recheck_before_stop()
+                    if recheck_log is not None:
+                        self._append(job, recheck_log)
+                    if recheck_error is not None:
+                        success, error = False, recheck_error
+                        break
                 try:
                     process = subprocess.Popen(
                         command,
@@ -236,6 +251,11 @@ class FlashJobRunner:
                     self._terminate(process)
                     process.wait()
                     success, error = False, "Cancelled."
+                    if " ".join(command) in job.success_markers:
+                        # The command had already started — the same
+                        # between-modes window the cancel branch below
+                        # reports, so the hint must not be skipped here.
+                        self._append(job, _BOOTLOADER_MAY_BE_LEFT_HINT)
                     break
 
                 timer = threading.Timer(self._command_timeout, self._timeout_process, args=(job, process))
@@ -277,7 +297,7 @@ class FlashJobRunner:
                     # the MCU immediately runs the uploaded code and stops
                     # enumerating as a DFU device, which dfu-util reports as an
                     # error. Detect success from the log, not the exit code.
-                    if _is_dfu_util_success(command, "".join(command_output)):
+                    if _is_dfu_util_success(command, "".join(command_output), returncode):
                         logger.info("dfu-util reported success for %s despite exit code %s", " ".join(command), returncode)
                     else:
                         success, error = False, f"{' '.join(command)} failed with exit code {returncode}."

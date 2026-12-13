@@ -42,7 +42,7 @@ Mainboard (Spider when it runs Katapult as a USB-CAN bridge) — the README's `-
 4. Upload via `dfu-util` (if the board is DFU-capable) or `flashtool.py -d /dev/serial/by-id/usb-katapult_<id>` (Katapult-USB).
 5. Verify mainboard still enumerates as a CAN adapter (`lsusb` + `ip a` shows can0), then `sudo service klipper start`.
 
-Implementation implication: KWC's flashtool CAN/serial job currently runs a single command sequence. The canonical flow needs (a) klipper service stop before step 3, (b) an explicit `-r` bootloader-entry command that returns "Flash success" but is not the flash, (c) a `-q` verify between entry and flash, and (d) klipper service start + `FIRMWARE_RESTART` after. Whether the `-r` + verify steps belong inside the automated job or as pre-flight guidance is a Phase 7 design decision.
+Implementation implication: KWC's flashtool CAN/serial job currently runs a single command sequence. The canonical flow needs (a) klipper service stop before step 3, (b) an explicit `-r` bootloader-entry command that returns "Flash success" but is not the flash, (c) a `-q` verify between entry and flash, and (d) klipper service start + `FIRMWARE_RESTART` after. RESOLVED (`fix/flash-bootloader-entry`, 2026-12-12): the job prepends the `-r` entry step for raw-UART serial flashes (USB-UART bridge by-id names included); CAN flashes keep the single-command shape because flashtool's `-f` over CAN performs the admin jump itself, and there is no separate `-q` step.
 
 ### 2. The 5.5 dfu-util fallback flags are wrong for STM32 (bug found by research)
 Klipper's own STM32F4 flash path (from `scripts/flash_usb.py` + `src/stm32/Makefile`) is:
@@ -151,7 +151,7 @@ Per method: record pre-flash identity → flash → confirm MCU state → recomm
 - [ ] `make flash` DFU path: `dfu-util` command shown by `make -n flash`; confirm `:leave` present with the correct app address (0x08008000 for 32KiB bootloader); confirm app boots after flash (no manual power cycle)
 - [ ] Direct dfu-util with corrected flags: exit DFU, app boots, `FIRMWARE_RESTART` reconnects; a dfu-util non-zero exit right after "File downloaded successfully" is expected (Klipper_Expander guide) — confirm via serial/by-id instead
 - [ ] Spider DFU entry: BT0 jumper + power cycle; jumper removal required for app boot
-- [ ] flashtool CAN: klipper stopped first; `-r` bootloader entry + `-q` verify; UUID unchanged across flash; `service klipper start` + `FIRMWARE_RESTART` suffices
+- [ ] flashtool CAN: klipper stopped first; CAN interface prechecked (exists, `up`, bitrate); single `flashtool -i <if> -f <bin> -u <uuid>` (admin jump inside); UUID unchanged across flash; `service klipper start` + `FIRMWARE_RESTART` suffices
 - [ ] flashtool serial: by-id path switches to `usb-katapult-*` during flash and returns after; klipper stopped first
 - [ ] RP2040: app boots after picoboot/UF2; `FIRMWARE_RESTART` suffices
 - [ ] Klipper restart via KWC socket (`gcode/firmware_restart`) returns green state
@@ -166,7 +166,7 @@ hardening that makes those paths trustworthy.
 | --- | --- | --- |
 | USB-serial board running Klipper (`usb-Klipper_*`) | `flashtool -f` itself (DTR@1200 via `_request_usb_bootloader`) | unchanged `flashtool -d <dev> -f <bin>` |
 | USB-serial board already in Katapult (`usb-katapult_*`) | nothing to enter | unchanged `flashtool -d <dev> -f <bin>` |
-| Raw UART (non-USB serial, e.g. `/dev/ttyUSB0`) | **KWC prepends** `flashtool -r -d <dev>` — `-f` alone never sends the magic string (SERIAL_BL_REQ is gated behind `-r`) | `flashtool -r -d <dev>` then `flashtool -d <dev> -f <bin>` |
+| Raw UART (non-USB serial, e.g. `/dev/ttyUSB0`, incl. USB-UART bridge by-id names `usb-1a86_*`/`usb-10c4_*`) | **KWC prepends** `flashtool -r -d <dev>` — `-f` alone never sends the magic string (SERIAL_BL_REQ is gated behind `-r`) | `flashtool -r -d <dev>` then `flashtool -d <dev> -f <bin>` |
 | CAN node | `flashtool -f -i <if> -u <uuid>` (admin jump + bridge → serial re-dispatch in one call) | unchanged `flashtool -i <if> -f <bin> -u <uuid>` |
 | `make flash FLASH_DEVICE=<serial by-id>` | Klipper's `flash_usb.py` (DTR@1200 + wait) | unchanged |
 | `make flash FLASH_DEVICE=<VID:PID>` / direct dfu-util | board must already be in its ROM bootloader (jumper/button) — no software entry exists for a non-Katapult STM32 without USB CDC | unchanged |
@@ -174,8 +174,12 @@ hardening that makes those paths trustworthy.
 Hardening rules that now apply on every flash path:
 
 - **Print guard**: any `printing`/`paused` print state from Moonraker blocks
-  EVERY flash method (the Pi lives inside the printer). Unreadable/unreachable
-  print state proceeds honestly (PR #48 posture).
+  EVERY flash method (the Pi lives inside the printer). An unreadable/unreachable
+  state is NOT a silent proceed: the state surfaces as `print_guard` on the
+  flash state, the dialog requires an explicit Proceed/Cancel confirmation, the
+  job log records any blind proceed, and the runner re-checks immediately
+  before Klipper is stopped (a print that started after the confirmation
+  aborts the job).
 - **Success is a positive marker**: `flashtool` exits 0 when the board lands in
   the WRONG bootloader ("Device is not Katapult, exiting…"), so an exit-0
   flashtool upload must also print `Write complete` (flashtool.py:457) or the

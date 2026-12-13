@@ -432,6 +432,136 @@ def test_failed_upload_after_entry_names_dtr_auto_reset(tmp_path):
     assert 'CH340' in log or 'auto-reset' in log
 
 
+# ---------------------------------------------------------------------------
+# F2 TOCTOU — the runner re-reads print state immediately before the klipper
+# stop command; F7 — the timeout landing hint and the DTR gate's negative;
+# F6 — cancel landing after Popen still reports the between-modes window.
+# ---------------------------------------------------------------------------
+
+_STOP_ARGS = [sys.executable, '-c', 'pass', 'systemctl', 'stop', 'klipper']
+
+
+def _stub_recheck(monkeypatch, error, log_line):
+    # Patch the flash_jobs namespace: the runner resolved the helper via a
+    # from-import, so the flash_jobs binding is what actually executes.
+    import services.flash_jobs as flash_jobs_module
+
+    monkeypatch.setattr(flash_jobs_module, '_print_recheck_before_stop',
+                        lambda: (error, log_line))
+
+
+def test_stop_command_aborts_job_when_a_print_started_after_confirmation(tmp_path, monkeypatch):
+    _stub_recheck(monkeypatch,
+                  'A print started after the flash was confirmed - aborting before Klipper is stopped.', None)
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    upload = _py(['print("upload-ran")'])
+
+    job_id = runner.start('klipper', 'flash', [_STOP_ARGS, upload], str(tmp_path),
+                          success_markers=_markers_for(upload))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    status = runner.status(job_id)
+    assert status['raw_result']['success'] is False
+    assert 'print started after the flash was confirmed' in status['raw_result']['error']
+    assert 'upload-ran' not in status['raw_result']['log']
+
+
+def test_stop_command_records_the_blind_proceed_in_the_job_log(tmp_path, monkeypatch):
+    _stub_recheck(monkeypatch, None,
+                  'Print state could not be read before stopping Klipper - continuing the flash.')
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    upload = _py(['print("Write complete: 1 pages")'])
+
+    job_id = runner.start('klipper', 'flash', [_STOP_ARGS, upload], str(tmp_path),
+                          success_markers=_markers_for(upload))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    status = runner.status(job_id)
+    assert status['raw_result']['success'] is True
+    assert 'could not be read' in status['raw_result']['log']
+
+
+def test_recheck_never_fires_on_non_stop_commands(tmp_path, monkeypatch):
+    def explode():
+        raise AssertionError('_print_recheck_before_stop must only run before a klipper stop')
+    import services.flash_jobs as flash_jobs_module
+
+    monkeypatch.setattr(flash_jobs_module, '_print_recheck_before_stop', explode)
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    command = _py(['print("hello")'])
+
+    job_id = runner.start('klipper', 'build', [command], str(tmp_path))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    assert runner.status(job_id)['raw_result']['success'] is True
+
+
+def test_upload_timeout_after_entry_appends_landing_hint(tmp_path, monkeypatch):
+    """F7: the timeout branch shares the marker-failure landing-hint probe."""
+    import services.flash_jobs as flash_jobs_module
+
+    scans = [set(), {'0483:df11'}]
+    monkeypatch.setattr(flash_jobs_module, '_bootloader_flash_device_ids',
+                        lambda: scans.pop(0) if scans else set())
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs', command_timeout=1)
+    upload = _py(['import time; time.sleep(30)'])
+
+    job_id = runner.start('klipper', 'flash', [upload], str(tmp_path),
+                          success_markers=_markers_for(upload))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'], timeout=20.0)
+    status = runner.status(job_id)
+    assert status['raw_result']['success'] is False
+    assert 'timed out' in status['raw_result']['error']
+    assert 'ROM bootloader' in status['raw_result']['log']
+
+
+def test_failed_upload_without_entry_command_skips_dtr_hint(tmp_path):
+    """F7 lock: the DTR line belongs ONLY to flashes that ran a -r entry."""
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    upload = _fake_flashtool(tmp_path, 'plain', 'echo "boom"; exit 1')
+
+    job_id = runner.start('klipper', 'flash', [upload], str(tmp_path),
+                          success_markers=_markers_for(upload))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    log = runner.status(job_id)['raw_result']['log']
+    assert 'may be left in its bootloader' in log
+    assert 'CH340' not in log
+    assert 'auto-reset' not in log
+
+
+def test_cancel_landing_after_popen_still_adds_recovery_hint(tmp_path, monkeypatch):
+    """F6: cancel between the loop-top check and the lock read must not skip
+    the may-be-left hint the main cancel branch emits."""
+    import services.flash_jobs as flash_jobs_module
+
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    command = _py(['import time; time.sleep(30)'])
+    real_popen = flash_jobs_module.subprocess.Popen
+
+    def racing_popen(*args, **kwargs):
+        process = real_popen(*args, **kwargs)
+        # Fire ONLY on the upload's Popen (the bootloader-id probe also
+        # goes through subprocess.run -> Popen; cancelling on that one would
+        # hit the pre-command loop-top branch, not this race window).
+        argv = args[0] if args else kwargs.get("args") or kwargs.get("program")
+        if list(argv) == command:
+            for job in runner._jobs.values():
+                with job.lock:
+                    job.cancelled = True
+        return process
+
+    monkeypatch.setattr(flash_jobs_module.subprocess, 'Popen', racing_popen)
+    job_id = runner.start('klipper', 'flash', [command], str(tmp_path),
+                          success_markers=_markers_for(command))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'], timeout=20.0)
+    status = runner.status(job_id)
+    assert status['raw_result']['success'] is False
+    assert 'may be left in its bootloader' in status['raw_result']['log']
+
+
 def test_plan_warnings_appear_in_the_job_log(tmp_path):
     runner = FlashJobRunner(log_dir=tmp_path / 'logs')
     command = _py(['print("ok")'])

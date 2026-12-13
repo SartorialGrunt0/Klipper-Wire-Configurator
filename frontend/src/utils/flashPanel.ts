@@ -310,11 +310,28 @@ export function flashModeChip(
  */
 export function flashNeedsKatapultNotice(
   candidate: { transport?: string; mode?: 'app' | 'bootloader' } | null | undefined,
+  deviceValue = '',
 ): boolean {
-  if (!candidate) {
-    return false;
+  if (candidate) {
+    return candidate.transport === 'can_uuid' && candidate.mode !== 'bootloader';
   }
-  return candidate.transport === 'can_uuid' && candidate.mode !== 'bootloader';
+  // A typed/pasted device never equals a scanned candidate value, so match
+  // on the device STRING instead: CAN candidates are bare 12-hex UUIDs, and
+  // an interface-qualified 'can<i>:<uuid>' spelling also counts. Mode is
+  // unknowable here, and showing the notice when unsure is the honest
+  // direction. Serial strings stay silent for the false-advice reason above.
+  return CAN_UUID_PATTERN.test(deviceValue.trim());
+}
+
+/**
+ * True when the printer's active state could NOT be read and the flash must
+ * stop for an explicit Proceed/Cancel confirmation. 'printing' needs no
+ * notice (the backend hard-blocks it); 'ok'/absent (older backend) passes.
+ */
+export function flashPrintGuardNotice(
+  printGuard: string | null | undefined,
+): boolean {
+  return printGuard === 'unreadable';
 }
 
 /**

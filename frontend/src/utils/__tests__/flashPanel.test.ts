@@ -9,6 +9,7 @@ import {
   flashMethodRecord,
   flashModeChip,
   flashNeedsKatapultNotice,
+  flashPrintGuardNotice,
   flashOutcomeLabel,
   formatBytes,
   inferFlashMethodForDevice,
@@ -417,3 +418,33 @@ describe('flashNeedsKatapultNotice', () => {
   });
 });
 
+describe('flashNeedsKatapultNotice device-string fallback (typed/pasted devices)', () => {
+  it('notices a bare CAN UUID with no scanned candidate match', () => {
+    expect(flashNeedsKatapultNotice(undefined, 'aabbccddeeff')).toBe(true);
+    expect(flashNeedsKatapultNotice(null, '  AABBCCDDEEFF  ')).toBe(true);
+  });
+
+  it('notices an interface-qualified can<i>:<uuid> spelling', () => {
+    expect(flashNeedsKatapultNotice(undefined, 'can0:aabbccddeeff')).toBe(true);
+  });
+
+  it('stays silent for serial device strings and empties', () => {
+    expect(flashNeedsKatapultNotice(undefined, '/dev/serial/by-id/usb-Klipper_rp2040_x')).toBe(false);
+    expect(flashNeedsKatapultNotice(undefined, '/dev/ttyUSB0')).toBe(false);
+    expect(flashNeedsKatapultNotice(undefined, '')).toBe(false);
+  });
+
+  it('a matched candidate still wins over the string fallback', () => {
+    expect(flashNeedsKatapultNotice(makeDevice('/dev/x', { transport: 'serial', mode: 'app' }), 'aabbccddeeff')).toBe(false);
+  });
+});
+
+describe('flashPrintGuardNotice', () => {
+  it('gates exactly the unreadable state', () => {
+    expect(flashPrintGuardNotice('unreadable')).toBe(true);
+    expect(flashPrintGuardNotice('ok')).toBe(false);
+    expect(flashPrintGuardNotice('printing')).toBe(false);
+    expect(flashPrintGuardNotice(undefined)).toBe(false);
+    expect(flashPrintGuardNotice(null)).toBe(false);
+  });
+});

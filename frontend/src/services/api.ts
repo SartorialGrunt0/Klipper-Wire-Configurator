@@ -654,6 +654,9 @@ export interface NativeFlashState {
   flash_method_candidates: NativeFlashMethodCandidate[];
   default_flash_method: string;
   flash_help: string;
+  /** Print guard classification: 'unreadable' = active state could NOT be
+   * read — the flash dialog requires an explicit Proceed confirmation. */
+  print_guard?: 'ok' | 'printing' | 'unreadable';
 }
 
 export interface NativeFlashCommandResult {

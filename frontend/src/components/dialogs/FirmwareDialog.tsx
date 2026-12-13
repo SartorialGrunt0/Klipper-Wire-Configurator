@@ -28,6 +28,7 @@ import {
   flashMethodRecord,
   flashModeChip,
   flashNeedsKatapultNotice,
+  flashPrintGuardNotice,
   flashOutcomeLabel,
   formatBytes,
   formatModified,
@@ -78,6 +79,7 @@ interface FlashConfirmState {
   methodLabel: string;
   methodDescription: string;
   katapultNotice: boolean;
+  printGuardNotice: boolean;
 }
 
 type DialogStatus = 'idle' | 'loading' | 'previewing' | 'saving' | 'building' | 'flashing';
@@ -925,7 +927,8 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
       method: selectedMethod,
       methodLabel: selectedMethodState.label,
       methodDescription: selectedMethodState.description,
-      katapultNotice: flashNeedsKatapultNotice(confirmCandidate),
+      katapultNotice: flashNeedsKatapultNotice(confirmCandidate, resolvedDevice),
+      printGuardNotice: flashPrintGuardNotice(panel.flashState?.print_guard),
     });
   }
 
@@ -2213,10 +2216,17 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
                 <p className="mt-1 text-sm font-medium text-[var(--color-text-primary)]">{flashConfirmView.methodLabel}</p>
                 <p className="mt-1 text-xs text-[var(--color-text-secondary)]">{flashConfirmView.methodDescription}</p>
               </div>
+              {flashConfirmView.printGuardNotice && (
+                <div className="rounded-xl border border-[var(--color-warning)]/40 bg-[var(--color-warning)]/10 p-3">
+                  <p className="text-xs font-medium text-[var(--color-warning-text)]">
+                    The printers active state could not be read. Ensure the printer is not actively printing.
+                  </p>
+                </div>
+              )}
               {flashConfirmView.katapultNotice && (
                 <div className="rounded-xl border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 p-3">
                   <p className="text-xs text-[var(--color-warning-text)]">
-                    Flashing over CAN requires the Katapult bootloader on the board; if it isn&apos;t installed the job will fail with a recovery hint.
+                    Flashing over CAN requires the Katapult bootloader on the board. If it isn&apos;t installed, install Katapult first — the job will otherwise fail.
                   </p>
                 </div>
               )}
@@ -2240,7 +2250,7 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
                 onClick={() => void confirmFlash()}
                 className="inline-flex min-w-[5.75rem] justify-center rounded-md bg-[var(--color-success-strong)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--color-success-hover)]"
               >
-                Flash
+                {flashConfirmView.printGuardNotice ? 'Proceed' : 'Flash'}
               </button>
             </div>
         </Modal>

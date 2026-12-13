@@ -694,6 +694,71 @@ def _serial_device_mode(device_value: str) -> str | None:
     return None
 
 
+def _is_raw_uart_device(device_value: str) -> bool:
+    """True when the serial device is (or plausibly is) a raw UART.
+
+    Command-shape decision — unlike the display-only mode field (D6), this
+    gates the `flashtool -r` entry step: raw UART app-mode flashes need it
+    (`-f` alone never sends SERIAL_BL_REQ), genuine USB-CDC MCUs are entered
+    by `-f` itself (DTR@1200). Only two signals prove a CDC MCU:
+    the known by-id MCU names (usb-Klipper_*, usb-katapult_*, usb-canboot_*
+    — NOT bridge adapters like usb-1a86_CH340/usb-10c4_CP210x, which are
+    raw UART behind a USB serial chip) and bare ttyACM ports (cdc-acm binds
+    only real USB CDC devices; bridges land on ttyUSB). by-path names carry
+    `-usb-` for BRIDGES too and cannot prove CDC, so they fall through.
+    Everything unrecognized defaults to raw: `-r` is idempotent against a
+    board already in its bootloader, so over-preparing is the safe error.
+    """
+    raw = str(device_value or "").strip()
+    if _serial_device_mode(raw) is not None:
+        return False
+    return not Path(raw).name.lower().startswith("ttyacm")
+
+
+def _print_guard_value(print_status: dict[str, Any] | None = None) -> str:
+    """Classify the Moonraker print state for guard decisions.
+
+    'printing' blocks a flash; 'ok' lets it pass; 'unreadable' means the
+    state COULD NOT BE READ (401/403/5xx/empty/unknown per PR #48 mapping,
+    or Moonraker unreachable) — never presented as a fake "not printing".
+    """
+    status = _query_moonraker_print_status(timeout=1.0) if print_status is None else print_status
+    if status.get("is_printing"):
+        return "printing"
+    state = status.get("print_state")
+    if state == "unknown" or state is None or status.get("moonraker_auth_required"):
+        return "unreadable"
+    return "ok"
+
+
+def _print_recheck_before_stop() -> tuple[str | None, str | None]:
+    """Re-read print state immediately before Klipper is stopped.
+
+    The plan-time guard only covers the instant of the POST; a print that
+    starts between confirmation and the stop must abort the job. Returns
+    (error, log_line): error set when a print started after confirmation;
+    log_line set when the state is unreadable and the flash proceeds
+    blind, so the job log records the skip.
+    """
+    status = _query_moonraker_print_status(timeout=1.0)
+    if status.get("is_printing"):
+        return ("A print started after the flash was confirmed — aborting before Klipper is stopped.", None)
+    if _print_guard_value(status) == "unreadable":
+        return (None, "Print state could not be read before stopping Klipper — continuing the flash.")
+    return (None, None)
+
+
+def _is_klipper_stop_command(command: list[str]) -> bool:
+    # The unit name is env-configurable (KWC_KLIPPER_SERVICE), so match the
+    # bare unit or a dotted instance spelling — an override like
+    # 'klipper.service' must not silently disable the pre-stop recheck.
+    return (
+        "systemctl" in command
+        and "stop" in command
+        and any(str(token).split(".", 1)[0] == "klipper" for token in command)
+    )
+
+
 def _can_application_mode(application: str | None) -> str | None:
     """Map flashtool -q's Application field to a display mode.
 
@@ -955,8 +1020,11 @@ def _katapult_can_flash_device_candidates(script_path: Path, interface: str = "c
         if match is None:
             continue
         uuid = match.group(1).lower()
-        application = (match.group(2) or "Katapult").strip()
-        label = f"CAN UUID: {uuid} ({interface}, {application})"
+        # An OLD flashtool may print the UUID without the Application field:
+        # that is UNKNOWN, never a default claim of Katapult (a 'bootloader'
+        # mode would suppress the frontend's Katapult notice).
+        application = (match.group(2) or "").strip() or None
+        label = f"CAN UUID: {uuid} ({interface}, {application or 'Unknown'})"
         _append_flash_device_candidate(
             candidates,
             seen_values,
@@ -1304,6 +1372,8 @@ def get_flash_target_state(
     checkout_path: str | None = None,
     assignments: list[tuple[str, str]] | None = None,
     help_limit: int = 0,
+    print_status: dict[str, Any] | None = None,
+    include_print_guard: bool = False,
 ) -> dict[str, Any]:
     normalized_target = _require_supported_target(target)
     _start = time.monotonic()
@@ -1356,6 +1426,13 @@ def get_flash_target_state(
         "default_flash_method": default_flash_method,
         "flash_help": default_method_state["help"] if default_method_state else flash_capabilities["help"],
     }
+    if include_print_guard:
+        # Print guard value for the flash dialog: 'ok' | 'printing' |
+        # 'unreadable'. 'unreadable' drives the explicit Proceed/Cancel
+        # confirmation (an active state KWC cannot read is not a license
+        # to flash silently). Opt-in so preview/save/legacy reads never pay
+        # a Moonraker round trip for a value they do not consume.
+        state["print_guard"] = _print_guard_value(print_status)
     if issues:
         state["error"] = "; ".join(issues)
     logger.debug(
@@ -1630,7 +1707,7 @@ def _dfu_util_app_address(checkout_path: Path) -> str:
     return _DEFAULT_FLASH_APPLICATION_ADDRESS
 
 
-def _is_dfu_util_success(command: list[str], output: str) -> bool:
+def _is_dfu_util_success(command: list[str], output: str, returncode: int | None = None) -> bool:
     """True when a dfu-util flash succeeded despite a non-zero exit code.
 
     The Voron Klipper_Expander guide documents dfu-util exiting non-zero
@@ -1639,8 +1716,11 @@ def _is_dfu_util_success(command: list[str], output: str) -> bool:
     Detect success from the log instead of the exit code.
 
     Katapult's own STM32 `make flash` rule wraps dfu-util, so the same quirk
-    surfaces as `make: *** Error 251` — accept a make command carrying the
-    dfu-util download marker and a dfu-util line in the log.
+    surfaces through make — but only the DETACH quirk is tolerated there: the
+    log must carry the "dfu-util: can't detach" line or make's own
+    "Error 251" report (make PRINTS Error 251 but EXITS 2). A marker plus
+    some OTHER make failure (a build error, a later recipe line) is not
+    proof of a completed flash.
     """
     if not command:
         return False
@@ -1650,7 +1730,15 @@ def _is_dfu_util_success(command: list[str], output: str) -> bool:
     name = os.path.basename(command[0])
     if name == "dfu-util":
         return True
-    return name == "make" and "dfu-util" in output_lower
+    return (
+        name == "make"
+        and "dfu-util" in output_lower
+        and (
+            returncode == 251
+            or "can't detach" in output_lower
+            or "error 251" in output_lower
+        )
+    )
 
 
 def _try_dfu_util_fallback(
@@ -1744,24 +1832,6 @@ def _resolve_dfu_util_flash_command(
     return _try_dfu_util_fallback(checkout_path, flash_device, artifact_path, log)
 
 
-def _run_direct_flash_commands(
-    target: str,
-    checkout_path: Path,
-    flash_command: list[str],
-    timeout: int = 900,
-) -> dict[str, Any]:
-    return _run_commands(
-        target,
-        checkout_path,
-        [
-            ["make", "olddefconfig"],
-            ["make", f"-j{max(1, os.cpu_count() or 1)}"],
-            flash_command,
-        ],
-        timeout=timeout,
-    )
-
-
 def _plan_success_markers(commands: list[list[str]]) -> dict[str, list[str]]:
     """Attach positive success markers to flashtool UPLOAD commands.
 
@@ -1820,6 +1890,18 @@ def _run_commands(
     logs: list[str] = list(plan_warnings or [])
     try:
         for command in commands:
+            if _is_klipper_stop_command(command):
+                recheck_error, recheck_log = _print_recheck_before_stop()
+                if recheck_log is not None:
+                    logs.append(recheck_log)
+                if recheck_error is not None:
+                    return _command_result(
+                        normalized_target,
+                        False,
+                        recheck_error,
+                        "\n\n".join(chunk for chunk in logs if chunk),
+                        checkout_path,
+                    )
             completed = subprocess.run(
                 command,
                 cwd=checkout_path,
@@ -1830,7 +1912,7 @@ def _run_commands(
             )
             logs.append(_command_log(command, completed))
             if completed.returncode != 0:
-                if _is_dfu_util_success(command, completed.stdout + "\n" + completed.stderr):
+                if _is_dfu_util_success(command, completed.stdout + "\n" + completed.stderr, completed.returncode):
                     logger.info(
                         "dfu-util reported success for %s despite exit code %s",
                         " ".join(command),
@@ -1984,11 +2066,15 @@ def plan_flash_flash_job(
     # USB-bootloader flashes (a human is still near moving parts). Deliberately
     # method-INDEPENDENT, so it runs before the expensive state read.
     # ``print_state == "unknown"`` is Moonraker answering unreadably, never a
-    # fake "not printing" (PR #48 posture) — it proceeds. Unreachable-by-
-    # network keeps the not-printing fallback. The 1.0 s timeout keeps a
-    # blackholed :7125 from delaying every flash POST.
+    # fake "not printing" (PR #48 posture): it proceeds WITH a plan warning,
+    # and the dialog gates it behind an explicit Proceed/Cancel. The
+    # network-fallback dict survives for the is_printing check but is
+    # classified 'unreadable' here, so unreachable Moonraker confirms too.
+    # The 1.0 s timeout keeps a blackholed :7125 from delaying every flash
+    # POST.
     print_status = _query_moonraker_print_status(timeout=1.0)
-    if print_status.get("is_printing"):
+    print_guard = _print_guard_value(print_status)
+    if print_guard == "printing":
         state_label = print_status.get("print_state") or "active"
         return immediate(_command_result(
             normalized_target,
@@ -2000,7 +2086,7 @@ def plan_flash_flash_job(
             flash_method,
         ))
 
-    state = get_flash_target_state(normalized_target, str(resolved_path))
+    state = get_flash_target_state(normalized_target, str(resolved_path), print_status=print_status)
     if not state["flash_supported"]:
         return immediate(_command_result(
             normalized_target,
@@ -2050,6 +2136,12 @@ def plan_flash_flash_job(
 
     make_jobs = f"-j{max(1, os.cpu_count() or 1)}"
     plan_warnings: list[str] = []
+    if print_guard == "unreadable":
+        # The dialog gates this with an explicit confirmation; the job log
+        # records it for every path (including the legacy sync route).
+        plan_warnings.append(
+            "WARNING: print state could not be read — confirm the printer is not actively printing before proceeding."
+        )
 
     if resolved_method == _FLASH_METHOD_DFU_UTIL:
         if not _is_usb_id(resolved_device):
@@ -2160,10 +2252,14 @@ def plan_flash_flash_job(
         ]
         # Raw UART app-mode needs an explicit entry step: `-f` on a non-USB
         # serial device opens the Katapult protocol WITHOUT ever sending the
-        # magic string (SERIAL_BL_REQ is gated behind -r). USB-serial boards
-        # (usb-Klipper_* app mode) are entered by `-f` itself via DTR@1200,
-        # and a board already in Katapult needs no entry at all.
-        if can_device is None and _serial_device_mode(resolved_device) is None:
+        # magic string (SERIAL_BL_REQ is gated behind -r). USB devices
+        # (by-id usb-*, by-path *-usb-*, ttyACM) are entered by `-f` itself
+        # via DTR@1200 and keep the unchanged single-command shape — a board
+        # already in Katapult likewise needs no entry. Decided by CDC-proof
+        # device names (MCU by-id names, ttyACM), never by the display-only
+        # mode field (D6); USB-UART bridges (CH340/CP210x by-id names) are
+        # raw UART and DO get the entry step.
+        if can_device is None and _is_raw_uart_device(resolved_device):
             commands.insert(-1, [
                 "python3",
                 str(katapult_script_path),
