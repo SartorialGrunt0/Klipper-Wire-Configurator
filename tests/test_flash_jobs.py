@@ -252,6 +252,47 @@ def test_dfu_util_nonzero_exit_without_success_marker_still_fails(tmp_path):
     assert 'failed with exit code 74' in status['raw_result']['error']
 
 
+def _fake_make_script(tmp_path: Path, body: str) -> list[str]:
+    """Write an executable 'make' shim that runs body and exits with its status."""
+    script = tmp_path / 'bin' / 'make'
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text(f"#!/bin/sh\n{body}\n", encoding='utf-8')
+    script.chmod(0o755)
+    return [str(script), 'flash', 'NOSUDO=1']
+
+
+def test_make_wrapped_dfu_util_nonzero_exit_with_marker_counts_as_success(tmp_path):
+    """Katapult's `make flash` wraps dfu-util, so the exit-251 quirk must apply."""
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    command = _fake_make_script(
+        tmp_path,
+        "echo 'Download done.'\n"
+        "echo 'File downloaded successfully'\n"
+        "echo 'Submitting leave request...'\n"
+        "echo \"dfu-util: can't detach\"\n"
+        'exit 251',
+    )
+
+    job_id = runner.start('katapult', 'flash', [command], str(tmp_path))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    status = runner.status(job_id)
+    assert status['raw_result']['success'] is True
+    assert 'downloaded successfully' in status['raw_result']['log']
+
+
+def test_make_wrapped_dfu_util_nonzero_exit_without_marker_still_fails(tmp_path):
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    command = _fake_make_script(tmp_path, "echo 'make: *** No rule to make target flash'\nexit 2")
+
+    job_id = runner.start('katapult', 'flash', [command], str(tmp_path))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    status = runner.status(job_id)
+    assert status['raw_result']['success'] is False
+    assert 'failed with exit code 2' in status['raw_result']['error']
+
+
 # ---------------------------------------------------------------------------
 # Phase 3 — success is a positive marker, not the exit code.
 # `flashtool` exits 0 even when the board lands in the WRONG bootloader

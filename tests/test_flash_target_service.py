@@ -765,7 +765,20 @@ def test_is_dfu_util_success_detects_downloaded_marker():
         'Download done.\nFile downloaded successfully\n',
     ) is True
     assert _is_dfu_util_success(['dfu-util', '-l'], 'Found DFU: [0483:df11]') is False
+    # Katapult's `make flash` rule wraps dfu-util and inherits the same exit
+    # 251 "can't detach" quirk; the marker still proves the download completed.
+    katapult_make_output = (
+        'Download done.\n'
+        'File downloaded successfully\n'
+        'Submitting leave request...\n'
+        "dfu-util: can't detach\n"
+        'make: *** [src/stm32/Makefile:65: flash] Error 251\n'
+    )
+    assert _is_dfu_util_success(['make', 'flash', 'NOSUDO=1'], katapult_make_output) is True
+    # The marker alone on a non-dfu-util command is still not proof of a DFU flash.
     assert _is_dfu_util_success(['make', 'flash'], 'File downloaded successfully') is False
+    # ...nor is a dfu-util-looking make output without the download marker.
+    assert _is_dfu_util_success(['make', 'flash'], "dfu-util: can't detach") is False
     assert _is_dfu_util_success(['dfu-util', '-D', 'x.bin'], 'download failed') is False
 
 

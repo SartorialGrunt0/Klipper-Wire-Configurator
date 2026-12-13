@@ -1637,10 +1637,20 @@ def _is_dfu_util_success(command: list[str], output: str) -> bool:
     *after* a successful download: the MCU immediately runs the uploaded code
     and stops enumerating as a DFU device, which dfu-util reports as an error.
     Detect success from the log instead of the exit code.
+
+    Katapult's own STM32 `make flash` rule wraps dfu-util, so the same quirk
+    surfaces as `make: *** Error 251` — accept a make command carrying the
+    dfu-util download marker and a dfu-util line in the log.
     """
-    if not command or os.path.basename(command[0]) != "dfu-util":
+    if not command:
         return False
-    return _DFU_UTIL_SUCCESS_MARKER in output.lower()
+    output_lower = output.lower()
+    if _DFU_UTIL_SUCCESS_MARKER not in output_lower:
+        return False
+    name = os.path.basename(command[0])
+    if name == "dfu-util":
+        return True
+    return name == "make" and "dfu-util" in output_lower
 
 
 def _try_dfu_util_fallback(
