@@ -24,6 +24,7 @@ from pathlib import Path
 from services.flash_targets import (
     _bootloader_flash_device_ids,
     _flash_success_markers_error,
+    _hermetic_subprocess_env,
     _is_dfu_util_success,
     _is_klipper_stop_command,
     _print_recheck_before_stop,
@@ -237,6 +238,7 @@ class FlashJobRunner:
                         text=True,
                         bufsize=1,
                         start_new_session=True,
+                        env=_hermetic_subprocess_env(),
                     )
                 except FileNotFoundError:
                     success, error = False, f"Command not found: {command[0]}"

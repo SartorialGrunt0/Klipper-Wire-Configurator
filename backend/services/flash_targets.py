@@ -351,6 +351,24 @@ def _temporary_env(name: str, value: str):
             os.environ[name] = previous
 
 
+def _hermetic_subprocess_env() -> dict[str, str]:
+    """Environment for subprocesses, minus the srctree parse scratch.
+
+    _temporary_env("srctree", ...) mutates os.environ PROCESS-WIDE while a
+    request thread parses a checkout's Kconfig tree (kconfiglib resolves
+    relative `source` paths through $srctree only). A build/flash subprocess
+    spawned inside that window would inherit the OTHER checkout's srctree and
+    make's genconfig step would silently read the wrong arch Kconfig files —
+    an autoconf.h with half the CONFIG_ macros missing, i.e. 'undeclared
+    identifier' build failures (Trident incident, 2026-12-13). Unset is the
+    correct value: builds from a checkout root resolve relative sources via
+    the cwd.
+    """
+    env = dict(os.environ)
+    env.pop("srctree", None)
+    return env
+
+
 # Parsed Kconfig trees are expensive (Kconfig(...) walks the whole source
 # tree). Cache the parsed tree per (target, checkout, src/Kconfig mtime), but
 # NEVER the loaded config state: every request reloads .config fresh so cached
@@ -544,6 +562,12 @@ def _normalize_assignment_value(kconfiglib, symbol, raw_value: str) -> str:
         if lowered in {"m", "module"}:
             return "m"
         return "y" if lowered in {"1", "true", "yes", "on", "y"} else "n"
+    if kind in {"string", "hex"} and len(value) >= 2 and value.startswith('"') and value.endswith('"'):
+        # A value pasted in menuconfig shape ("PD3") arrives pre-quoted;
+        # the config-line writer supplies the quotes, so keeping the raw
+        # form double-escapes it in .config and the firmware build dies in
+        # its compile-time-request step (bench repro, 2026-12-13).
+        value = value[1:-1].replace('\\"', '"')
     return value
 
 
@@ -1916,6 +1940,7 @@ def _resolve_dfu_util_flash_command(
             text=True,
             timeout=30,
             check=False,
+            env=_hermetic_subprocess_env(),
         )
     except FileNotFoundError:
         return None, "The `make` command is not available on this SBC.", ""
@@ -2023,6 +2048,7 @@ def _run_commands(
                 text=True,
                 timeout=timeout,
                 check=False,
+                env=_hermetic_subprocess_env(),
             )
             logs.append(_command_log(command, completed))
             if completed.returncode != 0:

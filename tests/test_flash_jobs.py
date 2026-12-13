@@ -44,6 +44,26 @@ def test_start_returns_job_id_and_runs_to_completion(tmp_path):
     assert 'hello stream' in status['raw_result']['log']
 
 
+def test_job_children_do_not_inherit_srctree(monkeypatch, tmp_path):
+    # _load_target_kconfig_state() parks `srctree` in os.environ (process-wide!)
+    # while a Kconfig parse runs on a request thread. A build/flash job spawned
+    # inside that window hands make/genconfig the OTHER checkout's srctree, and
+    # genconfig silently resolves the wrong arch Kconfig files — the header
+    # then lacks half the CONFIG_ macros and the build dies with 'undeclared
+    # identifier' (Trident incident, 2026-12-13). Job children must never
+    # inherit the ambient parse scratch.
+    monkeypatch.setenv('srctree', str(tmp_path / 'poisoned-checkout'))
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    script = "import os; print('SRCTREE=' + repr(os.environ.get('srctree')))"
+
+    job_id = runner.start('klipper', 'build', [_py([script])], str(tmp_path))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running']), 'job did not finish'
+    status = runner.status(job_id)
+    assert status['raw_result']['success'] is True
+    assert 'SRCTREE=None' in status['raw_result']['log']
+
+
 def test_status_streams_tail_while_running(tmp_path):
     runner = FlashJobRunner(log_dir=tmp_path / 'logs')
 
