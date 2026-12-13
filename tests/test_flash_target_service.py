@@ -302,6 +302,44 @@ def test_get_flash_target_state_keeps_dynamic_can_candidates_in_scan_results(mon
     }
 
 
+def test_scan_lists_serial_devices_for_rp2040_configured_checkout(monkeypatch, tmp_path):
+    """Regression (2026-12-13): a Pico running Klipper vanished from the Klipper
+    dropdown once the checkout was configured for RP2040 (building its
+    klipper.bin) — the serial scan leg was gated on the checkout's MCU family,
+    and that gate never included MACH_RPXXXX. Enumeration is a pure
+    /dev/serial/by-id walk (zero device I/O), so the leg must run for every
+    checkout config, same rule b56f395 adopted for the USB-bootloader legs."""
+    monkeypatch.setattr(
+        'services.flash_targets.resolve_flash_target_checkout',
+        lambda target, checkout_path=None, **kw: (tmp_path, None),
+    )
+    monkeypatch.setattr(
+        'services.flash_targets._load_target_kconfig_state',
+        lambda target, checkout_path: (object(), _FakeKconf(MACH_RPXXXX='y'), tmp_path / '.config'),
+    )
+    monkeypatch.setattr('services.flash_targets._dfu_flash_device_candidates', lambda: [])
+    monkeypatch.setattr('services.flash_targets._rp2040_usb_flash_device_candidates', lambda: [])
+    monkeypatch.setattr('services.flash_targets._can_flash_device_candidates', lambda script, interface='can0': [])
+    monkeypatch.setattr('services.flash_targets.list_uart_devices', lambda: [])
+    monkeypatch.setattr(
+        'services.flash_targets.list_usb_serial_devices',
+        lambda: [{
+            'path': '/dev/ttyACM0',
+            'description': 'usb-Klipper_rp2040_E66058919F342E30-if00',
+            'by_id': '/dev/serial/by-id/usb-Klipper_rp2040_E66058919F342E30-if00',
+        }],
+    )
+
+    scan_result = scan_flash_target_devices('klipper', str(tmp_path), force_refresh=True)
+
+    assert scan_result['candidates'] == [{
+        'value': '/dev/serial/by-id/usb-Klipper_rp2040_E66058919F342E30-if00',
+        'label': 'USB serial: usb-Klipper_rp2040_E66058919F342E30-if00 (/dev/ttyACM0)',
+        'transport': 'serial',
+        'mode': 'app',
+    }]
+
+
 def test_flash_target_uses_flashtool_for_can_uuid(monkeypatch, tmp_path):
     artifacts_dir = tmp_path / 'out'
     artifacts_dir.mkdir()

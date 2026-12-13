@@ -1671,7 +1671,6 @@ def scan_flash_target_devices(
             }
 
     kconfiglib, kconf, _config_path = _load_target_kconfig_state(normalized_target, resolved_path)
-    machine_symbols = _enabled_machine_symbols(kconf)
     katapult_script_path = _katapult_flashtool_path(normalized_target, resolved_path)
 
     candidates: list[dict[str, str]] = []
@@ -1715,16 +1714,22 @@ def scan_flash_target_devices(
             mode=candidate.get("mode"),
         )
 
-    # Serial / UART devices (fast filesystem scan)
-    if machine_symbols & {"MACH_ATSAM", "MACH_ATSAMD", "MACH_AVR", "MACH_LPC176X", "MACH_STM32"}:
-        for candidate in _serial_flash_device_candidates():
-            _append_flash_device_candidate(
-                candidates, seen_values,
-                candidate["value"], candidate["label"],
-                transport=candidate.get("transport") or "serial",
-                interface=candidate.get("interface"),
-                mode=candidate.get("mode"),
-            )
+    # Serial / UART devices (fast filesystem walk of /dev/serial/by-id — zero
+    # device I/O). Listed for both targets regardless of the checkout's current
+    # .config MCU, the same rule as the USB legs above: the dropdown shows what
+    # is physically connected, and the user may reconfigure the checkout for it.
+    # The old gate (MCU families whose `make flash` uses a serial port) never
+    # covered MACH_RPXXXX, so a Katapult-capable RP2040 running Klipper vanished
+    # from the dropdown exactly when the checkout was configured to build for
+    # it (2026-12-13, live on the Trident).
+    for candidate in _serial_flash_device_candidates():
+        _append_flash_device_candidate(
+            candidates, seen_values,
+            candidate["value"], candidate["label"],
+            transport=candidate.get("transport") or "serial",
+            interface=candidate.get("interface"),
+            mode=candidate.get("mode"),
+        )
 
     _DEVICE_SCAN_CACHE[cache_key] = {"candidates": candidates, "timestamp": now}
     logger.info(
