@@ -125,6 +125,27 @@ export function profileNameForDevice(existingNames: string[], baseName: string):
   return `${base} (${suffix})`;
 }
 
+/** Profile name for the wizard's silent auto-save when the params step
+ *  exposes an EDITABLE name: a typed draft beats the matched profile's
+ *  existing name, which beats the device/alias-derived base. The matched
+ *  profile's own name is excluded from the dedupe set (editing without
+ *  renaming must not bump a " (2)" suffix), while a draft colliding with
+ *  ANY other profile dedupes instead of silently overwriting it — the
+ *  same 1:1 law as profileNameForDevice, so the save never rides on a
+ *  409-forced overwrite. Trim mirrors the backend's _normalize name
+ *  (strip + reject blank); a blank base still yields "flash". */
+export function resolveProfileSaveName(params: {
+  existingNames: string[];
+  matchedName: string | null;
+  baseName: string;
+  draftName?: string | null;
+}): string {
+  const taken = params.existingNames.filter((name) => name !== params.matchedName);
+  const draft = params.draftName?.trim();
+  const base = (draft || params.matchedName || params.baseName).trim() || 'flash';
+  return profileNameForDevice(taken, base);
+}
+
 export type StepRowState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'skipped' | 'attention';
 
 export interface WizardStepRow {

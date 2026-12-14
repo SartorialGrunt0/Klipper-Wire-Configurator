@@ -31,6 +31,7 @@ import {
   findProfileForDevice,
   planWizardSteps,
   profileNameForDevice,
+  resolveProfileSaveName,
 } from '../../utils/flashWizard';
 import {
   useWizardStore,
@@ -265,8 +266,15 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       return { error: error instanceof Error ? error.message : 'Failed to read saved profiles.' };
     }
     const matched = findProfileForDevice(existing, device);
-    const name = matched?.name
-      || profileNameForDevice(existing.map((profile) => profile.name), (alias || device || 'flash').trim());
+    // Editable-name law: the params header's draft wins, then the
+    // matched profile's name, then the device/alias base — collisions
+    // with OTHER profiles dedupe (never a silent overwrite-by-name).
+    const name = resolveProfileSaveName({
+      existingNames: existing.map((profile) => profile.name),
+      matchedName: matched?.name ?? null,
+      baseName: (alias || device || 'flash').trim(),
+      draftName: state.profileNameDraft,
+    });
     const payload = buildWizardProfilePayload({
       name,
       target,
@@ -286,17 +294,29 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
         assignments: payload.assignments,
         overwrite: Boolean(matched),
       });
+      // Rename law: a device gets ONE profile (D3) — when the saved name
+      // replaced a matched profile's name, the OLD-named file goes too.
+      // Best-effort: a failed delete only leaves a stale extra (device
+      // matching lists by modified-desc, so the fresh copy wins).
+      if (matched && matched.name !== name) {
+        await api.deleteNativeFlashProfile(target, matched.name).catch(() => undefined);
+      }
       state.setProfileName(name);
-      state.setProfilesForTarget(existing.some((p) => p.name === name) ? existing : [...existing, {
-        name,
-        target,
-        checkout_path: payload.checkout_path,
-        flash_device: device,
-        flash_method: payload.flash_method,
-        assignment_count: payload.assignments.length,
-        created: Math.floor(Date.now() / 1000),
-        modified: Math.floor(Date.now() / 1000),
-      }]);
+      // The fresh summary replaces BOTH name slots so the device can
+      // never match a stale old-named entry.
+      state.setProfilesForTarget([
+        ...existing.filter((profile) => profile.name !== name && profile.name !== matched?.name),
+        {
+          name,
+          target,
+          checkout_path: payload.checkout_path,
+          flash_device: device,
+          flash_method: payload.flash_method,
+          assignment_count: payload.assignments.length,
+          created: Math.floor(Date.now() / 1000),
+          modified: Math.floor(Date.now() / 1000),
+        },
+      ]);
       return { name };
     } catch (error) {
       if (error instanceof api.ApiError && error.status === 409) {
@@ -505,6 +525,15 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   }), [store.panels.katapult.loaded, store.panels.katapult.flashState?.available, store.profileName]);
 
   const panel = store.panels[store.target];
+  // What the params header shows: the typed draft, else the matched/
+  // saved name, else the name the auto-save WOULD derive (draft-free
+  // preview of resolveProfileSaveName's fallback).
+  const paramsProfileName = store.profileNameDraft
+    ?? store.profileName
+    ?? profileNameForDevice(
+      store.profilesForTarget.map((profile) => profile.name),
+      (aliasForDevice(store.aliasStore, store.device) || store.device || 'flash').trim(),
+    );
   const anyPanelBusy = TARGETS.some((target) => store.panels[target].status !== 'idle');
   const actionBusy = isBusyStatus(panel.status);
   const previewPending = panel.status === 'previewing';
@@ -682,7 +711,9 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             target={store.target}
             panel={panel}
             aliasStore={store.aliasStore}
+            profileName={paramsProfileName}
             previewPending={previewPending}
+            onProfileNameChange={(name) => store.setProfileNameDraft(name)}
             onFieldChange={handleFieldChange}
             onFieldBlur={handleFieldBlur}
             onDeviceChange={handleDeviceChange}
@@ -700,6 +731,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             panel={panel}
             profileName={store.profileName}
             assignmentCount={Object.keys(panel.assignmentValues).length}
+            onEditParams={() => setStep(2)}
             onStart={(kind) => void handleStart(kind)}
             busy={startBusy || anyPanelBusy}
             startError={startError}

@@ -111,4 +111,40 @@ describe('wizardStore laws', () => {
     useWizardStore.getState().setDevice('');
     expect(useWizardStore.getState().profileName).toBeNull();
   });
+
+  it('profile-name draft: typed in params, cleared when its context changes', () => {
+    const store = useWizardStore.getState();
+    store.setProfilesForTarget([{
+      name: 'Trident', target: 'klipper', checkout_path: '', flash_device: 'can0:aabbccddeeff',
+      flash_method: 'katapult_can', assignment_count: 3, created: 0, modified: 0,
+    }]);
+    store.setDevice('aabbccddeeff');
+    expect(useWizardStore.getState().profileName).toBe('Trident');
+    // The Params header edits the DRAFT, not the matched name:
+    store.setProfileNameDraft('Toolhead');
+    expect(useWizardStore.getState().profileNameDraft).toBe('Toolhead');
+    expect(useWizardStore.getState().profileName).toBe('Trident');
+    // Step navigation (params → summary) PRESERVES the draft:
+    store.setStep(3);
+    expect(useWizardStore.getState().profileNameDraft).toBe('Toolhead');
+    // A device change drops it — a draft belongs to the device typed
+    // for (same law as the alias draft).
+    store.setDevice('/dev/ttyUSB0');
+    expect(useWizardStore.getState().profileNameDraft).toBeNull();
+    store.setProfileNameDraft('Renamed');
+    // A target switch drops it (profiles are per-target):
+    store.setTarget('katapult');
+    expect(useWizardStore.getState().profileNameDraft).toBeNull();
+    // Saving/applying a profile resolves the draft into the name:
+    store.setTarget('klipper');
+    store.setProfileNameDraft('Renamed');
+    store.setProfileName('Renamed');
+    expect(useWizardStore.getState().profileNameDraft).toBeNull();
+    expect(useWizardStore.getState().profileName).toBe('Renamed');
+    // resetWizard clears both halves.
+    store.setProfileNameDraft('Stale');
+    useWizardStore.getState().resetWizard();
+    expect(useWizardStore.getState().profileNameDraft).toBeNull();
+    expect(useWizardStore.getState().profileName).toBeNull();
+  });
 });

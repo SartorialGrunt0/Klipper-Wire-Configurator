@@ -41,6 +41,7 @@ export default function StepSummary({
   panel,
   profileName,
   assignmentCount,
+  onEditParams,
   onStart,
   busy,
   startError,
@@ -52,6 +53,7 @@ export default function StepSummary({
   panel: WizardPanelState;
   profileName: string | null;
   assignmentCount: number;
+  onEditParams: () => void;
   onStart: (kind: 'build' | 'flash') => void;
   busy: boolean;
   startError: string | null;
@@ -104,7 +106,19 @@ export default function StepSummary({
             {methodState && <p className="mt-1 text-[11px] text-[var(--color-text-secondary)]">{methodState.description}</p>}
           </Row>
           <Row label="Profile">
-            {profileName ? `${profileName} (${assignmentCount} assignment${assignmentCount === 1 ? '' : 's'})` : 'Not saved yet'}
+            <span className="inline-flex items-center justify-end gap-2">
+              {profileName ? `${profileName} (${assignmentCount} assignment${assignmentCount === 1 ? '' : 's'})` : 'Not saved yet'}
+              {/* Same law as the checkout row's `change`: the button is
+                  the row's EDIT affordance — here it jumps back to the
+                  params step (the profile's fields live THERE). */}
+              <button
+                type="button"
+                onClick={onEditParams}
+                className="text-[var(--color-accent)] hover:underline"
+              >
+                change
+              </button>
+            </span>
           </Row>
           <Row label="Config">
             <span className="break-all font-mono text-[11px]">{panel.flashState?.config_path || 'will be generated'}</span>

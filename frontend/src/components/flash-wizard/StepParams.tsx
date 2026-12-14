@@ -4,6 +4,9 @@
  * controls as the old dialog. Device and method are PREFILLED from the
  * earlier steps; manual overrides still allowed (auto-match law
  * unchanged). Next silently upserts the device-keyed profile (D3).
+ * The header row names that profile — editable BEFORE the first save
+ * (the shown value mirrors the auto-save's derivation), with the typed
+ * name riding into autoSaveProfile as the store's profileNameDraft.
  */
 import { useMemo } from 'react';
 import type { FlashTargetKey } from '../../services/api';
@@ -22,7 +25,9 @@ export default function StepParams({
   target,
   panel,
   aliasStore,
+  profileName,
   previewPending,
+  onProfileNameChange,
   onFieldChange,
   onFieldBlur,
   onDeviceChange,
@@ -33,7 +38,10 @@ export default function StepParams({
   target: FlashTargetKey;
   panel: WizardPanelState;
   aliasStore: Record<string, string>;
+  /** Name the auto-save will use (draft > matched > derived). */
+  profileName: string;
   previewPending: boolean;
+  onProfileNameChange: (name: string) => void;
   onFieldChange: (fieldId: string, value: string, previewImmediately: boolean) => void;
   onFieldBlur: () => void;
   onDeviceChange: (value: string) => void;
@@ -59,6 +67,24 @@ export default function StepParams({
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)]/60 p-3">
+        {/* Profile name heads the card, ABOVE device/method: Next
+            upserts THIS profile (device-keyed, D3) — the name is the
+            first-class identity of what this step configures.
+            maxLength mirrors the backend's 120-char cap. */}
+        <div className="mb-3 flex items-center gap-2">
+          <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--color-text-secondary)]">
+            Profile
+          </span>
+          <input
+            type="text"
+            value={profileName}
+            onChange={(event) => onProfileNameChange(event.target.value)}
+            placeholder="Auto-named from the device"
+            aria-label="Flash profile name"
+            maxLength={120}
+            className="min-w-0 flex-1 rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-3 py-2 text-xs text-[var(--color-text-primary)]"
+          />
+        </div>
         <div className="grid gap-3 md:grid-cols-2">
           <div className="flex items-center gap-2">
             <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--color-text-secondary)]">

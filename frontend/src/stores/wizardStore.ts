@@ -170,6 +170,11 @@ interface WizardState {
   profilesForTarget: NativeFlashProfileSummary[];
   /** Profile whose normalized flash_device matches `device` (D3 anchor). */
   profileName: string | null;
+  /** Name typed in the params step's header before the auto-save —
+   *  null until the user edits it. Cleared whenever its context changes
+   *  (device/target switch, a save/apply resolving it into profileName,
+   *  resetWizard); step navigation PRESERVES it. */
+  profileNameDraft: string | null;
   job: FlashJobRef | null;
   jobStatus: NativeFlashJobStatus | null;
   /** D6 log slice — see file header law. */
@@ -184,6 +189,7 @@ interface WizardState {
   updatePanel: (target: FlashTargetKey, updater: (panel: WizardPanelState) => WizardPanelState) => void;
   setProfilesForTarget: (profiles: NativeFlashProfileSummary[]) => void;
   setProfileName: (name: string | null) => void;
+  setProfileNameDraft: (name: string | null) => void;
   /** New job starts HERE: log slice clears first (retention law). */
   beginJob: (job: FlashJobRef) => void;
   writeTail: (tail: string[]) => void;
@@ -212,6 +218,7 @@ export const useWizardStore = create<WizardState>((set) => ({
   },
   profilesForTarget: [],
   profileName: null,
+  profileNameDraft: null,
   job: null,
   jobStatus: null,
   liveTail: null,
@@ -224,10 +231,14 @@ export const useWizardStore = create<WizardState>((set) => ({
   setDevice: (device) => set((state) => ({
     device,
     profileName: matchProfileName(state.profilesForTarget, device),
+    // A draft belongs to the device it was typed for (alias-draft law).
+    profileNameDraft: null,
   })),
   setTarget: (target) => set((state) => ({
     target,
     profileName: matchProfileName(state.profilesForTarget, state.device),
+    // Profiles are per-target — the old target's draft is meaningless.
+    profileNameDraft: null,
   })),
   setAliasStore: (aliasStore) => set((state) => ({
     aliasStore,
@@ -245,7 +256,8 @@ export const useWizardStore = create<WizardState>((set) => ({
     profilesForTarget: profiles,
     profileName: matchProfileName(profiles, state.device),
   })),
-  setProfileName: (profileName) => set({ profileName }),
+  setProfileName: (profileName) => set({ profileName, profileNameDraft: null }),
+  setProfileNameDraft: (profileNameDraft) => set({ profileNameDraft }),
   beginJob: (job) => {
     // Retention law: the PREVIOUS job's output dies exactly here.
     set({ job, jobStatus: null, liveTail: null, finalLog: null });
@@ -263,6 +275,7 @@ export const useWizardStore = create<WizardState>((set) => ({
     device: '',
     target: 'klipper',
     profileName: null,
+    profileNameDraft: null,
     panels: {
       klipper: createEmptyWizardPanel('klipper'),
       katapult: createEmptyWizardPanel('katapult'),

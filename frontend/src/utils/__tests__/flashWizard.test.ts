@@ -16,6 +16,7 @@ import {
   planWizardSteps,
   profileNameForDevice,
   rememberAlias,
+  resolveProfileSaveName,
   stepRowsFromStatus,
 } from '@/utils/flashWizard';
 import type { NativeFlashField, NativeFlashJobStatus, NativeFlashProfileSummary } from '@/services/api';
@@ -142,6 +143,64 @@ describe('profileNameForDevice — 1:1 profiles per device (dedupe law)', () => 
     expect(profileNameForDevice(['Trident', 'Trident (2)'], 'Trident')).toBe('Trident (3)');
     // An unrelated profile never blocks the plain name.
     expect(profileNameForDevice(['Other board'], 'Trident')).toBe('Trident');
+  });
+});
+
+describe('resolveProfileSaveName — editable profile name over the dedupe law', () => {
+  it('keeps the matched profile name when the user did not rename', () => {
+    // The matched name lives in existingNames but must NOT dedupe
+    // against itself — editing without renaming keeps the name.
+    expect(resolveProfileSaveName({
+      existingNames: ['Trident'], matchedName: 'Trident', baseName: 'can0:aabbccddeeff',
+    })).toBe('Trident');
+  });
+
+  it('falls back to the derived base (deduped) when no profile matched', () => {
+    expect(resolveProfileSaveName({
+      existingNames: ['Trident'], matchedName: null, baseName: 'Trident',
+    })).toBe('Trident (2)');
+    expect(resolveProfileSaveName({
+      existingNames: [], matchedName: null, baseName: 'Toolhead',
+    })).toBe('Toolhead');
+  });
+
+  it('honours a typed draft', () => {
+    expect(resolveProfileSaveName({
+      existingNames: ['Trident'], matchedName: null, baseName: 'can0:aabbccddeeff', draftName: 'Toolhead',
+    })).toBe('Toolhead');
+  });
+
+  it('dedupes a draft colliding with ANOTHER profile — never a silent overwrite', () => {
+    expect(resolveProfileSaveName({
+      existingNames: ['Other'], matchedName: null, baseName: 'base', draftName: 'Other',
+    })).toBe('Other (2)');
+  });
+
+  it('a draft equal to the matched name is not a collision (no suffix bump)', () => {
+    expect(resolveProfileSaveName({
+      existingNames: ['Trident'], matchedName: 'Trident', baseName: 'base', draftName: 'Trident',
+    })).toBe('Trident');
+  });
+
+  it('whitespace-only draft falls back to matched/base', () => {
+    expect(resolveProfileSaveName({
+      existingNames: [], matchedName: 'Trident', baseName: 'base', draftName: '   ',
+    })).toBe('Trident');
+    expect(resolveProfileSaveName({
+      existingNames: [], matchedName: null, baseName: 'Trident', draftName: null,
+    })).toBe('Trident');
+  });
+
+  it('trims the draft (mirrors the backend strip)', () => {
+    expect(resolveProfileSaveName({
+      existingNames: [], matchedName: null, baseName: 'base', draftName: '  Toolhead  ',
+    })).toBe('Toolhead');
+  });
+
+  it('an empty base still yields a non-empty name (backend rejects blanks)', () => {
+    expect(resolveProfileSaveName({
+      existingNames: [], matchedName: null, baseName: '',
+    })).toBe('flash');
   });
 });
 
