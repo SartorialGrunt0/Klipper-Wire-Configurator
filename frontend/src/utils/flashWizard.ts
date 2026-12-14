@@ -1,0 +1,245 @@
+/**
+ * Guided flash wizard — pure logic (no React, no I/O).
+ *
+ * Command→step CLASSIFICATION deliberately lives backend-side
+ * (services/flash_targets.py derive_flash_steps) so the legacy log-tail
+ * view and the wizard can never disagree — this module only MAPS the
+ * rows the runner already tracks and derives the display-only mirror
+ * rows. Each function names the backend law it mirrors; change the
+ * backend first, then this mirror.
+ */
+import { buildPanelAssignments } from './flashPanel';
+import type {
+  FlashTargetKey,
+  NativeFlashField,
+  NativeFlashJobStatus,
+  NativeFlashJobStep,
+  NativeFlashProfileAssignment,
+  NativeFlashProfileSummary,
+} from '../services/api';
+
+/**
+ * Mirror of the backend `_CAN_UUID_RE` (services/flash_targets.py): an
+ * optional word-char interface prefix, then a bare 12-hex UUID. The
+ * capture groups are the whole point — the backend normalizer splits
+ * them; a fold must not treat `/dev:something` as CAN.
+ */
+const CAN_KEY_MIRROR = /^(?:([A-Za-z0-9_-]+):)?([0-9a-fA-F]{12})$/;
+
+/** One canonical spelling per device — mirrors backend
+ *  normalize_flash_device_key (a bare CAN UUID ≡ can0:<uuid>, UUID half
+ *  lowercased; everything else passes through trimmed). Profiles, alias
+ *  lookups and profile matching ALL key through this or one board forks
+ *  into two entries. */
+export function normalizeDeviceKey(device: string): string {
+  const value = String(device ?? '').trim();
+  const match = CAN_KEY_MIRROR.exec(value);
+  if (match) {
+    return `${match[1] || 'can0'}:${match[2].toLowerCase()}`;
+  }
+  return value;
+}
+
+export type WizardStepId = 'device' | 'target' | 'params' | 'summary' | 'progress';
+
+export interface WizardStep {
+  id: WizardStepId;
+  label: string;
+  skipped: boolean;
+  /** Why an auto-skip happened (roadmap renders the dim check). */
+  auto?: 'klipper';
+}
+
+/** D5: the roadmap ALWAYS renders all five bubbles — skipped steps are
+ * auto-completed checks, never hidden. */
+export function planWizardSteps(facts: {
+  katapultAvailable: boolean;
+  hasProfileForDevice: boolean;
+}): WizardStep[] {
+  const target: WizardStep = { id: 'target', label: 'Target', skipped: !facts.katapultAvailable };
+  if (!facts.katapultAvailable) {
+    target.auto = 'klipper';
+  }
+  return [
+    { id: 'device', label: 'Device', skipped: false },
+    target,
+    { id: 'params', label: 'Params', skipped: facts.hasProfileForDevice },
+    { id: 'summary', label: 'Summary', skipped: false },
+    { id: 'progress', label: 'Progress', skipped: false },
+  ];
+}
+
+/** Profile match by device, key-normalized. A profile with an EMPTY
+ * flash_device never matches a real device (and vice versa) — an
+ * unconfigured profile must not adopt a random board. */
+export function findProfileForDevice(
+  profiles: NativeFlashProfileSummary[],
+  device: string,
+): NativeFlashProfileSummary | null {
+  const key = normalizeDeviceKey(device);
+  if (!key) {
+    return null;
+  }
+  return profiles.find(
+    (profile) => normalizeDeviceKey(profile.flash_device) === key && profile.flash_device.trim() !== '',
+  ) || null;
+}
+
+export function formatDeviceLabel(device: string, alias?: string): string {
+  const trimmedAlias = alias?.trim();
+  return trimmedAlias ? `${trimmedAlias} — ${device}` : device;
+}
+
+/** Alias maps are keyed by normalizeDeviceKey(device) — store and read
+ * sides both, so the PUT/GET spellings can never fork an entry. */
+export function rememberAlias(
+  store: Record<string, string>,
+  device: string,
+  alias: string,
+): Record<string, string> {
+  const trimmedAlias = alias.trim();
+  const key = normalizeDeviceKey(device);
+  if (!key || !trimmedAlias) {
+    return store;
+  }
+  return { ...store, [key]: trimmedAlias };
+}
+
+export function aliasForDevice(store: Record<string, string>, device: string): string | undefined {
+  return store[normalizeDeviceKey(device)];
+}
+
+/** Auto-saved profile names dedupe `name`, `name (2)`, `name (3)`… —
+ * profiles stay 1:1 with devices; a same-name DIFFERENT device never
+ * gets silently overwritten. */
+export function profileNameForDevice(existingNames: string[], baseName: string): string {
+  const base = baseName.trim();
+  const taken = new Set(existingNames);
+  if (!taken.has(base)) {
+    return base;
+  }
+  let suffix = 2;
+  while (taken.has(`${base} (${suffix})`)) {
+    suffix += 1;
+  }
+  return `${base} (${suffix})`;
+}
+
+export type StepRowState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'skipped' | 'attention';
+
+export interface WizardStepRow {
+  id: string;
+  label: string;
+  state: StepRowState;
+}
+
+/** Rows the mirror row precedes: the Klipper-start phase (cleanup /
+ * probe rows) — the mirror sits after the upload work, right before it. */
+const START_PHASE_IDS = new Set(['starting_klipper', 'klipper_running']);
+
+/**
+ * Map the job-status `steps` rows (backend-owned classification) into
+ * checklist rows, plus the ONE frontend-derived mirror row:
+ * `flash_successful` = finalized result.success (display-only — it
+ * mirrors the verdict, never computes it), inserted after the command
+ * rows and before the Klipper-start rows.
+ *
+ * Monotonic cursor (the T6 fix): once a row at position N has advanced
+ * (running/done/failed/cancelled), every EARLIER pending row renders as
+ * skipped — a zero-contribution row must never sit stuck `pending`
+ * behind work that already ran.
+ */
+export function stepRowsFromStatus(status: NativeFlashJobStatus | null): WizardStepRow[] {
+  const backendRows: NativeFlashJobStep[] = status?.steps || [];
+  if (backendRows.length === 0) {
+    return [];
+  }
+  const rows: WizardStepRow[] = backendRows.map((row) => ({
+    id: row.id,
+    label: row.label,
+    state: row.state,
+  }));
+
+  let lastAdvanced = -1;
+  rows.forEach((row, position) => {
+    if (row.state === 'running' || row.state === 'done' || row.state === 'failed' || row.state === 'cancelled') {
+      lastAdvanced = position;
+    }
+  });
+  rows.forEach((row, position) => {
+    if (position < lastAdvanced && row.state === 'pending') {
+      row.state = 'skipped';
+    }
+  });
+
+  const finalized = !status?.running && status?.result ? status.result : null;
+  const mirror: WizardStepRow = {
+    id: 'flash_successful',
+    label: status?.kind === 'build' ? 'Build successful' : 'Flash successful',
+    // While running the mirror stays pending — it must never run ahead
+    // of the finalized result (dfu exit-251 and marker rules were
+    // already applied backend-side).
+    state: finalized ? (finalized.success ? 'done' : 'failed') : 'pending',
+  };
+  const insertAt = rows.findIndex((row) => START_PHASE_IDS.has(row.id));
+  if (insertAt === -1) {
+    rows.push(mirror);
+  } else {
+    rows.splice(insertAt, 0, mirror);
+  }
+  return rows;
+}
+
+/**
+ * D6 log-source precedence, pure — pins the inline expression the dialog
+ * uses today (`liveLog ?? commandResult?.log`, FirmwareDialog.tsx:1984):
+ * running → the live tail; finished → the FINALIZED FULL log (the runner
+ * reads the whole per-job file at finish, flash_jobs.py); a finished job
+ * whose result has not landed yet (one-poll race) keeps the tail; a
+ * running job with no output yet is null (the fold renders the existing
+ * empty-state text).
+ */
+export function commandLogView(sources: {
+  running: boolean;
+  liveTail: string[] | null | undefined;
+  result: { log?: string } | null | undefined;
+}): string | null {
+  const tail = sources.liveTail && sources.liveTail.length > 0 ? sources.liveTail.join('\n') : null;
+  if (sources.running) {
+    return tail;
+  }
+  return sources.result?.log || tail;
+}
+
+/** Profile payload for the wizard's silent auto-save (D3) — the SAME
+ * shape the profile store already accepts (native_services
+ * _flash_profile_payload). Assignment precedence (fields over sticky)
+ * is owned by buildPanelAssignments, NOT re-derived here. */
+export function buildWizardProfilePayload(params: {
+  name: string;
+  target: FlashTargetKey;
+  checkoutPath: string;
+  flashDevice: string;
+  flashMethod: string;
+  assignmentValues: Record<string, string>;
+  knownFields: Record<string, NativeFlashField>;
+  stickyAssignments: NativeFlashProfileAssignment[];
+}): {
+  version: 1;
+  name: string;
+  target: FlashTargetKey;
+  checkout_path: string;
+  flash_device: string;
+  flash_method: string;
+  assignments: Array<{ symbol: string; value: string }>;
+} {
+  return {
+    version: 1,
+    name: params.name,
+    target: params.target,
+    checkout_path: params.checkoutPath,
+    flash_device: params.flashDevice,
+    flash_method: params.flashMethod,
+    assignments: buildPanelAssignments(params.assignmentValues, params.knownFields, params.stickyAssignments),
+  };
+}

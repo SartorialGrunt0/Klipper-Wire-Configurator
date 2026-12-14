@@ -1,0 +1,306 @@
+/**
+ * Guided flash wizard — pure logic (plan Phase 3, Task 3.1).
+ *
+ * Every rule pinned here mirrors a backend law (the file cites each);
+ * command→step classification deliberately lives BACKEND-side so the
+ * legacy log-tail view and the wizard can never disagree.
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  aliasForDevice,
+  buildWizardProfilePayload,
+  commandLogView,
+  findProfileForDevice,
+  formatDeviceLabel,
+  normalizeDeviceKey,
+  planWizardSteps,
+  profileNameForDevice,
+  rememberAlias,
+  stepRowsFromStatus,
+} from '@/utils/flashWizard';
+import type { NativeFlashField, NativeFlashJobStatus, NativeFlashProfileSummary } from '@/services/api';
+
+function makeStatus(overrides: Partial<NativeFlashJobStatus>): NativeFlashJobStatus {
+  return {
+    job_id: 'job-1',
+    running: true,
+    target: 'klipper',
+    kind: 'flash',
+    log_tail: [],
+    result: null,
+    ...overrides,
+  };
+}
+
+function makeProfile(overrides: Partial<NativeFlashProfileSummary>): NativeFlashProfileSummary {
+  return {
+    name: 'Profile',
+    target: 'klipper',
+    checkout_path: '/home/pi/klipper',
+    flash_device: '',
+    flash_method: 'make_flash',
+    assignment_count: 0,
+    created: 0,
+    modified: 0,
+    ...overrides,
+  };
+}
+
+describe('planWizardSteps', () => {
+  it('always returns five steps for the roadmap (D5)', () => {
+    const steps = planWizardSteps({ katapultAvailable: true, hasProfileForDevice: false });
+    expect(steps.map((step) => step.id)).toEqual(['device', 'target', 'params', 'summary', 'progress']);
+    expect(steps.map((step) => step.label)).toEqual(['Device', 'Target', 'Params', 'Summary', 'Progress']);
+    expect(steps.every((step) => !step.skipped)).toBe(true);
+  });
+
+  it('marks target auto-skipped when Katapult is not installed', () => {
+    const steps = planWizardSteps({ katapultAvailable: false, hasProfileForDevice: false });
+    const target = steps.find((step) => step.id === 'target');
+    expect(target?.skipped).toBe(true);
+    expect(target?.auto).toBe('klipper');
+    // Skipped steps stay in the list (D5: checked bubbles, never hidden).
+    expect(steps).toHaveLength(5);
+  });
+
+  it('marks params skipped when a profile already exists for the device', () => {
+    const steps = planWizardSteps({ katapultAvailable: true, hasProfileForDevice: true });
+    expect(steps.find((step) => step.id === 'params')?.skipped).toBe(true);
+  });
+});
+
+describe('normalizeDeviceKey — THE device-key law (mirrors backend normalize_flash_device_key)', () => {
+  it('folds the two CAN spellings into one key', () => {
+    expect(normalizeDeviceKey('aabbccddeeff')).toBe('can0:aabbccddeeff');
+    expect(normalizeDeviceKey('AABBCCDDEEFF')).toBe('can0:aabbccddeeff');
+    expect(normalizeDeviceKey('  can0:AABBCCDDEEFF  ')).toBe('can0:aabbccddeeff');
+    expect(normalizeDeviceKey('aabbccddeeff')).toBe(normalizeDeviceKey('can0:aabbccddeeff'));
+  });
+
+  it('keeps other interfaces distinct (can1 is NOT can0)', () => {
+    expect(normalizeDeviceKey('can1:aabbccddeeff')).toBe('can1:aabbccddeeff');
+    // Faithful to the backend: only the UUID half folds case — an
+    // uppercase interface name is LITERALLY that (nonexistent) interface
+    // (backend: _parse_can_flash_device keeps the interface text as-is).
+    expect(normalizeDeviceKey('CAN0:aabbccddeeff')).toBe('CAN0:aabbccddeeff');
+  });
+
+  it('passes serial paths and VID:PID pairs through untouched', () => {
+    expect(normalizeDeviceKey('/dev/serial/by-id/usb-Klipper_STM32F446_if00')).toBe('/dev/serial/by-id/usb-Klipper_STM32F446_if00');
+    expect(normalizeDeviceKey(' 2e3c:f008 ')).toBe('2e3c:f008');
+    expect(normalizeDeviceKey('')).toBe('');
+    // A colon path is not a CAN candidate just because it has a colon.
+    expect(normalizeDeviceKey('/dev:tty')).toBe('/dev:tty');
+  });
+});
+
+describe('findProfileForDevice', () => {
+  const profiles = [
+    makeProfile({ name: 'Trident', flash_device: 'can0:aabbccddeeff' }),
+    makeProfile({ name: 'Blank', flash_device: '' }),
+  ];
+
+  it('matches across both CAN spellings', () => {
+    expect(findProfileForDevice(profiles, 'aabbccddeeff')?.name).toBe('Trident');
+    expect(findProfileForDevice(profiles, 'can0:AABBCCDDEEFF')?.name).toBe('Trident');
+    expect(findProfileForDevice(profiles, 'can0:aabbccddeeff')?.name).toBe('Trident');
+  });
+
+  it('never matches a profile with an empty flash_device', () => {
+    // The harness-verified law: flash_device:'' vs /dev/x is NO match —
+    // an unconfigured profile must never adopt a random device.
+    expect(findProfileForDevice(profiles, '/dev/ttyUSB0')?.name).not.toBe('Blank');
+    expect(findProfileForDevice(profiles, '')).toBeNull();
+  });
+
+  it('returns null when nothing matches', () => {
+    expect(findProfileForDevice([], 'can0:aabbccddeeff')).toBeNull();
+  });
+});
+
+describe('device aliases', () => {
+  it('formats the label as alias — device', () => {
+    expect(formatDeviceLabel('/dev/ttyUSB0', 'Toolhead')).toBe('Toolhead — /dev/ttyUSB0');
+    expect(formatDeviceLabel('/dev/ttyUSB0', undefined)).toBe('/dev/ttyUSB0');
+    expect(formatDeviceLabel('can0:aabbccddeeff', 'Trident')).toBe('Trident — can0:aabbccddeeff');
+  });
+
+  it('stores under the canonical key and resolves under either spelling', () => {
+    let store = rememberAlias({}, 'AABBCCDDEEFF', 'Trident');
+    expect(store).toEqual({ 'can0:aabbccddeeff': 'Trident' });
+    expect(aliasForDevice(store, 'can0:aabbccddeeff')).toBe('Trident');
+    store = rememberAlias(store, 'can0:aabbccddeeff', 'Renamed');
+    expect(Object.keys(store)).toEqual(['can0:aabbccddeeff']);
+    expect(aliasForDevice(store, 'aabbccddeeff')).toBe('Renamed');
+  });
+});
+
+describe('profileNameForDevice — 1:1 profiles per device (dedupe law)', () => {
+  it('dedupes name, name (2), name (3) without overwriting by name', () => {
+    expect(profileNameForDevice([], 'Trident')).toBe('Trident');
+    expect(profileNameForDevice(['Trident'], 'Trident')).toBe('Trident (2)');
+    expect(profileNameForDevice(['Trident', 'Trident (2)'], 'Trident')).toBe('Trident (3)');
+    // An unrelated profile never blocks the plain name.
+    expect(profileNameForDevice(['Other board'], 'Trident')).toBe('Trident');
+  });
+});
+
+describe('stepRowsFromStatus', () => {
+  it('maps backend rows and inserts the derived flash_successful row', () => {
+    const status = makeStatus({
+      running: true,
+      steps: [
+        { id: 'stopping_klipper', label: 'Stopping Klipper', state: 'done' },
+        { id: 'building_firmware', label: 'Building firmware', state: 'done' },
+        { id: 'flashing_board', label: 'Flashing board', state: 'running' },
+        { id: 'starting_klipper', label: 'Starting Klipper', state: 'pending' },
+        { id: 'klipper_running', label: 'Klipper running', state: 'pending' },
+      ],
+    });
+    const rows = stepRowsFromStatus(status);
+    expect(rows.map((row) => row.id)).toEqual([
+      'stopping_klipper', 'building_firmware', 'flashing_board',
+      'flash_successful', 'starting_klipper', 'klipper_running',
+    ]);
+    // While running, the mirror row is pending — it must never run ahead
+    // of the finalized result.
+    expect(rows.find((row) => row.id === 'flash_successful')?.state).toBe('pending');
+    expect(rows.find((row) => row.id === 'flashing_board')?.state).toBe('running');
+  });
+
+  it('mirrors the finalized result into flash_successful — success AND failure', () => {
+    const success = makeStatus({
+      running: false,
+      result: { success: true } as NativeFlashJobStatus['result'],
+      steps: [
+        { id: 'flashing_board', label: 'Flashing board', state: 'done' },
+        { id: 'starting_klipper', label: 'Starting Klipper', state: 'running' },
+      ],
+    });
+    expect(stepRowsFromStatus(success).find((row) => row.id === 'flash_successful')?.state).toBe('done');
+
+    const failure = makeStatus({
+      running: false,
+      result: { success: false } as NativeFlashJobStatus['result'],
+      steps: [{ id: 'flashing_board', label: 'Flashing board', state: 'failed' }],
+    });
+    expect(stepRowsFromStatus(failure).find((row) => row.id === 'flash_successful')?.state).toBe('failed');
+  });
+
+  it('never hides a skipped row (klipper_running attention passes through)', () => {
+    const status = makeStatus({
+      running: false,
+      result: { success: true } as NativeFlashJobStatus['result'],
+      steps: [
+        { id: 'flashing_board', label: 'Flashing board', state: 'done' },
+        { id: 'starting_klipper', label: 'Starting Klipper', state: 'done' },
+        { id: 'klipper_running', label: 'Klipper running', state: 'attention' },
+      ],
+    });
+    expect(stepRowsFromStatus(status).find((row) => row.id === 'klipper_running')?.state).toBe('attention');
+  });
+
+  it('enforces the monotonic display cursor (the T6 fix)', () => {
+    // A row that matched zero commands could sit 'pending' AFTER a done
+    // row; the fixed rule renders everything before the advanced cursor
+    // as skipped, never stuck pending.
+    const status = makeStatus({
+      steps: [
+        { id: 'weird_gap', label: 'Zero-command row', state: 'pending' },
+        { id: 'flashing_board', label: 'Flashing board', state: 'done' },
+      ],
+    });
+    const rows = stepRowsFromStatus(status);
+    expect(rows[0].state).toBe('skipped');
+    expect(rows.find((row) => row.id === 'flashing_board')?.state).toBe('done');
+  });
+
+  it('returns no rows for a missing status', () => {
+    expect(stepRowsFromStatus(null)).toEqual([]);
+    expect(stepRowsFromStatus(makeStatus({ steps: undefined }))).toEqual([]);
+  });
+});
+
+describe('commandLogView — D6 log-source precedence (pins FirmwareDialog liveLog ?? commandResult?.log)', () => {
+  it('while running, streams the joined live tail', () => {
+    expect(commandLogView({ running: true, liveTail: ['$ make', 'gcc ...'], result: null }))
+      .toBe('$ make\ngcc ...');
+  });
+
+  it('after finish, the FINALIZED full log wins over the stale tail', () => {
+    expect(commandLogView({
+      running: false,
+      liveTail: ['last', '200', 'lines'],
+      result: { log: 'the complete job log\nwith every line' } as NativeFlashJobStatus['result'],
+    })).toBe('the complete job log\nwith every line');
+  });
+
+  it('returns null when neither source has content (fold renders the empty state)', () => {
+    expect(commandLogView({ running: true, liveTail: [], result: null })).toBeNull();
+    expect(commandLogView({ running: false, liveTail: [], result: null })).toBeNull();
+    expect(commandLogView({ running: false, liveTail: [], result: { log: '' } as NativeFlashJobStatus['result'] })).toBeNull();
+  });
+
+  it('falls back to the tail when a finished job carries no finalized result yet', () => {
+    // The one-poll race between running=false and result arriving — the
+    // tail keeps the output on screen instead of flashing the empty state.
+    expect(commandLogView({ running: false, liveTail: ['$ make'], result: null })).toBe('$ make');
+  });
+});
+
+describe('buildWizardProfilePayload', () => {
+  function makeField(overrides: Partial<NativeFlashField>): NativeFlashField {
+    return {
+      id: 'FIELD',
+      kind: 'bool',
+      symbol: 'FIELD',
+      prompt: 'Field',
+      value: 'n',
+      help: '',
+      menu_path: ['Menu'],
+      assignable: [],
+      ...overrides,
+    };
+  }
+
+  it('names the profile, keys the device, and carries assignments', () => {
+    const payload = buildWizardProfilePayload({
+      name: 'Trident (2)',
+      target: 'katapult',
+      checkoutPath: '/home/pi/katapult',
+      flashDevice: 'can0:aabbccddeeff',
+      flashMethod: 'flashtool',
+      assignmentValues: { MCU: 'stm32f446' },
+      knownFields: {
+        MCU: makeField({ id: 'MCU', kind: 'string', symbol: 'MCU', value: 'stm32f446' }),
+      },
+      stickyAssignments: [{ symbol: 'MACH_STM32F446', value: 'y' }],
+    });
+    expect(payload).toEqual({
+      version: 1,
+      name: 'Trident (2)',
+      target: 'katapult',
+      checkout_path: '/home/pi/katapult',
+      flash_device: 'can0:aabbccddeeff',
+      flash_method: 'flashtool',
+      assignments: [
+        { symbol: 'MACH_STM32F446', value: 'y' },
+        { symbol: 'MCU', value: 'stm32f446' },
+      ],
+    });
+  });
+
+  it('fields WIN over sticky assignments (reuse law — precedence pinned by flashPanel tests)', () => {
+    const payload = buildWizardProfilePayload({
+      name: 'X',
+      target: 'klipper',
+      checkoutPath: '/home/pi/klipper',
+      flashDevice: '/dev/ttyUSB0',
+      flashMethod: 'make_flash',
+      assignmentValues: { MACH_AVR: 'n' },
+      knownFields: { MACH_AVR: makeField({ id: 'MACH_AVR', symbol: 'MACH_AVR' }) },
+      stickyAssignments: [{ symbol: 'MACH_AVR', value: 'y' }],
+    });
+    expect(payload.assignments).toEqual([{ symbol: 'MACH_AVR', value: 'n' }]);
+  });
+});

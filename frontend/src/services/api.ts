@@ -778,6 +778,14 @@ export interface NativeFlashJobStarted {
 /** A build/flash request that failed validation before any job started. */
 export type NativeFlashJobStartResult = NativeFlashJobStarted | NativeFlashCommandResult;
 
+/** A wizard checklist row tracked by the job runner (derived from the
+ * planner's own commands — classification lives backend-side). */
+export interface NativeFlashJobStep {
+  id: string;
+  label: string;
+  state: 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'skipped' | 'attention';
+}
+
 export interface NativeFlashJobStatus {
   job_id: string;
   running: boolean;
@@ -785,6 +793,8 @@ export interface NativeFlashJobStatus {
   kind: 'build' | 'flash';
   log_tail: string[];
   result: NativeFlashCommandResult | null;
+  /** Forwarded by the ROUTE, not just status() — the checklist contract. */
+  steps?: NativeFlashJobStep[] | null;
 }
 
 export async function startNativeFlashBuild(
