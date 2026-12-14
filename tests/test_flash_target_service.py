@@ -24,6 +24,7 @@ from services.flash_targets import (  # noqa: E402
     get_flash_target_state,
     flash_flash_target,
     list_flash_target_artifacts,
+    normalize_flash_device_key,
     pick_primary_flash_target_artifact,
     plan_flash_flash_job,
     save_flash_target_config,
@@ -2109,3 +2110,32 @@ def test_config_can_uuid_candidates_reads_mcu_sections_from_disk(tmp_path):
     assert 'mode' not in candidates[0]
     assert candidates[0]['transport'] == 'can_uuid'
     assert candidates[0]['preferred_flash_method'] == _FLASH_METHOD_FLASHTOOL
+
+
+# ── Device-key normalization (alias/profile lookup law) ───────
+#
+# The scanner emits `can0:<uuid>` while the planner also accepts a bare
+# 12-hex UUID (both route through _parse_can_flash_device). Keying a
+# store on the raw string would fork one board into two entries. The
+# frontend mirrors this exact rule in utils/flashWizard.ts
+# normalizeDeviceKey — change it here first, then mirror there.
+
+
+def test_normalize_flash_device_key_canonicalizes_can_spellings():
+    assert normalize_flash_device_key('aabbccddeeff') == 'can0:aabbccddeeff'
+    assert normalize_flash_device_key('AABBCCDDEEFF') == 'can0:aabbccddeeff'
+    assert normalize_flash_device_key('  can0:AABBCCDDEEFF  ') == 'can0:aabbccddeeff'
+    # The bare and interface-qualified spellings collapse to ONE key.
+    assert normalize_flash_device_key('aabbccddeeff') == normalize_flash_device_key('can0:aabbccddeeff')
+    # A non-default interface is a DIFFERENT device — not folded into can0.
+    assert normalize_flash_device_key('can1:aabbccddeeff') == 'can1:aabbccddeeff'
+
+
+def test_normalize_flash_device_key_passes_non_can_values_through():
+    # Serial paths / VID:PID pairs must NOT be case-folded or rewritten.
+    assert normalize_flash_device_key('/dev/serial/by-id/usb-Klipper_STM32F446_if00') == '/dev/serial/by-id/usb-Klipper_STM32F446_if00'
+    assert normalize_flash_device_key(' 2e3c:f008 ') == '2e3c:f008'
+    assert normalize_flash_device_key('') == ''
+    assert normalize_flash_device_key('   ') == ''
+    # A 12-hex value with a non-word interface prefix is NOT a CAN candidate.
+    assert normalize_flash_device_key('/dev:aabbccddeeff') == '/dev:aabbccddeeff'

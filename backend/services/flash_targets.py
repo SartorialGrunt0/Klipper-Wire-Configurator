@@ -708,6 +708,25 @@ def _parse_can_flash_device(value: str, default_interface: str = "can0") -> tupl
     return interface, uuid
 
 
+def normalize_flash_device_key(device: str) -> str:
+    """One canonical spelling per device, for keying alias/profile lookups.
+
+    The scanner emits CAN candidates as `can0:<uuid>` while the planner
+    also accepts a bare 12-hex UUID (both route through
+    `_parse_can_flash_device`) — keying a store on the raw string would
+    fork one board into two entries. Everything non-CAN (serial paths,
+    VID:PID pairs) passes through stripped, untouched. The frontend
+    mirrors this rule in `utils/flashWizard.ts normalizeDeviceKey` —
+    change it here first.
+    """
+    value = str(device or "").strip()
+    parsed = _parse_can_flash_device(value)
+    if parsed is not None:
+        interface, uuid = parsed
+        return f"{interface}:{uuid}"
+    return value
+
+
 def _is_usb_id(value: str) -> bool:
     return _USB_ID_RE.fullmatch(value.strip()) is not None
 

@@ -624,6 +624,73 @@ def delete_flash_profile(target: str, name: str) -> bool:
     return True
 
 
+# ── Flash device alias persistence ────────────────────────────
+#
+# Device aliases (guided flash wizard, D1b) are device-scoped and asked
+# before any target/profile exists, so they cannot ride in the target-
+# scoped profile store. One JSON file next to settings.json; a separate
+# file is collision-safe because nothing enumerates _LAYOUT_DIR.
+# Device-KEY normalization (bare CAN UUID == can0:<uuid>) lives in the
+# API layer via flash_targets.normalize_flash_device_key — importing
+# flash_targets from here would be circular (it imports this module).
+
+_MAX_FLASH_DEVICE_ALIAS_LENGTH = 80
+
+
+def _flash_device_aliases_file() -> Path:
+    _LAYOUT_DIR.mkdir(parents=True, exist_ok=True)
+    return _LAYOUT_DIR / "flash_device_aliases.json"
+
+
+def flash_device_aliases() -> dict[str, str]:
+    """Return the stored {device: alias} map.
+
+    Missing or malformed file yields {} — same defensive shape as
+    load_settings; an alias is a display nicety and must never break a
+    scan render.
+    """
+    alias_file = _flash_device_aliases_file()
+    if not alias_file.exists():
+        return {}
+    try:
+        data = json.loads(alias_file.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        str(device): str(alias)
+        for device, alias in data.items()
+        if isinstance(device, str) and isinstance(alias, str)
+    }
+
+
+def set_flash_device_alias(device: str, alias: str) -> dict[str, str]:
+    """Store one device alias (last-write-wins) and return the full map.
+
+    Keys arrive device-normalized from the route; this layer only
+    strips and validates. Atomic write (temp + rename) per the profile
+    store law.
+    """
+    normalized_device = str(device or "").strip()
+    if not normalized_device:
+        raise ValueError("Flash device cannot be empty")
+    normalized_alias = str(alias or "").strip()
+    if not normalized_alias:
+        raise ValueError("Device alias cannot be empty")
+    if len(normalized_alias) > _MAX_FLASH_DEVICE_ALIAS_LENGTH:
+        raise ValueError(
+            f"Device alias must be {_MAX_FLASH_DEVICE_ALIAS_LENGTH} characters or fewer"
+        )
+    aliases = flash_device_aliases()
+    aliases[normalized_device] = normalized_alias
+    alias_file = _flash_device_aliases_file()
+    temp_path = alias_file.with_name(f"{alias_file.name}.tmp")
+    temp_path.write_text(json.dumps(aliases, indent=2), encoding="utf-8")
+    temp_path.replace(alias_file)
+    return aliases
+
+
 # ── Klipper API helpers ───────────────────────────────────────
 
 

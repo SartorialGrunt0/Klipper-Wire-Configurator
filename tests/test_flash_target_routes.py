@@ -592,3 +592,75 @@ def test_delete_flash_target_artifact_route_forwards_filename(monkeypatch):
         'filename': 'klipper.bin',
         'checkout_path': '/home/pi/klipper',
     }
+
+
+# ── Device alias store routes (guided flash wizard, D1b) ──────
+#
+# These drive the REAL service against a tmp _LAYOUT_DIR (no stubbing):
+# the pair is the route↔service↔normalizer integration seam the wizard
+# depends on. GET before any PUT also pins ROUTE ORDER: /flash/{target}
+# is registered later in native_routes.py, and FastAPI matches in
+# declaration order — if 'device-aliases' ever gets shadowed by the
+# {target} wildcard, this GET turns into a 404 from _validated_target.
+
+
+def test_device_alias_routes_round_trip_and_canonicalization(monkeypatch, tmp_path):
+    import services.native_services as native_services_module
+
+    monkeypatch.setattr(native_services_module, '_LAYOUT_DIR', tmp_path)
+
+    assert client.get('/api/native/flash/device-aliases').json() == {'aliases': {}}
+
+    # Bare mixed-case CAN UUID keys as can0:<lowercase uuid>.
+    put = client.put('/api/native/flash/device-aliases',
+                     json={'device': 'AA BB CC DD EE FF'.replace(' ', ''), 'alias': ' Trident toolhead '})
+    assert put.status_code == 200
+    assert put.json() == {
+        'aliases': {'can0:aabbccddeeff': 'Trident toolhead'},
+        'device': 'can0:aabbccddeeff',
+    }
+
+    # The OTHER CAN spelling is the SAME device — one entry, last-write-wins.
+    put2 = client.put('/api/native/flash/device-aliases',
+                      json={'device': 'can0:AABBCCDDEEFF', 'alias': 'Renamed trident'})
+    assert put2.json() == {
+        'aliases': {'can0:aabbccddeeff': 'Renamed trident'},
+        'device': 'can0:aabbccddeeff',
+    }
+
+    # A different interface is a different device (not folded into can0).
+    client.put('/api/native/flash/device-aliases',
+               json={'device': 'can1:aabbccddeeff', 'alias': 'Other bus'})
+
+    # Serial paths pass through untouched (no case folding).
+    client.put('/api/native/flash/device-aliases',
+               json={'device': ' /dev/serial/by-id/usb-Klipper_STM32F446_if00 ', 'alias': 'Probe port'})
+
+    body = client.get('/api/native/flash/device-aliases').json()
+    assert body == {'aliases': {
+        'can0:aabbccddeeff': 'Renamed trident',
+        'can1:aabbccddeeff': 'Other bus',
+        '/dev/serial/by-id/usb-Klipper_STM32F446_if00': 'Probe port',
+    }}
+
+
+def test_device_alias_routes_reject_empty_alias_with_422(monkeypatch, tmp_path):
+    import services.native_services as native_services_module
+
+    monkeypatch.setattr(native_services_module, '_LAYOUT_DIR', tmp_path)
+
+    response = client.put('/api/native/flash/device-aliases',
+                          json={'device': '/dev/ttyUSB0', 'alias': ''})
+    assert response.status_code == 422
+    assert client.get('/api/native/flash/device-aliases').json() == {'aliases': {}}
+
+
+def test_device_alias_routes_reject_blank_device_with_400(monkeypatch, tmp_path):
+    import services.native_services as native_services_module
+
+    monkeypatch.setattr(native_services_module, '_LAYOUT_DIR', tmp_path)
+
+    response = client.put('/api/native/flash/device-aliases',
+                          json={'device': '   ', 'alias': 'Ghost'})
+    assert response.status_code == 400
+    assert client.get('/api/native/flash/device-aliases').json() == {'aliases': {}}
