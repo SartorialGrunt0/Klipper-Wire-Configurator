@@ -21,7 +21,14 @@ import uuid
 from collections import deque
 from pathlib import Path
 
-from services.flash_targets import _is_dfu_util_success
+from services.flash_targets import (
+    _bootloader_flash_device_ids,
+    _flash_success_markers_error,
+    _hermetic_subprocess_env,
+    _is_dfu_util_success,
+    _is_klipper_stop_command,
+    _print_recheck_before_stop,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +36,30 @@ _TAIL_LIMIT = 200
 _COMMAND_TIMEOUT_SECONDS = 900
 
 _SUPPORTED_TARGETS = {"klipper", "katapult"}
+
+# Failure-honesty lines (plan Phase 4). Job-log only, never UI.
+_BOOTLOADER_MAY_BE_LEFT_HINT = (
+    "The board may be left in its bootloader — re-run the flash to recover."
+)
+_DTR_AUTO_RESET_HINT = (
+    "Bootloader entry ran but the upload failed. USB-UART adapters that "
+    "auto-reset on open (CH340/CP210x class) are not reliably enterable in "
+    "software — retry via the bootloader method or enter bootloader mode "
+    "manually."
+)
+
+
+def _command_mentions_flashtool(command: list[str]) -> bool:
+    return any(Path(str(token)).name == "flashtool.py" for token in command)
+
+
+def _is_flashtool_entry_command(command: list[str]) -> bool:
+    return "-r" in command and _command_mentions_flashtool(command)
+
+
+def _has_preceding_entry_command(commands: list[list[str]], index: int) -> bool:
+    return any(_is_flashtool_entry_command(candidate) for candidate in commands[:index])
+
 
 
 class FlashJob:
@@ -44,12 +75,16 @@ class FlashJob:
         flash_device: str = "",
         flash_method: str = "",
         cleanup_commands: list[list[str]] | None = None,
+        success_markers: dict[str, list[str]] | None = None,
+        plan_warnings: list[str] | None = None,
     ) -> None:
         self.job_id = job_id
         self.target = target
         self.kind = kind
         self.commands = commands
         self.cleanup_commands = cleanup_commands or []
+        self.success_markers = success_markers or {}
+        self.plan_warnings = plan_warnings or []
         self.checkout_path = checkout_path
         self.log_path = log_path
         self.flash_device = flash_device
@@ -85,6 +120,8 @@ class FlashJobRunner:
         flash_device: str = "",
         flash_method: str = "",
         cleanup_commands: list[list[str]] | None = None,
+        success_markers: dict[str, list[str]] | None = None,
+        plan_warnings: list[str] | None = None,
     ) -> str:
         """Start a job and return its id. Raises ValueError if the target is busy."""
         normalized = str(target).strip().lower()
@@ -114,6 +151,8 @@ class FlashJobRunner:
                 flash_device=flash_device,
                 flash_method=flash_method,
                 cleanup_commands=cleanup_commands,
+                success_markers=success_markers,
+                plan_warnings=plan_warnings,
             )
             self._jobs[job_id] = job
             self._active_by_target[normalized] = job_id
@@ -165,12 +204,31 @@ class FlashJobRunner:
 
     def _run(self, job: FlashJob) -> None:
         success, error = False, None
+        # Baseline for the "board fell into its ROM bootloader" hint: only
+        # flashtool uploads carry markers, so only they need the probe.
+        preexisting_bootloader_ids: set[str] | None = None
+        if job.success_markers:
+            preexisting_bootloader_ids = _bootloader_flash_device_ids()
         try:
-            for command in job.commands:
+            for warning in job.plan_warnings:
+                self._append(job, warning)
+            for index, command in enumerate(job.commands):
                 if self._is_cancelled(job):
                     success, error = False, "Cancelled."
                     break
                 self._append(job, f"$ {' '.join(command)}")
+                if _is_klipper_stop_command(command):
+                    # TOCTOU gate: the plan-time check only covered the
+                    # instant of the POST. A print that started after the
+                    # user confirmed must abort before Klipper goes down;
+                    # an unreadable state proceeds (already confirmed blind)
+                    # with a job-log record.
+                    recheck_error, recheck_log = _print_recheck_before_stop()
+                    if recheck_log is not None:
+                        self._append(job, recheck_log)
+                    if recheck_error is not None:
+                        success, error = False, recheck_error
+                        break
                 try:
                     process = subprocess.Popen(
                         command,
@@ -180,6 +238,7 @@ class FlashJobRunner:
                         text=True,
                         bufsize=1,
                         start_new_session=True,
+                        env=_hermetic_subprocess_env(),
                     )
                 except FileNotFoundError:
                     success, error = False, f"Command not found: {command[0]}"
@@ -194,6 +253,11 @@ class FlashJobRunner:
                     self._terminate(process)
                     process.wait()
                     success, error = False, "Cancelled."
+                    if " ".join(command) in job.success_markers:
+                        # The command had already started — the same
+                        # between-modes window the cancel branch below
+                        # reports, so the hint must not be skipped here.
+                        self._append(job, _BOOTLOADER_MAY_BE_LEFT_HINT)
                     break
 
                 timer = threading.Timer(self._command_timeout, self._timeout_process, args=(job, process))
@@ -220,20 +284,48 @@ class FlashJobRunner:
 
                 if cancelled:
                     success, error = False, "Cancelled."
+                    if " ".join(command) in job.success_markers:
+                        # Entry/upload had begun: the board is between modes.
+                        self._append(job, _BOOTLOADER_MAY_BE_LEFT_HINT)
                     break
                 if timed_out:
                     success, error = False, f"{' '.join(command)} timed out."
+                    hint = self._bootloader_landing_hint(preexisting_bootloader_ids)
+                    if hint is not None:
+                        self._append(job, hint)
                     break
                 if returncode != 0:
                     # dfu-util can exit non-zero *after* a successful download:
                     # the MCU immediately runs the uploaded code and stops
                     # enumerating as a DFU device, which dfu-util reports as an
                     # error. Detect success from the log, not the exit code.
-                    if _is_dfu_util_success(command, "".join(command_output)):
+                    if _is_dfu_util_success(command, "".join(command_output), returncode):
                         logger.info("dfu-util reported success for %s despite exit code %s", " ".join(command), returncode)
                     else:
                         success, error = False, f"{' '.join(command)} failed with exit code {returncode}."
+                        if " ".join(command) in job.success_markers:
+                            self._append(job, _BOOTLOADER_MAY_BE_LEFT_HINT)
+                            if _has_preceding_entry_command(job.commands, index):
+                                self._append(job, _DTR_AUTO_RESET_HINT)
+                            # A-G3: a failed upload can still land the board
+                            # in its ROM bootloader — the same recovery hint
+                            # the timeout and marker-failure paths give.
+                            hint = self._bootloader_landing_hint(preexisting_bootloader_ids)
+                            if hint is not None:
+                                self._append(job, hint)
                         break
+                # Exit 0 is not proof of a flash: flashtool exits 0 when the
+                # board lands in the WRONG bootloader. Require the marker.
+                marker_error = _flash_success_markers_error(
+                    command, "".join(command_output), job.success_markers)
+                if marker_error is not None:
+                    self._append(job, marker_error)
+                    success, error = False, marker_error
+                    hint = self._bootloader_landing_hint(preexisting_bootloader_ids)
+                    if hint is not None:
+                        self._append(job, hint)
+                    self._append(job, _BOOTLOADER_MAY_BE_LEFT_HINT)
+                    break
             else:
                 success = True
         except Exception as exc:  # pragma: no cover - safety net for runaway jobs
@@ -259,6 +351,9 @@ class FlashJobRunner:
                     text=True,
                     timeout=60,
                     check=False,
+                    # B-G1: cleanup spawns in the same request window as the
+                    # flash — never hand it the ambient srctree parse scratch.
+                    env=_hermetic_subprocess_env(),
                 )
             except FileNotFoundError:
                 self._append(job, f"Cleanup command not found: {command[0]}")
@@ -276,6 +371,19 @@ class FlashJobRunner:
     def _is_cancelled(self, job: FlashJob) -> bool:
         with job.lock:
             return job.cancelled
+
+    @staticmethod
+    def _bootloader_landing_hint(preexisting: set[str] | None) -> str | None:
+        """Name newly-appeared ROM bootloaders after a marker failure/timeout."""
+        if preexisting is None:
+            return None
+        new_ids = _bootloader_flash_device_ids() - preexisting
+        if not new_ids:
+            return None
+        return (
+            f"The board fell into its ROM bootloader ({', '.join(sorted(new_ids))}) "
+            "(no Katapult installed) — flash it with the dfu-util method."
+        )
 
     def _timeout_process(self, job: FlashJob, process: subprocess.Popen) -> None:
         with job.lock:
@@ -299,9 +407,13 @@ class FlashJobRunner:
             handle.write(line + "\n")
 
     def _finish(self, job: FlashJob, success: bool, error: str | None) -> None:
-        with job.lock:
-            job.running = False
-            job.finished_at = time.monotonic()
+        # Publish raw_result and clear running in ONE critical section, with
+        # the log read outside it: an observer (the frontend polls status())
+        # must never see running=False while raw_result is still None. The
+        # old order cleared running first and read the log file BETWEEN the
+        # two flag updates — a polling client could read a finished job as
+        # result-less (D-L1, pre-existing on main, surfaced by PR #55
+        # gating under combined load).
         log = job.log_path.read_text(encoding="utf-8") if job.log_path.exists() else ""
         with job.lock:
             job.raw_result = {
@@ -310,6 +422,8 @@ class FlashJobRunner:
                 "log": log,
                 "returncode": job.returncode,
             }
+            job.running = False
+            job.finished_at = time.monotonic()
         logger.info(
             "flash job %s (%s %s) finished: success=%s elapsed=%.1fs",
             job.job_id,

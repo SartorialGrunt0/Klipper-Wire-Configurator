@@ -561,6 +561,8 @@ export interface NativeFlashDeviceCandidate {
   transport?: 'serial' | 'usb_id' | 'can_uuid' | 'mass_storage';
   interface?: string;
   preferred_flash_method?: string;
+  /** Which application the board is running right now (display-only). */
+  mode?: 'app' | 'bootloader';
 }
 
 export interface NativeFlashProfileAssignment {
@@ -652,6 +654,9 @@ export interface NativeFlashState {
   flash_method_candidates: NativeFlashMethodCandidate[];
   default_flash_method: string;
   flash_help: string;
+  /** Print guard classification: 'unreadable' = active state could NOT be
+   * read — the flash dialog requires an explicit Proceed confirmation. */
+  print_guard?: 'ok' | 'printing' | 'unreadable';
 }
 
 export interface NativeFlashCommandResult {

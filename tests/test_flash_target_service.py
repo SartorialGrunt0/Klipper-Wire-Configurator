@@ -1,5 +1,8 @@
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
@@ -7,8 +10,14 @@ from services.flash_targets import (  # noqa: E402
     _FLASH_METHOD_DFU_UTIL,
     _FLASH_METHOD_FLASHTOOL,
     _FLASH_METHOD_MAKE_FLASH,
+    _can_flash_device_candidates,
+    _config_can_uuid_candidates,
     _is_dfu_util_success,
+    _katapult_can_flash_device_candidates,
+    _parse_dfu_util_flash_candidates,
+    _parse_lsusb_flash_candidates,
     _resolve_dfu_util_flash_command,
+    _serial_device_mode,
     _truncate_help,
     delete_flash_target_artifact,
     get_flash_field_help,
@@ -22,6 +31,20 @@ from services.flash_targets import (  # noqa: E402
 )
 
 import services.flash_targets as flash_targets  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _neutralize_live_can_probes(monkeypatch):
+    """No test in this file may reach a live CAN probe, a Moonraker port, or
+    the real config dir (pitfall 14 — the CAN scan leg now asks who owns the
+    bus): klippy state -> unknown (conservative), service -> absent, safe
+    probe -> empty, config-derived -> empty. Individual tests override."""
+    monkeypatch.setattr(flash_targets, '_query_moonraker_klippy_state', lambda timeout=1.0: None)
+    monkeypatch.setattr(flash_targets, 'klipper_service_state', lambda: '')
+    monkeypatch.setattr(flash_targets, 'query_canbus_uuids',
+                        lambda interface='can0': {'uuids': [], 'applications': {},
+                                                  'interface': interface, 'error': None})
+    monkeypatch.setattr(flash_targets, '_config_can_uuid_candidates', lambda **kw: [])
 
 
 class _FakeSymbol:
@@ -140,6 +163,7 @@ def test_get_flash_target_state_keeps_dynamic_serial_candidates_in_scan_results(
             'value': '/dev/serial/by-id/usb-Klipper_atmega32u4-if00',
             'label': 'USB serial: usb-Klipper_atmega32u4-if00 (/dev/ttyACM0)',
             'transport': 'serial',
+            'mode': 'app',
         },
         {
             'value': '/dev/ttyS0',
@@ -242,12 +266,13 @@ def test_get_flash_target_state_keeps_dynamic_can_candidates_in_scan_results(mon
     monkeypatch.setattr('services.flash_targets.list_usb_serial_devices', lambda: [])
     monkeypatch.setattr('services.flash_targets.list_uart_devices', lambda: [])
     monkeypatch.setattr(
-        'services.flash_targets._katapult_can_flash_device_candidates',
+        'services.flash_targets._can_flash_device_candidates',
         lambda script, interface='can0': [{
             'value': 'aabbccddeeff',
             'label': 'CAN UUID: aabbccddeeff (can0, Katapult)',
             'transport': 'can_uuid',
             'interface': 'can0',
+            'mode': 'bootloader',
         }],
     )
 
@@ -271,11 +296,50 @@ def test_get_flash_target_state_keeps_dynamic_can_candidates_in_scan_results(mon
                 'label': 'CAN UUID: aabbccddeeff (can0, Katapult)',
                 'transport': 'can_uuid',
                 'interface': 'can0',
+                'mode': 'bootloader',
             },
         ],
         'error': None,
         'cached': False,
     }
+
+
+def test_scan_lists_serial_devices_for_rp2040_configured_checkout(monkeypatch, tmp_path):
+    """Regression (2026-12-13): a Pico running Klipper vanished from the Klipper
+    dropdown once the checkout was configured for RP2040 (building its
+    klipper.bin) — the serial scan leg was gated on the checkout's MCU family,
+    and that gate never included MACH_RPXXXX. Enumeration is a pure
+    /dev/serial/by-id walk (zero device I/O), so the leg must run for every
+    checkout config, same rule b56f395 adopted for the USB-bootloader legs."""
+    monkeypatch.setattr(
+        'services.flash_targets.resolve_flash_target_checkout',
+        lambda target, checkout_path=None, **kw: (tmp_path, None),
+    )
+    monkeypatch.setattr(
+        'services.flash_targets._load_target_kconfig_state',
+        lambda target, checkout_path: (object(), _FakeKconf(MACH_RPXXXX='y'), tmp_path / '.config'),
+    )
+    monkeypatch.setattr('services.flash_targets._dfu_flash_device_candidates', lambda: [])
+    monkeypatch.setattr('services.flash_targets._rp2040_usb_flash_device_candidates', lambda: [])
+    monkeypatch.setattr('services.flash_targets._can_flash_device_candidates', lambda script, interface='can0': [])
+    monkeypatch.setattr('services.flash_targets.list_uart_devices', lambda: [])
+    monkeypatch.setattr(
+        'services.flash_targets.list_usb_serial_devices',
+        lambda: [{
+            'path': '/dev/ttyACM0',
+            'description': 'usb-Klipper_rp2040_E66058919F342E30-if00',
+            'by_id': '/dev/serial/by-id/usb-Klipper_rp2040_E66058919F342E30-if00',
+        }],
+    )
+
+    scan_result = scan_flash_target_devices('klipper', str(tmp_path), force_refresh=True)
+
+    assert scan_result['candidates'] == [{
+        'value': '/dev/serial/by-id/usb-Klipper_rp2040_E66058919F342E30-if00',
+        'label': 'USB serial: usb-Klipper_rp2040_E66058919F342E30-if00 (/dev/ttyACM0)',
+        'transport': 'serial',
+        'mode': 'app',
+    }]
 
 
 def test_flash_target_uses_flashtool_for_can_uuid(monkeypatch, tmp_path):
@@ -285,7 +349,7 @@ def test_flash_target_uses_flashtool_for_can_uuid(monkeypatch, tmp_path):
 
     script_path = tmp_path / 'scripts' / 'flashtool.py'
     script_path.parent.mkdir(exist_ok=True)
-    script_path.write_text('#!/usr/bin/env python3\n', encoding='utf-8')
+    script_path.write_text('#!/usr/bin/env python3\nis_usb_can_bridge = True\n', encoding='utf-8')
 
     monkeypatch.setattr(
         'services.flash_targets.resolve_flash_target_checkout',
@@ -293,7 +357,7 @@ def test_flash_target_uses_flashtool_for_can_uuid(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(
         'services.flash_targets.get_flash_target_state',
-        lambda target, checkout_path=None: {
+        lambda target, checkout_path=None, **kwargs: {
             'flash_supported': True,
             'flash_reason': None,
             'default_flash_device': '',
@@ -310,7 +374,7 @@ def test_flash_target_uses_flashtool_for_can_uuid(monkeypatch, tmp_path):
 
     captured = {}
 
-    def fake_run(target, checkout_path, commands, timeout):
+    def fake_run(target, checkout_path, commands, timeout, **kwargs):
         captured['target'] = target
         captured['checkout_path'] = checkout_path
         captured['commands'] = commands
@@ -331,6 +395,11 @@ def test_flash_target_uses_flashtool_for_can_uuid(monkeypatch, tmp_path):
 
     monkeypatch.setattr('services.flash_targets._run_commands', fake_run)
     monkeypatch.setattr('services.flash_targets.klipper_service_stop_command', lambda: None)
+    # The CAN branch now prechecks the interface (host has no can0).
+    monkeypatch.setattr(
+        'services.flash_targets.list_can_interfaces',
+        lambda: [{'name': 'can0', 'state': 'up', 'bitrate': 500000}],
+    )
 
     result = flash_flash_target('klipper', str(tmp_path), 'aabbccddeeff', _FLASH_METHOD_FLASHTOOL)
 
@@ -364,7 +433,7 @@ def test_flash_target_auto_selects_method_from_serial_device(monkeypatch, tmp_pa
     )
     monkeypatch.setattr(
         'services.flash_targets.get_flash_target_state',
-        lambda target, checkout_path=None: {
+        lambda target, checkout_path=None, **kwargs: {
             'flash_supported': True,
             'flash_reason': None,
             'default_flash_device': '',
@@ -394,7 +463,7 @@ def test_flash_target_auto_selects_method_from_serial_device(monkeypatch, tmp_pa
 
     captured = {}
 
-    def fake_run(target, checkout_path, commands, timeout):
+    def fake_run(target, checkout_path, commands, timeout, **kwargs):
         captured['commands'] = commands
         return {
             'target': target,
@@ -492,6 +561,84 @@ def test_get_flash_target_state_reuses_cached_kconfig_tree(monkeypatch, tmp_path
     assert kconf.syms['MACH_STM32'].str_value == 'y'
     assert kconf.syms['MACH_AVR'].str_value == 'n', 'stale symbol from the first request leaked'
     assert len(kconf.loads) == 2, 'config must be reloaded fresh on every request'
+
+
+class _TypeLib:
+    """Stand-in for the kconfiglib module's type constants."""
+    BOOL, TRISTATE, STRING, INT, HEX = range(5)
+
+
+def test_assignment_string_value_in_menuconfig_quotes_is_not_double_escaped():
+    # The writer adds the quotes, so a value pasted in menuconfig shape
+    # ("PD3") must be unwrapped first — otherwise .config gets
+    # CONFIG_X="\"PD3\"" and the firmware build dies in the
+    # compile-time-request step (bench repro, 2026-12-13).
+    sym = SimpleNamespace(orig_type=_TypeLib.STRING)
+    line = flash_targets._assignment_to_config_line(_TypeLib(), 'STATUS_LED_PIN', sym, '"PD3"')
+    assert line == 'CONFIG_STATUS_LED_PIN="PD3"'
+
+
+def test_assignment_plain_string_value_is_quoted_once():
+    sym = SimpleNamespace(orig_type=_TypeLib.STRING)
+    line = flash_targets._assignment_to_config_line(_TypeLib(), 'STATUS_LED_PIN', sym, 'PD3')
+    assert line == 'CONFIG_STATUS_LED_PIN="PD3"'
+
+
+def test_assignment_hex_value_in_menuconfig_quotes_is_unwrapped_unquoted():
+    # C-L1: HEX takes the same unwrap branch as string, but the writer emits
+    # hex UNQUOTED — the unwrap must not leave the quotes behind.
+    sym = SimpleNamespace(orig_type=_TypeLib.HEX)
+    line = flash_targets._assignment_to_config_line(_TypeLib(), 'FLASH_BOOT_ADDRESS', sym, '"0x20000"')
+    assert line == 'CONFIG_FLASH_BOOT_ADDRESS=0x20000'
+
+
+def test_assignment_inner_escaped_quotes_round_trip():
+    # C-L1: menuconfig escapes inner quotes as \" — the unwrap must
+    # round-trip them so .config gets the value Klipper expects.
+    sym = SimpleNamespace(orig_type=_TypeLib.STRING)
+    line = flash_targets._assignment_to_config_line(_TypeLib(), 'STATUS_LED_PIN', sym, '"say \\"hi\\""')
+    assert line == 'CONFIG_STATUS_LED_PIN="say \\"hi\\""'
+
+
+def test_assignment_bool_value_is_not_quote_unwrapped():
+    # C-L1 boundary: the unwrap branch must stay confined to string/hex — a
+    # quoted bool is NOT a truthy word ('"y"' normalizes to 'n'), proving
+    # the branch never leaks into the bool/tristate mapping.
+    sym = SimpleNamespace(orig_type=_TypeLib.BOOL)
+    line = flash_targets._assignment_to_config_line(_TypeLib(), 'ENABLE_BUTTON', sym, '"y"')
+    assert line == '# CONFIG_ENABLE_BUTTON is not set'
+
+
+def test_run_optional_text_command_strips_ambient_srctree(monkeypatch, tmp_path):
+    # B-G1: the scan legs (lsusb, dfu-util -l, flashtool -q, canbus_query)
+    # spawn while a Kconfig parse may hold `srctree` in os.environ
+    # process-wide — the same Trident window the job/build spawns close.
+    import subprocess as _sp
+    monkeypatch.setenv('srctree', str(tmp_path / 'poisoned-checkout'))
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured.update(kwargs)
+        return _sp.CompletedProcess(cmd, 0, stdout='ok', stderr='')
+
+    monkeypatch.setattr(flash_targets.subprocess, 'run', fake_run)
+
+    assert flash_targets._run_optional_text_command(['lsusb']) == 'ok'
+    env = captured.get('env')
+    assert env is not None and 'srctree' not in env
+
+
+def test_run_commands_children_do_not_inherit_srctree(monkeypatch, tmp_path):
+    # Same process-wide srctree window as the job-runner test: the sync
+    # executor's children (make olddefconfig/genconfig, flashtool) must not
+    # see the ambient parse scratch either.
+    monkeypatch.setenv('srctree', str(tmp_path / 'poisoned-checkout'))
+    script = "import os; print('SRCTREE=' + repr(os.environ.get('srctree')))"
+
+    result = flash_targets._run_commands('klipper', tmp_path, [[sys.executable, '-c', script]], 30)
+
+    assert result['success'] is True
+    assert 'SRCTREE=None' in result['log']
 
 
 def test_save_flash_target_config_invalidates_kconfig_cache(monkeypatch, tmp_path):
@@ -751,7 +898,41 @@ def test_is_dfu_util_success_detects_downloaded_marker():
         'Download done.\nFile downloaded successfully\n',
     ) is True
     assert _is_dfu_util_success(['dfu-util', '-l'], 'Found DFU: [0483:df11]') is False
+    # Katapult's `make flash` rule wraps dfu-util and inherits the same exit
+    # 251 "can't detach" quirk; the marker still proves the download completed.
+    katapult_make_output = (
+        'Download done.\n'
+        'File downloaded successfully\n'
+        'Submitting leave request...\n'
+        "dfu-util: can't detach\n"
+        'make: *** [src/stm32/Makefile:65: flash] Error 251\n'
+    )
+    assert _is_dfu_util_success(['make', 'flash', 'NOSUDO=1'], katapult_make_output, 251) is True
+    # make PRINTS 'Error 251' but EXITS 2 (verified): the textual report is
+    # the production-real detach evidence, no detach line required.
+    assert _is_dfu_util_success(['make', 'flash', 'NOSUDO=1'],
+                                'File downloaded successfully\ndfu-util -a 0\nmake: *** [flash] Error 251\n', 2) is True
+    # C-L3: the detach-TEXT branch in isolation — rc is neither 251 nor an
+    # 'Error 251' report; only "dfu-util: can't detach" proves the quirk.
+    assert _is_dfu_util_success(['make', 'flash', 'NOSUDO=1'],
+                                'File downloaded successfully\ndfu-util -a 0 -R -D klipper.bin\n'
+                                "dfu-util: can't detach\n", 2) is True
+    # F1: a marker inside make output with an UNRELATED failure (exit 2 = a
+    # build error or a later recipe line) is NOT proof of a completed flash.
+    assert _is_dfu_util_success(
+        ['make', 'flash', 'NOSUDO=1'],
+        'File downloaded successfully\ndfu-util -a 0 -R -D klipper.bin\nmake: *** [Makefile:9: all] Error 2\n',
+        2,
+    ) is False
+    # Nor a stray marker with no exit-code evidence at all.
+    assert _is_dfu_util_success(['make', 'flash'], 'File downloaded successfully\ndfu-util -l\n', None) is False
+    # Direct dfu-util keeps the blanket tolerance (the guide documents its rc).
+    assert _is_dfu_util_success(['dfu-util', '-d', ',0483:df11', '-D', 'x.bin'],
+                                'Download done.\nFile downloaded successfully\n', 2) is True
+    # The marker alone on a non-dfu-util command is still not proof of a DFU flash.
     assert _is_dfu_util_success(['make', 'flash'], 'File downloaded successfully') is False
+    # ...nor is a dfu-util-looking make output without the download marker.
+    assert _is_dfu_util_success(['make', 'flash'], "dfu-util: can't detach") is False
     assert _is_dfu_util_success(['dfu-util', '-D', 'x.bin'], 'download failed') is False
 
 
@@ -761,7 +942,7 @@ def test_plan_flash_flash_job_wraps_commands_with_klipper_service(monkeypatch, t
     (checkout / '.config').write_text('CONFIG_MACH_STM32=y\n', encoding='utf-8')
 
     monkeypatch.setattr(flash_targets, 'resolve_flash_target_checkout', lambda target, path=None, **kw: (checkout, None))
-    monkeypatch.setattr(flash_targets, 'get_flash_target_state', lambda target, path: {
+    monkeypatch.setattr(flash_targets, 'get_flash_target_state', lambda target, path, **kwargs: {
         'flash_supported': True,
         'flash_reason': None,
         'flash_method_candidates': [{
@@ -791,7 +972,7 @@ def test_plan_flash_flash_job_skips_klipper_stop_for_dfu_util(monkeypatch, tmp_p
     (checkout / '.config').write_text('CONFIG_MACH_STM32=y\n', encoding='utf-8')
 
     monkeypatch.setattr(flash_targets, 'resolve_flash_target_checkout', lambda target, path=None, **kw: (checkout, None))
-    monkeypatch.setattr(flash_targets, 'get_flash_target_state', lambda target, path: {
+    monkeypatch.setattr(flash_targets, 'get_flash_target_state', lambda target, path, **kwargs: {
         'flash_supported': True,
         'flash_reason': None,
         'flash_method_candidates': [{
@@ -825,7 +1006,7 @@ def test_plan_flash_flash_job_skips_klipper_stop_for_usb_id_make_flash(monkeypat
     (checkout / '.config').write_text('CONFIG_MACH_RPXXXX=y\n', encoding='utf-8')
 
     monkeypatch.setattr(flash_targets, 'resolve_flash_target_checkout', lambda target, path=None, **kw: (checkout, None))
-    monkeypatch.setattr(flash_targets, 'get_flash_target_state', lambda target, path: {
+    monkeypatch.setattr(flash_targets, 'get_flash_target_state', lambda target, path, **kwargs: {
         'flash_supported': True,
         'flash_reason': None,
         'flash_method_candidates': [{
@@ -856,7 +1037,7 @@ def test_plan_flash_flash_job_fails_fast_when_klipper_active_but_no_sudo(monkeyp
     (checkout / '.config').write_text('CONFIG_MACH_STM32=y\n', encoding='utf-8')
 
     monkeypatch.setattr(flash_targets, 'resolve_flash_target_checkout', lambda target, path=None, **kw: (checkout, None))
-    monkeypatch.setattr(flash_targets, 'get_flash_target_state', lambda target, path: {
+    monkeypatch.setattr(flash_targets, 'get_flash_target_state', lambda target, path, **kwargs: {
         'flash_supported': True,
         'flash_reason': None,
         'flash_method_candidates': [{
@@ -886,7 +1067,7 @@ def test_plan_flash_flash_job_skips_klipper_service_when_inactive(monkeypatch, t
     (checkout / '.config').write_text('CONFIG_MACH_STM32=y\n', encoding='utf-8')
 
     monkeypatch.setattr(flash_targets, 'resolve_flash_target_checkout', lambda target, path=None, **kw: (checkout, None))
-    monkeypatch.setattr(flash_targets, 'get_flash_target_state', lambda target, path: {
+    monkeypatch.setattr(flash_targets, 'get_flash_target_state', lambda target, path, **kwargs: {
         'flash_supported': True,
         'flash_reason': None,
         'flash_method_candidates': [{
@@ -920,7 +1101,7 @@ def test_flash_flash_target_runs_cleanup_after_main_commands(monkeypatch, tmp_pa
 
     ran_cleanup: list[list[str]] = []
 
-    def fake_run(target, checkout_path, commands, timeout):
+    def fake_run(target, checkout_path, commands, timeout, **kwargs):
         return {
             'success': True,
             'error': None,
@@ -939,7 +1120,7 @@ def test_flash_flash_target_runs_cleanup_after_main_commands(monkeypatch, tmp_pa
     )
     monkeypatch.setattr(
         'services.flash_targets.get_flash_target_state',
-        lambda target, checkout_path=None: {
+        lambda target, checkout_path=None, **kwargs: {
             'flash_supported': True,
             'flash_reason': None,
             'default_flash_device': '',
@@ -968,3 +1149,963 @@ def test_flash_flash_target_runs_cleanup_after_main_commands(monkeypatch, tmp_pa
 
     assert result['success'] is True
     assert ran_cleanup == [['sudo', '-n', 'systemctl', 'start', 'klipper']]
+
+
+# ---------------------------------------------------------------------------
+# Phase 1 — print guard: EVERY flash method is blocked while a print is
+# active (printing or paused). An unreadable print state is NOT a fake
+# "not printing" — it proceeds, honestly.
+# ---------------------------------------------------------------------------
+
+_NOT_PRINTING_STATUS = {
+    'is_printing': False,
+    'print_state': 'standby',
+    'print_filename': None,
+}
+
+
+@pytest.fixture(autouse=True)
+def _stub_moonraker_print_status(monkeypatch):
+    """No test may fire a real Moonraker HTTP call from the plan path.
+
+    tests/conftest.py has no network guard and the print check now runs on
+    EVERY plan call, so an unstubbed module would hit :7125 for real.
+    """
+    monkeypatch.setattr(
+        'services.flash_targets._query_moonraker_print_status',
+        lambda *args, **kwargs: dict(_NOT_PRINTING_STATUS),
+    )
+
+
+def _stub_plan_target(monkeypatch, tmp_path, method=_FLASH_METHOD_MAKE_FLASH, device=''):
+    """Stub checkout + state so plan_flash_flash_job can build a make-flash plan."""
+    checkout = tmp_path / 'klipper'
+    checkout.mkdir()
+    (checkout / '.config').write_text('CONFIG_MACH_STM32=y\n', encoding='utf-8')
+
+    state_calls = []
+
+    def fake_state(target, path, **kwargs):
+        state_calls.append(path)
+        return {
+            'flash_supported': True,
+            'flash_reason': None,
+            'flash_method_candidates': [{
+                'value': method,
+                'label': method,
+                'supported': True,
+                'device_required': bool(device),
+                'default_device': device,
+            }],
+            'flash_device_candidates': [],
+            'default_flash_method': method,
+            'default_flash_device': device,
+        }
+
+    monkeypatch.setattr(flash_targets, 'resolve_flash_target_checkout',
+                        lambda target, path=None, **kw: (checkout, None))
+    monkeypatch.setattr(flash_targets, 'get_flash_target_state', fake_state)
+    monkeypatch.setattr(flash_targets, 'klipper_service_stop_command', lambda: None)
+    return checkout, state_calls
+
+
+def test_plan_blocks_every_flash_while_printing(monkeypatch, tmp_path):
+    checkout, state_calls = _stub_plan_target(monkeypatch, tmp_path)
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': True, 'print_state': 'printing',
+                                         'print_filename': 'part.gcode'})
+
+    planned = plan_flash_flash_job('klipper', str(checkout))
+
+    assert planned['immediate'] is True
+    assert planned['result']['success'] is False
+    assert 'print is active' in planned['result']['error'].lower()
+    assert 'printing' in planned['result']['error']
+    # The guard bails before the expensive Kconfig state read.
+    assert state_calls == []
+
+
+def test_plan_blocks_every_flash_while_paused(monkeypatch, tmp_path):
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path)
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': True, 'print_state': 'paused',
+                                         'print_filename': 'part.gcode'})
+
+    planned = plan_flash_flash_job('klipper', str(checkout))
+
+    assert planned['immediate'] is True
+    assert planned['result']['success'] is False
+    assert 'paused' in planned['result']['error']
+
+
+def test_plan_blocks_printing_even_for_dfu_util(monkeypatch, tmp_path):
+    """D2: no bench carve-out — the Pi is inside the printer, so DFU while
+    printing is blocked too."""
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path,
+                                    method=_FLASH_METHOD_DFU_UTIL, device='0483:df11')
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': True, 'print_state': 'printing',
+                                         'print_filename': None})
+
+    planned = plan_flash_flash_job('klipper', str(checkout), '0483:df11', _FLASH_METHOD_DFU_UTIL)
+
+    assert planned['immediate'] is True
+    assert planned['result']['success'] is False
+
+
+def test_plan_proceeds_when_print_state_is_unknown(monkeypatch, tmp_path):
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path)
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': False, 'print_state': 'unknown',
+                                         'print_filename': None})
+
+    planned = plan_flash_flash_job('klipper', str(checkout))
+
+    assert planned['immediate'] is False
+    assert planned['commands'][0][0] == 'make'
+    assert any('print state could not be read' in w for w in planned['plan_warnings'])
+
+
+def test_plan_proceeds_when_moonraker_unreachable(monkeypatch, tmp_path):
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path)
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': False, 'print_state': None,
+                                         'print_filename': None})
+
+    planned = plan_flash_flash_job('klipper', str(checkout))
+
+    assert planned['immediate'] is False
+    assert any('print state could not be read' in w for w in planned['plan_warnings'])
+
+
+def test_plan_warns_and_proceeds_when_moonraker_requires_auth(monkeypatch, tmp_path):
+    """F2: a 401 (moonraker_auth_required) must NOT be a silent no-op."""
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path)
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': False, 'print_state': 'unknown',
+                                         'print_filename': None, 'moonraker_auth_required': True})
+
+    planned = plan_flash_flash_job('klipper', str(checkout))
+
+    assert planned['immediate'] is False
+    assert any('print state could not be read' in w for w in planned['plan_warnings'])
+
+
+def test_plan_print_query_uses_short_timeout(monkeypatch, tmp_path):
+    """A blackholed :7125 must not add seconds to every flash POST."""
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path)
+    seen = {}
+
+    def fake_query(*args, **kwargs):
+        seen.update(kwargs)
+        return dict(_NOT_PRINTING_STATUS)
+
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status', fake_query)
+
+    plan_flash_flash_job('klipper', str(checkout))
+
+    assert seen.get('timeout') == 1.0
+
+
+def test_sync_flash_blocks_while_printing_without_running_commands(monkeypatch, tmp_path):
+    """The legacy sync twin shares the planner — it must block identically and
+    never reach the command executor."""
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path)
+    ran = []
+    monkeypatch.setattr(flash_targets, '_run_commands',
+                        lambda *a, **k: ran.append(a) or {'success': True, 'log': ''})
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': True, 'print_state': 'printing',
+                                         'print_filename': None})
+
+    result = flash_flash_target('klipper', str(checkout))
+
+    assert result['success'] is False
+    assert 'print is active' in result['error'].lower()
+    assert ran == []
+
+
+def test_print_guard_value_classifies_readability():
+    assert flash_targets._print_guard_value(
+        {'is_printing': True, 'print_state': 'printing'}) == 'printing'
+    assert flash_targets._print_guard_value(
+        {'is_printing': True, 'print_state': 'paused'}) == 'printing'
+    assert flash_targets._print_guard_value(
+        {'is_printing': False, 'print_state': 'standby'}) == 'ok'
+    assert flash_targets._print_guard_value(
+        {'is_printing': False, 'print_state': 'complete'}) == 'ok'
+    assert flash_targets._print_guard_value(
+        {'is_printing': False, 'print_state': 'unknown'}) == 'unreadable'
+    assert flash_targets._print_guard_value(
+        {'is_printing': False, 'print_state': None}) == 'unreadable'
+    assert flash_targets._print_guard_value(
+        {'is_printing': False, 'print_state': 'standby', 'moonraker_auth_required': True}) == 'unreadable'
+
+
+def test_print_recheck_aborts_when_a_print_started_after_confirmation(monkeypatch):
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': True, 'print_state': 'printing',
+                                         'print_filename': 'p.gcode'})
+
+    error, log = flash_targets._print_recheck_before_stop()
+
+    assert error is not None and 'print started' in error
+    assert log is None
+
+
+def test_print_recheck_logs_the_blind_proceed(monkeypatch):
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': False, 'print_state': 'unknown',
+                                         'print_filename': None})
+
+    error, log = flash_targets._print_recheck_before_stop()
+
+    assert error is None
+    assert log is not None and 'could not be read' in log
+
+
+def test_print_recheck_is_silent_when_the_state_is_readable(monkeypatch):
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: dict(_NOT_PRINTING_STATUS))
+
+    assert flash_targets._print_recheck_before_stop() == (None, None)
+
+
+def test_sync_run_commands_aborts_klipper_stop_when_a_print_started(monkeypatch, tmp_path):
+    """The legacy sync twin re-checks before the stop command too."""
+    ran = []
+    monkeypatch.setattr('services.flash_targets.subprocess.run',
+                        lambda command, **kwargs: ran.append(command) or _FakeCompleted(returncode=0, stdout=''))
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': True, 'print_state': 'printing',
+                                         'print_filename': 'p.gcode'})
+
+    result = flash_targets._run_commands(
+        'klipper', tmp_path,
+        [['sudo', '-n', 'systemctl', 'stop', 'klipper'], ['make', '-j1']], timeout=30)
+
+    assert result['success'] is False
+    assert 'print started' in result['error']
+    assert ran == []
+
+
+def test_sync_run_commands_records_the_blind_stop(monkeypatch, tmp_path):
+    ran = []
+    monkeypatch.setattr('services.flash_targets.subprocess.run',
+                        lambda command, **kwargs: ran.append(command) or _FakeCompleted(returncode=0, stdout='ok'))
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': False, 'print_state': 'unknown',
+                                         'print_filename': None})
+
+    result = flash_targets._run_commands(
+        'klipper', tmp_path,
+        [['sudo', '-n', 'systemctl', 'stop', 'klipper']], timeout=30)
+
+    assert result['success'] is True
+    assert ran and 'could not be read' in result['log']
+
+
+def test_is_klipper_stop_command_matches_only_klipper_stops():
+    assert flash_targets._is_klipper_stop_command(['sudo', '-n', 'systemctl', 'stop', 'klipper']) is True
+    # KWC_KLIPPER_SERVICE overrides (e.g. 'klipper.service') must not
+    # silently disable the pre-stop recheck.
+    assert flash_targets._is_klipper_stop_command(['sudo', '-n', 'systemctl', 'stop', 'klipper.service']) is True
+    assert flash_targets._is_klipper_stop_command(['sudo', '-n', 'systemctl', 'start', 'klipper']) is False
+    assert flash_targets._is_klipper_stop_command(['systemctl', 'stop', 'mainsail']) is False
+    assert flash_targets._is_klipper_stop_command(['python3', 'scripts/flashtool.py', '-f', 'x.bin']) is False
+
+
+def test_state_surfaces_the_print_guard_value(monkeypatch, tmp_path):
+    """F2: the flash dialog branches on the state response's print_guard."""
+    config_path = tmp_path / '.config'
+    config_path.write_text('CONFIG_MACH_AVR=y\n', encoding='utf-8')
+    monkeypatch.setattr(
+        'services.flash_targets.resolve_flash_target_checkout',
+        lambda target, checkout_path=None, **kw: (tmp_path, None),
+    )
+    monkeypatch.setattr(
+        'services.flash_targets._load_target_kconfig_state',
+        lambda target, checkout_path: (object(), _FakeKconf(MACH_AVR='y'), config_path),
+    )
+    monkeypatch.setattr('services.flash_targets._serialize_kconfig_fields', lambda kconfiglib, kconf, help_limit=0: [])
+
+    assert get_flash_target_state('klipper', str(tmp_path), include_print_guard=True)['print_guard'] == 'ok'
+
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': False, 'print_state': 'unknown',
+                                         'print_filename': None})
+    assert get_flash_target_state('klipper', str(tmp_path), include_print_guard=True)['print_guard'] == 'unreadable'
+
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': True, 'print_state': 'printing',
+                                         'print_filename': 'p.gcode'})
+    assert get_flash_target_state('klipper', str(tmp_path), include_print_guard=True)['print_guard'] == 'printing'
+
+    # r2-03 lock: opt-OUT means NO Moonraker round trip for preview/save/legacy.
+    def explode(*args, **kwargs):
+        raise AssertionError('state reads without include_print_guard must not query Moonraker')
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status', explode)
+    assert 'print_guard' not in get_flash_target_state('klipper', str(tmp_path))
+    assert 'print_guard' not in get_flash_target_state('klipper', str(tmp_path), print_status={})
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 — device `mode` on scan candidates (display-only).
+#
+# mode is set where candidate dicts are BUILT (parsers), never in the
+# filters. Unknown means the key is ABSENT — no literal "unknown" string.
+# ---------------------------------------------------------------------------
+
+def test_serial_device_mode_classifies_by_id_manufacturer():
+    assert _serial_device_mode('/dev/serial/by-id/usb-Klipper_stm32f042x6-if00') == 'app'
+    assert _serial_device_mode('/dev/serial/by-id/usb-katapult_stm32f042x6-if00') == 'bootloader'
+    assert _serial_device_mode('/dev/serial/by-id/usb-canboot_stm32f042x6-if00') == 'bootloader'
+    assert _serial_device_mode('/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0') is None
+    assert _serial_device_mode('/dev/ttyS0') is None
+    assert _serial_device_mode('') is None
+
+
+def test_serial_candidates_carry_mode_from_by_id_name(monkeypatch):
+    monkeypatch.setattr(
+        'services.flash_targets.list_usb_serial_devices',
+        lambda: [
+            {'path': '/dev/ttyACM0', 'by_id': '/dev/serial/by-id/usb-Klipper_rp2040_ABC-if00', 'description': ''},
+            {'path': '/dev/ttyACM1', 'by_id': '/dev/serial/by-id/usb-katapult_stm32f042x6-if00', 'description': ''},
+        ],
+    )
+    monkeypatch.setattr('services.flash_targets.list_uart_devices', lambda: [])
+
+    candidates = flash_targets._serial_flash_device_candidates()
+
+    assert [c.get('mode') for c in candidates] == ['app', 'bootloader']
+
+
+def test_dfu_util_parser_marks_bootloader_mode():
+    output = 'Found DFU: [0483:df11] ver=2200, devnum=8, cfg=1, intf=0, path="1-1", alt=0, name="@Internal Flash", serial="ABC"'
+
+    candidates = _parse_dfu_util_flash_candidates(output)
+
+    assert len(candidates) == 1
+    assert candidates[0]['value'] == '0483:df11'
+    assert candidates[0]['mode'] == 'bootloader'
+
+
+def test_lsusb_parser_marks_bootloader_mode():
+    output = (
+        'Bus 001 Device 005: ID 2e8a:0003 Raspberry Pi RP2 Boot\n'
+        'Bus 001 Device 006: ID 0483:df11 STMicroelectronics STM Device in DFU Mode\n'
+    )
+
+    candidates = _parse_lsusb_flash_candidates(output)
+
+    assert {c['value'] for c in candidates} == {'2e8a:0003', '0483:df11'}
+    assert all(c['mode'] == 'bootloader' for c in candidates)
+
+
+def test_can_parser_mode_from_application_string(monkeypatch, tmp_path):
+    script = tmp_path / 'flashtool.py'
+    script.write_text('#!/usr/bin/env python3\n', encoding='utf-8')
+    monkeypatch.setattr(
+        'services.flash_targets._run_optional_text_command',
+        lambda command, timeout=5: (
+            'Detected UUID: aabbccddeeff, Application: Klipper\n'
+            'Detected UUID: 112233445566, Application: Katapult\n'
+            'Detected UUID: 665544332211, Application: Unknown\n'
+            'Detected UUID: feedfacebeef\n'
+        ),
+    )
+
+    candidates = _katapult_can_flash_device_candidates(script)
+
+    modes = {c['value']: c.get('mode') for c in candidates}
+    assert modes == {
+        'aabbccddeeff': 'app',
+        '112233445566': 'bootloader',
+        '665544332211': None,  # key absent for unknown
+        'feedfacebeef': None,
+    }
+    for value in ('665544332211', 'feedfacebeef'):
+        assert 'mode' not in next(c for c in candidates if c['value'] == value)
+    # F5: an OLD tool omitting the Application field reads as Unknown in the
+    # label - never a default claim of Katapult (which would fake 'bootloader'
+    # mode and suppress the frontend's Katapult notice).
+    labels = {c['value']: c['label'] for c in candidates}
+    assert 'Unknown' in labels['feedfacebeef']
+    assert 'Katapult' not in labels['feedfacebeef']
+
+
+def test_katapult_builder_carries_non_default_interface_in_value(monkeypatch, tmp_path):
+    """A-L2 wiring pin (PR #55 round 3, L-2): the KATAPULT builder's
+    non-default-interface leg. The config builder's can1 leg is pinned
+    separately; without this, reverting the builder's _can_candidate_value
+    call back to a bare uuid would keep the whole suite green."""
+    script = tmp_path / 'flashtool.py'
+    script.write_text('#!/usr/bin/env python3\n', encoding='utf-8')
+    captured = []
+
+    def fake_run(command, timeout=5):
+        captured.append(command)
+        return 'Detected UUID: aabbccddeeff, Application: Klipper\n'
+
+    monkeypatch.setattr('services.flash_targets._run_optional_text_command', fake_run)
+
+    candidates = _katapult_can_flash_device_candidates(script, interface='can1')
+
+    assert captured and captured[0][2:4] == ['-i', 'can1']
+    assert candidates[0]['value'] == 'can1:aabbccddeeff'
+    assert candidates[0]['interface'] == 'can1'
+
+
+def test_safe_enumeration_carries_non_default_interface_in_value(monkeypatch):
+    """A-L2 wiring pin (PR #55 round 3, L-2): the SAFE-ENUMERATION leg on a
+    non-default bus — probe candidates must carry can1:<uuid> so the plan
+    flashes the configured bus, never the can0 default."""
+    monkeypatch.setattr(
+        flash_targets, 'query_canbus_uuids',
+        lambda interface='can0': {
+            'uuids': ['f3cc6f667348'],
+            'applications': {'f3cc6f667348': 'Klipper'},
+            'interface': interface,
+            'error': None,
+        },
+    )
+    candidates = flash_targets._safe_can_device_candidates('can1')
+    assert candidates[0]['value'] == 'can1:f3cc6f667348'
+    assert candidates[0]['interface'] == 'can1'
+    assert candidates[0]['mode'] == 'app'
+
+
+def test_scan_forwards_mode_from_dynamic_candidates(monkeypatch, tmp_path):
+    """The rebuild sites must forward `mode` or the parsers' work is dropped."""
+    monkeypatch.setattr(
+        'services.flash_targets.resolve_flash_target_checkout',
+        lambda target, checkout_path=None, **kw: (tmp_path, None),
+    )
+    monkeypatch.setattr(
+        'services.flash_targets._load_target_kconfig_state',
+        lambda target, checkout_path: (object(), _FakeKconf(MACH_STM32='y'), tmp_path / '.config'),
+    )
+    monkeypatch.setattr('services.flash_targets._serialize_kconfig_fields', lambda kconfiglib, kconf, help_limit=0: [])
+    monkeypatch.setattr(
+        'services.flash_targets._dfu_flash_device_candidates',
+        lambda: [{'value': '0483:df11', 'label': 'DFU device: 0483:df11', 'transport': 'usb_id', 'mode': 'bootloader'}],
+    )
+    monkeypatch.setattr(
+        'services.flash_targets._rp2040_usb_flash_device_candidates',
+        lambda: [{'value': '2e8a:0003', 'label': 'RP2040 (RP2 Boot)', 'transport': 'usb_id', 'mode': 'bootloader'}],
+    )
+    monkeypatch.setattr('services.flash_targets.list_usb_serial_devices', lambda: [])
+    monkeypatch.setattr('services.flash_targets.list_uart_devices', lambda: [])
+
+    result = scan_flash_target_devices('katapult', str(tmp_path), force_refresh=True)
+
+    modes = {c['value']: c.get('mode') for c in result['candidates']}
+    assert modes['0483:df11'] == 'bootloader'
+    # F10 lock: the rp2040 list must actually be forwarded (was stubbed [] everywhere).
+    assert modes['2e8a:0003'] == 'bootloader'
+
+
+# ---------------------------------------------------------------------------
+# Phase 3 — success markers: the planner attaches them to flashtool upload
+# commands only; both executors (job runner + sync) refuse to go green on
+# exit 0 alone.
+# ---------------------------------------------------------------------------
+
+def _flashtool_plan(monkeypatch, tmp_path, device, *, bridge_supported=True, can_interfaces=None):
+    artifacts_dir = tmp_path / 'out'
+    artifacts_dir.mkdir(exist_ok=True)
+    (artifacts_dir / 'klipper.bin').write_bytes(b'bin')
+    script_path = tmp_path / 'scripts' / 'flashtool.py'
+    script_path.parent.mkdir(exist_ok=True)
+    script_text = '#!/usr/bin/env python3\n'
+    if bridge_supported:
+        script_text += 'is_usb_can_bridge = True\n'
+    script_path.write_text(script_text, encoding='utf-8')
+
+    monkeypatch.setattr(
+        'services.flash_targets.resolve_flash_target_checkout',
+        lambda target, checkout_path=None, **kw: (tmp_path, None),
+    )
+    monkeypatch.setattr(
+        'services.flash_targets.get_flash_target_state',
+        lambda target, checkout_path=None, **kwargs: {
+            'flash_supported': True,
+            'flash_reason': None,
+            'default_flash_device': '',
+            'default_flash_method': _FLASH_METHOD_FLASHTOOL,
+            'flash_device_candidates': [],
+            'flash_method_candidates': [{
+                'value': _FLASH_METHOD_FLASHTOOL,
+                'device_required': True,
+                'default_device': '',
+            }],
+        },
+    )
+    monkeypatch.setattr('services.flash_targets.klipper_service_stop_command', lambda: None)
+    if can_interfaces is None:
+        can_interfaces = [{'name': 'can0', 'state': 'up', 'bitrate': 500000}]
+    monkeypatch.setattr('services.flash_targets.list_can_interfaces', lambda: can_interfaces)
+
+    return plan_flash_flash_job('klipper', str(tmp_path), device, _FLASH_METHOD_FLASHTOOL)
+
+
+def test_plan_attaches_upload_marker_to_can_flashtool_command(monkeypatch, tmp_path):
+    planned = _flashtool_plan(monkeypatch, tmp_path, 'aabbccddeeff')
+
+    upload = planned['commands'][-1]
+    assert upload[0] == 'python3' and '-f' in upload
+    assert planned['success_markers'] == {' '.join(upload): ['Write complete']}
+
+
+def test_plan_uses_the_configured_interface_for_a_prefixed_can_device(monkeypatch, tmp_path):
+    # A-L2 end-to-end: a 'can1:<uuid>' candidate value must plan with
+    # `-i can1` — bare-uuid candidates silently flashed can0 for can1 nodes.
+    planned = _flashtool_plan(
+        monkeypatch, tmp_path, 'can1:cafe00000000',
+        can_interfaces=[{'name': 'can1', 'state': 'up', 'bitrate': 500000}],
+    )
+
+    upload = planned['commands'][-1]
+    assert upload == [
+        'python3', str(tmp_path / 'scripts' / 'flashtool.py'),
+        '-i', 'can1', '-f', str(tmp_path / 'out' / 'klipper.bin'),
+        '-u', 'cafe00000000',
+    ]
+
+
+def test_plan_attaches_upload_marker_to_serial_flashtool_command(monkeypatch, tmp_path):
+    planned = _flashtool_plan(monkeypatch, tmp_path, '/dev/serial/by-id/usb-Klipper_x-if00')
+
+    upload = planned['commands'][-1]
+    assert upload[0] == 'python3' and '-d' in upload
+    assert planned['success_markers'] == {' '.join(upload): ['Write complete']}
+
+
+def test_plan_make_flash_carries_no_success_markers(monkeypatch, tmp_path):
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path, method=_FLASH_METHOD_MAKE_FLASH)
+
+    planned = plan_flash_flash_job('klipper', str(checkout))
+
+    assert planned['immediate'] is False
+    assert planned['success_markers'] == {}
+
+
+def test_plan_dfu_util_carries_no_success_markers(monkeypatch, tmp_path):
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path,
+                                    method=_FLASH_METHOD_DFU_UTIL, device='0483:df11')
+    monkeypatch.setattr(
+        'services.flash_targets._resolve_dfu_util_flash_command',
+        lambda *args: (['dfu-util', '-d', ',0483:df11', '-D', 'x.bin'], None, ''),
+    )
+
+    planned = plan_flash_flash_job('klipper', str(checkout), '0483:df11', _FLASH_METHOD_DFU_UTIL)
+
+    assert planned['immediate'] is False
+    assert planned['success_markers'] == {}
+
+
+def test_run_commands_fails_on_exit_zero_without_marker(monkeypatch, tmp_path):
+    command = ['python3', 'scripts/flashtool.py', '-i', 'can0', '-f', 'klipper.bin', '-u', 'aabbccddeeff']
+    monkeypatch.setattr(
+        'services.flash_targets.subprocess.run',
+        lambda *a, **k: _FakeCompleted(returncode=0, stdout='Device is not Katapult, exiting...\n'),
+    )
+
+    result = flash_targets._run_commands(
+        'klipper', tmp_path, [command], timeout=30,
+        success_markers={' '.join(command): ['Write complete']},
+    )
+
+    assert result['success'] is False
+    assert 'did not confirm success' in result['error']
+
+
+def test_run_commands_passes_on_exit_zero_with_marker(monkeypatch, tmp_path):
+    command = ['python3', 'scripts/flashtool.py', '-i', 'can0', '-f', 'klipper.bin', '-u', 'aabbccddeeff']
+    monkeypatch.setattr(
+        'services.flash_targets.subprocess.run',
+        lambda *a, **k: _FakeCompleted(returncode=0, stdout='Programming Complete\nWrite complete: 128 pages\n'),
+    )
+
+    result = flash_targets._run_commands(
+        'klipper', tmp_path, [command], timeout=30,
+        success_markers={' '.join(command): ['Write complete']},
+    )
+
+    assert result['success'] is True
+
+
+def test_sync_flash_forwards_success_markers_to_executor(monkeypatch, tmp_path):
+    planned = _flashtool_plan(monkeypatch, tmp_path, 'aabbccddeeff')
+    received = {}
+
+    def fake_run(t, checkout_path, commands, timeout, **kwargs):
+        received['success_markers'] = kwargs.get('success_markers')
+        return {'target': t, 'success': True, 'error': None, 'log': '', 'returncode': 0}
+
+    monkeypatch.setattr('services.flash_targets._run_commands', fake_run)
+
+    flash_flash_target('klipper', str(tmp_path), 'aabbccddeeff', _FLASH_METHOD_FLASHTOOL)
+
+    assert received['success_markers'] == planned['success_markers']
+    assert received['success_markers'], 'marker map must reach the sync executor'
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 — wiring matrix: CAN iface precheck, old-Katapult warn gate,
+# UART app-mode entry command.
+# ---------------------------------------------------------------------------
+
+def test_plan_fails_when_can_interface_is_missing(monkeypatch, tmp_path):
+    planned = _flashtool_plan(monkeypatch, tmp_path, 'aabbccddeeff', can_interfaces=[])
+
+    assert planned['immediate'] is True
+    assert planned['result']['success'] is False
+    assert 'can0' in planned['result']['error']
+    assert planned['commands'] is None
+
+
+def test_plan_fails_when_can_interface_is_down(monkeypatch, tmp_path):
+    planned = _flashtool_plan(
+        monkeypatch, tmp_path, 'aabbccddeeff',
+        can_interfaces=[{'name': 'can0', 'state': 'down', 'bitrate': 500000}],
+    )
+
+    assert planned['immediate'] is True
+    assert 'down' in planned['result']['error']
+
+
+def test_plan_fails_when_can_bitrate_is_unknown(monkeypatch, tmp_path):
+    planned = _flashtool_plan(
+        monkeypatch, tmp_path, 'aabbccddeeff',
+        can_interfaces=[{'name': 'can0', 'state': 'up', 'bitrate': None}],
+    )
+
+    assert planned['immediate'] is True
+    assert 'bitrate' in planned['result']['error']
+
+
+def test_can_precheck_fails_before_klipper_stop(monkeypatch, tmp_path):
+    """A precheck failure must not touch klipper: no stop command planned."""
+    stop_queries = []
+    monkeypatch.setattr(
+        'services.flash_targets.klipper_service_stop_command',
+        lambda: stop_queries.append('asked') or ['sudo', '-n', 'systemctl', 'stop', 'klipper'],
+    )
+    monkeypatch.setattr('services.flash_targets.klipper_service_can_control', lambda: True)
+
+    planned = _flashtool_plan(monkeypatch, tmp_path, 'aabbccddeeff', can_interfaces=[])
+
+    assert planned['immediate'] is True
+    assert planned['commands'] is None
+    # F10 lock: the stop command must never even be QUERIED when the CAN
+    # precheck already failed (previously the assert was tautological).
+    assert stop_queries == []
+
+
+def test_plan_warns_when_flashtool_predates_bridge_handoff(monkeypatch, tmp_path):
+    planned = _flashtool_plan(monkeypatch, tmp_path, 'aabbccddeeff', bridge_supported=False)
+
+    assert planned['immediate'] is False
+    warnings = planned['plan_warnings']
+    assert len(warnings) == 1
+    assert 'b22330e' in warnings[0]
+
+
+def test_plan_is_silent_when_flashtool_supports_bridges(monkeypatch, tmp_path):
+    planned = _flashtool_plan(monkeypatch, tmp_path, 'aabbccddeeff')
+
+    assert planned['immediate'] is False
+    assert planned['plan_warnings'] == []
+
+
+def test_plan_prepends_entry_command_for_raw_uart(monkeypatch, tmp_path):
+    planned = _flashtool_plan(monkeypatch, tmp_path, '/dev/ttyUSB0')
+
+    commands = planned['commands']
+    upload = commands[-1]
+    entry = commands[-2]
+    assert entry[0] == 'python3' and entry[2] == '-r' and entry[3] == '-d' and entry[4] == '/dev/ttyUSB0'
+    assert upload[2] == '-d' and '-f' in upload
+    assert upload[2] != '-r'
+    # The entry command is exit-code-only; only the upload carries a marker.
+    assert list(planned['success_markers']) == [' '.join(upload)]
+
+
+def test_plan_skips_entry_command_for_usb_klipper_serial(monkeypatch, tmp_path):
+    planned = _flashtool_plan(monkeypatch, tmp_path, '/dev/serial/by-id/usb-Klipper_x-if00')
+
+    commands = planned['commands']
+    assert all('-r' not in command for command in commands)
+
+
+def test_plan_prepends_entry_for_katapult_serial(monkeypatch, tmp_path):
+    # A board already in Katapult has nothing to enter; -r is idempotent there,
+    # but the running-mode signal is bootloader, so no prepend is needed.
+    planned = _flashtool_plan(monkeypatch, tmp_path, '/dev/serial/by-id/usb-katapult_x-if00')
+
+    commands = planned['commands']
+    assert all('-r' not in command for command in commands)
+
+
+def test_is_raw_uart_device_classifies_cdc_proof():
+    # CDC-proven names: known MCU by-id names and bare ttyACM skip the entry.
+    assert flash_targets._is_raw_uart_device('/dev/serial/by-id/usb-Klipper_rp2040_x-if00') is False
+    assert flash_targets._is_raw_uart_device('/dev/serial/by-id/usb-katapult_stm32f042x6-if00') is False
+    assert flash_targets._is_raw_uart_device('/dev/serial/by-id/usb-canboot_rp2040-if00') is False
+    assert flash_targets._is_raw_uart_device('/dev/ttyACM0') is False
+    # USB-UART BRIDGE by-id names are raw UART behind a serial chip - the
+    # very false-green class this PR fixes. A plain "usb-" prefix proves nothing.
+    assert flash_targets._is_raw_uart_device('/dev/serial/by-id/usb-1a86_CH340_Serial-if00-port0') is True
+    assert flash_targets._is_raw_uart_device('/dev/serial/by-id/usb-10c4_CP2102-if00-port0') is True
+    # by-path names carry -usb- for bridges too: unprovable, defaults to raw.
+    assert flash_targets._is_raw_uart_device('/dev/serial/by-path/platform-x-usb-0:1.2:1.0-port0') is True
+    assert flash_targets._is_raw_uart_device('/dev/ttyUSB0') is True
+    assert flash_targets._is_raw_uart_device('/dev/ttyS0') is True
+    assert flash_targets._is_raw_uart_device('/dev/ttyAMA0') is True
+    assert flash_targets._is_raw_uart_device('/dev/whatever9') is True
+
+
+def test_plan_skips_entry_command_for_bare_ttyacm(monkeypatch, tmp_path):
+    # F3 regression lock: main flashed bare CDC paths with a single -f.
+    planned = _flashtool_plan(monkeypatch, tmp_path, '/dev/ttyACM0')
+
+    assert all('-r' not in command for command in planned['commands'])
+
+
+def test_plan_prepends_entry_for_ch340_bridge_by_id(monkeypatch, tmp_path):
+    planned = _flashtool_plan(monkeypatch, tmp_path, '/dev/serial/by-id/usb-1a86_CH340_Serial-if00-port0')
+
+    commands = planned['commands']
+    entry = commands[-2]
+    assert entry[0] == 'python3' and entry[2] == '-r'
+    assert list(planned['success_markers']) == [' '.join(commands[-1])]
+
+
+def test_plan_prepends_entry_for_by_path_device(monkeypatch, tmp_path):
+    # by-path cannot prove CDC-ness; the safe default is the entry step.
+    planned = _flashtool_plan(monkeypatch, tmp_path, '/dev/serial/by-path/platform-x-usb-0:1.2:1.0-port0')
+
+    assert any('-r' in command for command in planned['commands'])
+
+
+def test_plan_rejects_shell_metacharacters_in_flash_device(monkeypatch, tmp_path):
+    # A-S1 (pre-existing surface, PR #55 round 2): Klipper's Makefile expands
+    # FLASH_DEVICE through make's variable machinery — $(shell ...) runs at
+    # expansion time and the recipe line runs through /bin/sh — so a
+    # request-supplied device must never carry metacharacters.
+    (tmp_path / '.config').write_text('CONFIG_MACH_STM32=y\n', encoding='utf-8')
+    monkeypatch.setattr('services.flash_targets.resolve_flash_target_checkout',
+                        lambda target, checkout_path=None, **kw: (tmp_path, None))
+    monkeypatch.setattr('services.flash_targets.get_flash_target_state',
+                        lambda target, checkout_path=None, **kwargs: {
+                            'flash_supported': True,
+                            'flash_reason': None,
+                            'default_flash_device': '',
+                            'default_flash_method': _FLASH_METHOD_MAKE_FLASH,
+                            'flash_device_candidates': [],
+                            'flash_method_candidates': [{
+                                'value': _FLASH_METHOD_MAKE_FLASH,
+                                'device_required': True,
+                                'default_device': '',
+                            }],
+                        })
+    monkeypatch.setattr('services.flash_targets.klipper_service_stop_command', lambda: None)
+
+    for hostile in ('can0; touch /tmp/pwned', '$(id)', 'x`id`y', "a'b", 'a|b', 'a\nb'):
+        planned = plan_flash_flash_job('klipper', str(tmp_path), hostile, _FLASH_METHOD_MAKE_FLASH)
+        assert planned['immediate'] is True, hostile
+        assert planned['result']['success'] is False
+        assert 'cannot be passed' in planned['result']['error']
+
+    # A legitimate device passes validation untouched.
+    planned = plan_flash_flash_job(
+        'klipper', str(tmp_path), '/dev/serial/by-id/usb-Klipper_x-if00',
+        _FLASH_METHOD_MAKE_FLASH,
+    )
+    assert planned['immediate'] is False
+    flash_cmd = next(c for c in planned['commands'] if c[0] == 'make' and 'flash' in c)
+    assert flash_cmd[-1] == 'FLASH_DEVICE=/dev/serial/by-id/usb-Klipper_x-if00'
+
+
+# --- CAN scan vs bus ownership (2026-12: flashtool -q starts with a
+# CLEAR_NODE_ID broadcast, which un-assigns every node a running klippy owns) ---
+
+def _stub_can_scan(monkeypatch, tmp_path, *, klippy_state=None, service_state='',
+                   script=True, q_calls=None, probe_uuids=(), config_candidates=(),
+                   applications=None):
+    """Standard checkout + all scan legs stubbed; the CAN seams record/return
+    what the test asks for. q_calls collects every -q invocation."""
+    config_path = tmp_path / '.config'
+    config_path.write_text('CONFIG_MACH_STM32F042=y\n', encoding='utf-8')
+    monkeypatch.setattr('services.flash_targets.resolve_flash_target_checkout',
+                        lambda target, checkout_path=None, **kw: (tmp_path, None))
+    monkeypatch.setattr('services.flash_targets._load_target_kconfig_state',
+                        lambda target, checkout_path: (object(), _FakeKconf(MACH_STM32F042='y'), config_path))
+    monkeypatch.setattr('services.flash_targets._rp2040_usb_flash_device_candidates', lambda: [])
+    monkeypatch.setattr('services.flash_targets._dfu_flash_device_candidates', lambda: [])
+    monkeypatch.setattr('services.flash_targets.list_usb_serial_devices', lambda: [])
+    monkeypatch.setattr('services.flash_targets.list_uart_devices', lambda: [])
+    monkeypatch.setattr(flash_targets, '_katapult_flashtool_path',
+                        lambda target, checkout_path: (tmp_path / 'flashtool.py') if script else None)
+    monkeypatch.setattr(flash_targets, '_query_moonraker_klippy_state', lambda timeout=1.0: klippy_state)
+    monkeypatch.setattr(flash_targets, 'klipper_service_state', lambda: service_state)
+    monkeypatch.setattr(flash_targets, 'query_canbus_uuids',
+                        lambda interface='can0': {'uuids': list(probe_uuids),
+                                                  'applications': dict(applications or {}),
+                                                  'interface': interface, 'error': None})
+    monkeypatch.setattr(flash_targets, '_config_can_uuid_candidates', lambda **kw: list(config_candidates))
+
+    def _q(script_path, interface='can0'):
+        if q_calls is not None:
+            q_calls.append(script_path)
+        return [{
+            'value': 'cafe00000000',
+            'label': f'CAN UUID: cafe00000000 ({interface}, Katapult)',
+            'transport': 'can_uuid',
+            'interface': interface,
+            'preferred_flash_method': _FLASH_METHOD_FLASHTOOL,
+            'mode': 'bootloader',
+        }]
+
+    monkeypatch.setattr(flash_targets, '_katapult_can_flash_device_candidates', _q)
+
+
+def _config_candidate(uuid, interface='can0'):
+    # Mirrors production _config_can_uuid_candidates: interface-carrying
+    # value for non-default buses, NO mode key (a config line is an
+    # inference, never an observation — PR #55 #10/A-L2).
+    return {
+        'value': uuid if interface == 'can0' else f'{interface}:{uuid}',
+        'label': f'CAN UUID: {uuid} ({interface}, Klipper (config))',
+        'transport': 'can_uuid',
+        'interface': interface,
+        'preferred_flash_method': _FLASH_METHOD_FLASHTOOL,
+    }
+
+
+def test_scan_can_runs_broadcast_query_only_when_klippy_disconnected(monkeypatch, tmp_path):
+    calls = []
+    _stub_can_scan(monkeypatch, tmp_path, klippy_state='disconnected', q_calls=calls)
+
+    scan_result = scan_flash_target_devices('klipper', str(tmp_path))
+
+    assert len(calls) == 1
+    assert [candidate['value'] for candidate in scan_result['candidates']] == ['cafe00000000']
+
+
+def test_scan_can_uses_safe_enumeration_while_klippy_connected(monkeypatch, tmp_path):
+    calls = []
+    _stub_can_scan(monkeypatch, tmp_path, klippy_state='ready', q_calls=calls,
+                   probe_uuids=['a1b2c3d4e5f6'],
+                   applications={'a1b2c3d4e5f6': 'Katapult'},
+                   config_candidates=[_config_candidate('f3cc6f667348')])
+
+    scan_result = scan_flash_target_devices('klipper', str(tmp_path))
+
+    # The broadcast must never fire while klippy owns the bus, and both safe
+    # sources must land. Modes follow the OBSERVED Application field only:
+    # the probe responder answered as Katapult; the config line is an
+    # inference and carries NO mode key (PR #55 #10/A-L1).
+    assert calls == []
+    by_value = {candidate['value']: candidate for candidate in scan_result['candidates']}
+    assert set(by_value) == {'f3cc6f667348', 'a1b2c3d4e5f6'}
+    assert 'mode' not in by_value['f3cc6f667348']
+    assert by_value['f3cc6f667348']['transport'] == 'can_uuid'
+    assert by_value['a1b2c3d4e5f6']['mode'] == 'bootloader'
+
+
+def test_scan_can_runs_query_when_state_unknown_but_service_inactive(monkeypatch, tmp_path):
+    # Moonraker-less bench with Klipper stopped: the service probe answers the
+    # ownership question, so the full -q enumeration is safe and useful.
+    calls = []
+    _stub_can_scan(monkeypatch, tmp_path, klippy_state=None, service_state='inactive', q_calls=calls)
+
+    scan_result = scan_flash_target_devices('klipper', str(tmp_path))
+
+    assert len(calls) == 1
+    assert scan_result['candidates'][0]['value'] == 'cafe00000000'
+
+
+def test_scan_can_unknown_state_active_service_stays_conservative(monkeypatch, tmp_path):
+    calls = []
+    _stub_can_scan(monkeypatch, tmp_path, klippy_state=None, service_state='active',
+                   q_calls=calls, probe_uuids=['a1b2c3d4e5f6'])
+
+    scan_result = scan_flash_target_devices('klipper', str(tmp_path))
+
+    assert calls == []
+    assert [candidate['value'] for candidate in scan_result['candidates']] == ['a1b2c3d4e5f6']
+
+
+def test_scan_can_without_katapult_still_lists_config_uuids(monkeypatch, tmp_path):
+    # Config-derived candidates need no flashtool script; the method gating
+    # (Katapult notice/reason) happens at capability level, not here.
+    calls = []
+    _stub_can_scan(monkeypatch, tmp_path, klippy_state='ready', script=False,
+                   q_calls=calls, config_candidates=[_config_candidate('f3cc6f667348')])
+
+    scan_result = scan_flash_target_devices('klipper', str(tmp_path))
+
+    assert calls == []
+    assert [candidate['value'] for candidate in scan_result['candidates']] == ['f3cc6f667348']
+
+
+def test_scan_can_probe_candidate_wins_dedup_over_config(monkeypatch, tmp_path):
+    # A UUID both in config and answering as UNASSIGNED was re-flashed (or is
+    # a first boot): the observation beats the inference — bootloader mode
+    # shows the right notice and skips any app-mode assumption.
+    shared = 'f3cc6f667348'
+    _stub_can_scan(monkeypatch, tmp_path, klippy_state='ready',
+                   probe_uuids=[shared], applications={shared: 'Katapult'},
+                   config_candidates=[_config_candidate(shared)])
+
+    scan_result = scan_flash_target_devices('klipper', str(tmp_path))
+
+    assert [candidate['value'] for candidate in scan_result['candidates']] == [shared]
+    by_value = {candidate['value']: candidate for candidate in scan_result['candidates']}
+    assert by_value[shared]['mode'] == 'bootloader'
+
+
+def test_scan_can_safe_enumeration_mode_follows_observed_application(monkeypatch, tmp_path):
+    # A-L1: an unassigned-query responder is NOT necessarily a bootloader —
+    # plain Klipper CAN firmware that is currently unbound answers the same
+    # query (canbus_query.py prints Application: Klipper for it). The mode
+    # must follow the OBSERVED field; an absent/unknown one OMITS the key
+    # entirely (a default 'bootloader' would suppress the Katapult notice).
+    _stub_can_scan(
+        monkeypatch, tmp_path, klippy_state='ready',
+        probe_uuids=['a1b2c3d4e5f6', 'b2c3d4e5f6a1', 'c3d4e5f6a1b2'],
+        applications={'a1b2c3d4e5f6': 'Klipper', 'b2c3d4e5f6a1': 'CanBoot'},
+    )
+
+    scan_result = scan_flash_target_devices('klipper', str(tmp_path))
+
+    by_value = {candidate['value']: candidate for candidate in scan_result['candidates']}
+    assert by_value['a1b2c3d4e5f6']['mode'] == 'app'
+    assert 'mode' not in by_value['b2c3d4e5f6a1']
+    assert 'mode' not in by_value['c3d4e5f6a1b2']
+
+
+def test_config_can_uuid_candidates_reads_mcu_sections_from_disk(tmp_path):
+    (tmp_path / 'printer.cfg').write_text(
+        '[mcu]\nserial: /dev/ttyS0\n', encoding='utf-8')
+    (tmp_path / 'EBB.cfg').write_text(
+        '[mcu EBBCan]\ncanbus_uuid: F3CC6F667348\ncanbus_interface: can1\n', encoding='utf-8')
+    (tmp_path / 'old.cfg').write_text(
+        '[mcu old]\n# canbus_uuid: aabbccddeeff\n', encoding='utf-8')
+    (tmp_path / 'broken.cfg').write_text(
+        '[mcu bad]\ncanbus_uuid: not-a-uuid\n', encoding='utf-8')
+    (tmp_path / 'zero.cfg').write_text(
+        '[mcu zero]\ncanbus_uuid: 000000000000\n', encoding='utf-8')
+
+    candidates = _config_can_uuid_candidates(tmp_path)
+
+    # A-L2: the configured canbus_interface must reach the PLAN — the value
+    # carries it so the flashtool command flashes can1, not a can0 default.
+    assert [candidate['value'] for candidate in candidates] == ['can1:f3cc6f667348']
+    assert candidates[0]['interface'] == 'can1'
+    # #10: a config line is an inference — no mode chip may assert it.
+    assert 'mode' not in candidates[0]
+    assert candidates[0]['transport'] == 'can_uuid'
+    assert candidates[0]['preferred_flash_method'] == _FLASH_METHOD_FLASHTOOL

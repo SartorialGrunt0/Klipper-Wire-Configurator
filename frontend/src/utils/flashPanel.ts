@@ -283,6 +283,76 @@ export function flashOutcomeLabel(
 }
 
 /**
+ * Small display chip describing which application a detected device is
+ * running right now. Display-only (plan decision D6): the scan cache is
+ * 30 s stale by build time, so this must never drive command selection —
+ * unknown mode returns null and the row renders without a chip.
+ */
+export function flashModeChip(
+  candidate: { mode?: 'app' | 'bootloader' } | null | undefined,
+): { label: string; tone: string } | null {
+  const mode = candidate?.mode;
+  if (mode === 'app') {
+    return { label: 'running klipper', tone: 'text-[var(--color-text-secondary)]' };
+  }
+  if (mode === 'bootloader') {
+    return { label: 'in bootloader', tone: 'text-[var(--color-warning-text-soft)]' };
+  }
+  return null;
+}
+
+/**
+ * True when a CAN flash is about to be attempted on a node that is not
+ * already in its bootloader — flashing over CAN requires Katapult on the
+ * board. Serial candidates deliberately get NO notice: mode=app only says
+ * what is RUNNING (a board with Katapult still enumerates as usb-Klipper_*
+ * while Klipper runs), so "app ⇒ no Katapult" would be false advice.
+ */
+export function flashNeedsKatapultNotice(
+  candidate: { transport?: string; mode?: 'app' | 'bootloader' } | null | undefined,
+  deviceValue = '',
+): boolean {
+  if (candidate) {
+    return candidate.transport === 'can_uuid' && candidate.mode !== 'bootloader';
+  }
+  // A typed/pasted device never equals a scanned candidate value, so match
+  // on the device STRING instead: CAN candidates are bare 12-hex UUIDs, and
+  // an interface-qualified 'can<i>:<uuid>' spelling also counts. Mode is
+  // unknowable here, and showing the notice when unsure is the honest
+  // direction. Serial strings stay silent for the false-advice reason above.
+  return CAN_UUID_PATTERN.test(deviceValue.trim());
+}
+
+/**
+ * True when the printer's active state could NOT be read and the flash must
+ * stop for an explicit Proceed/Cancel confirmation. 'printing' needs no
+ * notice (the backend hard-blocks it); 'ok'/absent (older backend) passes.
+ */
+export function flashPrintGuardNotice(
+  printGuard: string | null | undefined,
+): boolean {
+  return printGuard === 'unreadable';
+}
+
+/**
+ * B-L1 (PR #55 round 2): the flash-state GET is the only payload that
+ * carries print_guard (opt-in — preview/save never pay a Moonraker round
+ * trip). A later preview/save payload must not silently DROP the guard and
+ * turn the dialog's Proceed/Cancel confirmation back into a plain Flash
+ * button: carry the last observed value forward when the new payload lacks
+ * the key. A payload that DOES carry the key always wins (fresh truth).
+ */
+export function carryForwardPrintGuard(
+  previous: NativeFlashState | null | undefined,
+  result: NativeFlashState,
+): NativeFlashState {
+  if (result.print_guard !== undefined || previous?.print_guard === undefined) {
+    return result;
+  }
+  return { ...result, print_guard: previous.print_guard };
+}
+
+/**
  * Orders preview responses against mutations (save/build/flash/checkout
  * changes). A preview captures the current epoch when it starts; if any
  * mutation lands before the response arrives, the epoch is bumped and the

@@ -5,8 +5,12 @@ import {
   PreviewEpoch,
   buildAssignments,
   buildPanelAssignments,
+  carryForwardPrintGuard,
   fieldRecord,
   flashMethodRecord,
+  flashModeChip,
+  flashNeedsKatapultNotice,
+  flashPrintGuardNotice,
   flashOutcomeLabel,
   formatBytes,
   inferFlashMethodForDevice,
@@ -376,5 +380,98 @@ describe('flashOutcomeLabel', () => {
   it('defaults to idle with no result', () => {
     expect(flashOutcomeLabel('idle', null)).toBe('idle');
     expect(flashOutcomeLabel('previewing', null)).toBe('idle');
+  });
+});
+
+describe('flashModeChip', () => {
+  it('maps app and bootloader to labelled chips', () => {
+    expect(flashModeChip(makeDevice('a', { mode: 'app' }))?.label).toBe('running klipper');
+    expect(flashModeChip(makeDevice('a', { mode: 'bootloader' }))?.label).toBe('in bootloader');
+  });
+
+  it('returns null when the mode is unknown', () => {
+    expect(flashModeChip(makeDevice('a'))).toBeNull();
+    expect(flashModeChip(null)).toBeNull();
+    expect(flashModeChip(undefined)).toBeNull();
+  });
+
+  it('uses existing tone tokens, not raw colours', () => {
+    const appChip = flashModeChip(makeDevice('a', { mode: 'app' }));
+    const bootChip = flashModeChip(makeDevice('a', { mode: 'bootloader' }));
+    expect(appChip?.tone).toContain('var(--color-');
+    expect(bootChip?.tone).toContain('var(--color-');
+  });
+});
+
+describe('flashNeedsKatapultNotice', () => {
+  it('notices a CAN node not already in its bootloader', () => {
+    expect(flashNeedsKatapultNotice(makeDevice('aabbccddeeff', { transport: 'can_uuid', mode: 'app' }))).toBe(true);
+    expect(flashNeedsKatapultNotice(makeDevice('aabbccddeeff', { transport: 'can_uuid' }))).toBe(true);
+  });
+
+  it('stays silent for a CAN node already in Katapult', () => {
+    expect(flashNeedsKatapultNotice(makeDevice('aabbccddeeff', { transport: 'can_uuid', mode: 'bootloader' }))).toBe(false);
+  });
+
+  it('never warns for serial candidates — mode=app does not mean "no Katapult"', () => {
+    expect(flashNeedsKatapultNotice(makeDevice('/dev/x', { transport: 'serial', mode: 'app' }))).toBe(false);
+    expect(flashNeedsKatapultNotice(null)).toBe(false);
+  });
+});
+
+describe('flashNeedsKatapultNotice device-string fallback (typed/pasted devices)', () => {
+  it('notices a bare CAN UUID with no scanned candidate match', () => {
+    expect(flashNeedsKatapultNotice(undefined, 'aabbccddeeff')).toBe(true);
+    expect(flashNeedsKatapultNotice(null, '  AABBCCDDEEFF  ')).toBe(true);
+  });
+
+  it('notices an interface-qualified can<i>:<uuid> spelling', () => {
+    expect(flashNeedsKatapultNotice(undefined, 'can0:aabbccddeeff')).toBe(true);
+  });
+
+  it('stays silent for serial device strings and empties', () => {
+    expect(flashNeedsKatapultNotice(undefined, '/dev/serial/by-id/usb-Klipper_rp2040_x')).toBe(false);
+    expect(flashNeedsKatapultNotice(undefined, '/dev/ttyUSB0')).toBe(false);
+    expect(flashNeedsKatapultNotice(undefined, '')).toBe(false);
+  });
+
+  it('a matched candidate still wins over the string fallback', () => {
+    expect(flashNeedsKatapultNotice(makeDevice('/dev/x', { transport: 'serial', mode: 'app' }), 'aabbccddeeff')).toBe(false);
+  });
+});
+
+describe('flashPrintGuardNotice', () => {
+  it('gates exactly the unreadable state', () => {
+    expect(flashPrintGuardNotice('unreadable')).toBe(true);
+    expect(flashPrintGuardNotice('ok')).toBe(false);
+    expect(flashPrintGuardNotice('printing')).toBe(false);
+    expect(flashPrintGuardNotice(undefined)).toBe(false);
+    expect(flashPrintGuardNotice(null)).toBe(false);
+  });
+});
+
+describe('carryForwardPrintGuard', () => {
+  const state = (printGuard?: 'ok' | 'printing' | 'unreadable'): NativeFlashState =>
+    ({ print_guard: printGuard } as unknown as NativeFlashState);
+
+  it('carries the last observed guard when the new payload lacks the key', () => {
+    // B-L1: preview/save payloads never carry print_guard (opt-in GET
+    // only); dropping it would silently turn Proceed/Cancel back into a
+    // plain Flash button for the rest of the session.
+    expect(carryForwardPrintGuard(state('unreadable'), state()).print_guard).toBe('unreadable');
+    expect(carryForwardPrintGuard(state('printing'), state()).print_guard).toBe('printing');
+  });
+
+  it('a payload that DOES carry the key always wins', () => {
+    expect(carryForwardPrintGuard(state('unreadable'), state('ok')).print_guard).toBe('ok');
+    expect(carryForwardPrintGuard(state('printing'), state('unreadable')).print_guard).toBe('unreadable');
+  });
+
+  it('stays absent when there is nothing to carry', () => {
+    expect(carryForwardPrintGuard(null, state()).print_guard).toBeUndefined();
+    expect(carryForwardPrintGuard(undefined, state()).print_guard).toBeUndefined();
+    expect(carryForwardPrintGuard(state('ok'), state()).print_guard).toBe('ok');
+    const noKey = {} as NativeFlashState;
+    expect('print_guard' in carryForwardPrintGuard(null, noKey)).toBe(false);
   });
 });

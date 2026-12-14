@@ -18,14 +18,21 @@ from typing import Any
 
 from services.flash_log import logger
 from services.native_services import (
+    get_default_config_path,
     klipper_service_can_control,
     klipper_service_start_command,
+    klipper_service_state,
     klipper_service_stop_command,
     load_settings,
     save_settings,
     list_uart_devices,
     list_usb_serial_devices,
+    list_can_interfaces,
+    query_canbus_uuids,
+    _query_moonraker_klippy_state,
+    _query_moonraker_print_status,
 )
+from parser.config_parser import parse_config_file
 
 _SUPPORTED_TARGETS = {"klipper", "katapult"}
 
@@ -94,6 +101,15 @@ _FLASH_METHOD_MAKE_FLASH = "make_flash"
 _FLASH_METHOD_DFU_UTIL = "dfu_util"
 _FLASH_METHOD_FLASHTOOL = "flashtool"
 
+# Positive success marker for a real flashtool upload. flashtool.py exits 0 in
+# several NON-upload outcomes too ("Device is not Katapult, exiting...", a
+# timed-out bootloader request, the -r entry-only path), so exit 0 alone can
+# report a green flash with unchanged firmware. "Write complete: %d pages" is
+# printed only after SEND_EOF on an actual upload (katapult
+# scripts/flashtool.py:457), and a later verify failure still exits non-zero —
+# so exit-0 + marker is a sound success pair.
+_FLASHTOOL_UPLOAD_SUCCESS_MARKER = "Write complete"
+
 
 def _flash_method_needs_klipper_stop(method: str, flash_device: str) -> bool:
     """True when the flash method needs Klipper stopped first.
@@ -119,6 +135,13 @@ _RP2_BOOT_HINT_RE = re.compile(r"\brp2\s+boot\b", re.IGNORECASE)
 _STM32_DFU_HINT_RE = re.compile(r"\bstm device in dfu mode\b", re.IGNORECASE)
 _USB_ID_RE = re.compile(r"^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$")
 _CAN_UUID_RE = re.compile(r"^(?:(?P<interface>[A-Za-z0-9_-]+):)?(?P<uuid>[0-9a-fA-F]{12})$")
+# A-S1: Klipper's Makefile expands FLASH_DEVICE through make's variable
+# machinery — $(shell ...) in the value runs AT EXPANSION TIME and the
+# recipe line runs through /bin/sh at execution — so a request-supplied
+# device string must never carry shell/make metacharacters. Legitimate
+# values (serial by-id/by-path paths, VID:PID, `first`/`second`, CAN
+# `iface:uuid`) all fit this conservative set.
+_MAKE_FLASH_DEVICE_ALLOWED_RE = re.compile(r"^[A-Za-z0-9._/:=+@-]+$")
 _KATAPULT_QUERY_UUID_RE = re.compile(
     r"Detected UUID:\s*([0-9a-fA-F]{12})(?:,\s*Application:\s*([^,]+))?",
     re.IGNORECASE,
@@ -335,6 +358,24 @@ def _temporary_env(name: str, value: str):
             os.environ[name] = previous
 
 
+def _hermetic_subprocess_env() -> dict[str, str]:
+    """Environment for subprocesses, minus the srctree parse scratch.
+
+    _temporary_env("srctree", ...) mutates os.environ PROCESS-WIDE while a
+    request thread parses a checkout's Kconfig tree (kconfiglib resolves
+    relative `source` paths through $srctree only). A build/flash subprocess
+    spawned inside that window would inherit the OTHER checkout's srctree and
+    make's genconfig step would silently read the wrong arch Kconfig files —
+    an autoconf.h with half the CONFIG_ macros missing, i.e. 'undeclared
+    identifier' build failures (Trident incident, 2026-12-13). Unset is the
+    correct value: builds from a checkout root resolve relative sources via
+    the cwd.
+    """
+    env = dict(os.environ)
+    env.pop("srctree", None)
+    return env
+
+
 # Parsed Kconfig trees are expensive (Kconfig(...) walks the whole source
 # tree). Cache the parsed tree per (target, checkout, src/Kconfig mtime), but
 # NEVER the loaded config state: every request reloads .config fresh so cached
@@ -528,6 +569,12 @@ def _normalize_assignment_value(kconfiglib, symbol, raw_value: str) -> str:
         if lowered in {"m", "module"}:
             return "m"
         return "y" if lowered in {"1", "true", "yes", "on", "y"} else "n"
+    if kind in {"string", "hex"} and len(value) >= 2 and value.startswith('"') and value.endswith('"'):
+        # A value pasted in menuconfig shape ("PD3") arrives pre-quoted;
+        # the config-line writer supplies the quotes, so keeping the raw
+        # form double-escapes it in .config and the firmware build dies in
+        # its compile-time-request step (bench repro, 2026-12-13).
+        value = value[1:-1].replace('\\"', '"')
     return value
 
 
@@ -621,6 +668,7 @@ def _append_flash_device_candidate(
     transport: str | None = None,
     interface: str | None = None,
     preferred_flash_method: str | None = None,
+    mode: str | None = None,
 ) -> None:
     normalized_value = value.strip()
     if not normalized_value or normalized_value in seen_values:
@@ -636,6 +684,8 @@ def _append_flash_device_candidate(
         candidate["interface"] = interface.strip()
     if preferred_flash_method:
         candidate["preferred_flash_method"] = preferred_flash_method
+    if mode:
+        candidate["mode"] = mode
     candidates.append(candidate)
 
 
@@ -662,6 +712,182 @@ def _is_usb_id(value: str) -> bool:
     return _USB_ID_RE.fullmatch(value.strip()) is not None
 
 
+def _flash_device_unsafe_error(device: str) -> str | None:
+    """Error when a flash device string is unsafe to interpolate into a
+    make command line (``FLASH_DEVICE=...``), else None.
+
+    A-S1 (PR #55 round 2): the make_flash method and the dfu-util resolve
+    preview both put the request-supplied device into a make invocation,
+    and Klipper's Makefile expands it through make's variable machinery
+    (``$(shell ...)`` runs at expansion time) and the recipe shell. Every
+    legitimate device shape fits _MAKE_FLASH_DEVICE_ALLOWED_RE; anything
+    else is rejected before any method builds a command from it.
+    """
+    if not device or _MAKE_FLASH_DEVICE_ALLOWED_RE.fullmatch(device.strip()):
+        return None
+    return (
+        "The flash device name contains characters that cannot be passed "
+        "to make safely — allowed: letters, digits, and . _ / : - + = @."
+    )
+
+
+def _serial_device_mode(device_value: str) -> str | None:
+    """Classify a serial device by the USB manufacturer in its by-id name.
+
+    Klipper's USB CDC advertises "Klipper"; Katapult/canboot advertise
+    "katapult"/"canboot" (klipper/klipper src/generic/usb_cdc.c:141 vs
+    katapult src/generic/usb_cdc.c:136). This says which application the
+    board is RUNNING right now — NOT whether a bootloader is installed:
+    a board with Katapult flashes still enumerates as usb-Klipper_* while
+    Klipper runs. Display/advisory only (D6); unknown → None (key absent).
+    """
+    name = Path(str(device_value or "").strip()).name.lower()
+    if name.startswith("usb-klipper_"):
+        return "app"
+    if name.startswith("usb-katapult_") or name.startswith("usb-canboot_"):
+        return "bootloader"
+    return None
+
+
+def _is_raw_uart_device(device_value: str) -> bool:
+    """True when the serial device is (or plausibly is) a raw UART.
+
+    Command-shape decision — unlike the display-only mode field (D6), this
+    gates the `flashtool -r` entry step: raw UART app-mode flashes need it
+    (`-f` alone never sends SERIAL_BL_REQ), genuine USB-CDC MCUs are entered
+    by `-f` itself (DTR@1200). Only two signals prove a CDC MCU:
+    the known by-id MCU names (usb-Klipper_*, usb-katapult_*, usb-canboot_*
+    — NOT bridge adapters like usb-1a86_CH340/usb-10c4_CP210x, which are
+    raw UART behind a USB serial chip) and bare ttyACM ports (cdc-acm binds
+    only real USB CDC devices; bridges land on ttyUSB). by-path names carry
+    `-usb-` for BRIDGES too and cannot prove CDC, so they fall through.
+    Everything unrecognized defaults to raw: `-r` is idempotent against a
+    board already in its bootloader, so over-preparing is the safe error.
+    """
+    raw = str(device_value or "").strip()
+    if _serial_device_mode(raw) is not None:
+        return False
+    return not Path(raw).name.lower().startswith("ttyacm")
+
+
+def _print_guard_value(print_status: dict[str, Any] | None = None) -> str:
+    """Classify the Moonraker print state for guard decisions.
+
+    'printing' blocks a flash; 'ok' lets it pass; 'unreadable' means the
+    state COULD NOT BE READ (401/403/5xx/empty/unknown per PR #48 mapping,
+    or Moonraker unreachable) — never presented as a fake "not printing".
+    """
+    status = _query_moonraker_print_status(timeout=1.0) if print_status is None else print_status
+    if status.get("is_printing"):
+        return "printing"
+    state = status.get("print_state")
+    if state == "unknown" or state is None or status.get("moonraker_auth_required"):
+        return "unreadable"
+    return "ok"
+
+
+def _print_recheck_before_stop() -> tuple[str | None, str | None]:
+    """Re-read print state immediately before Klipper is stopped.
+
+    The plan-time guard only covers the instant of the POST; a print that
+    starts between confirmation and the stop must abort the job. Returns
+    (error, log_line): error set when a print started after confirmation;
+    log_line set when the state is unreadable and the flash proceeds
+    blind, so the job log records the skip.
+    """
+    status = _query_moonraker_print_status(timeout=1.0)
+    if status.get("is_printing"):
+        return ("A print started after the flash was confirmed — aborting before Klipper is stopped.", None)
+    if _print_guard_value(status) == "unreadable":
+        return (None, "Print state could not be read before stopping Klipper — continuing the flash.")
+    return (None, None)
+
+
+def _is_klipper_stop_command(command: list[str]) -> bool:
+    # The unit name is env-configurable (KWC_KLIPPER_SERVICE), so match the
+    # bare unit or a dotted instance spelling — an override like
+    # 'klipper.service' must not silently disable the pre-stop recheck.
+    return (
+        "systemctl" in command
+        and "stop" in command
+        and any(str(token).split(".", 1)[0] == "klipper" for token in command)
+    )
+
+
+def _can_application_mode(application: str | None) -> str | None:
+    """Map flashtool -q's Application field to a display mode.
+
+    Upstream only ever prints Klipper, Katapult or Unknown; anything else
+    (incl. Unknown / a failed query) omits the key.
+    """
+    normalized = (application or "").strip().lower()
+    if normalized == "klipper":
+        return "app"
+    if normalized == "katapult":
+        return "bootloader"
+    return None
+
+
+def _can_interface_precheck_error(interface: str) -> str | None:
+    """Reject a CAN flash when the interface is missing, down or bitrate-less.
+
+    flashtool swallows CAN send errors (``_do_can_send`` catches socket.error
+    and closes), so a down/wrong-bitrate interface would otherwise "succeed"
+    without a single frame reaching the bus.
+    """
+    interfaces = {
+        str(item.get("name") or "").strip(): item
+        for item in list_can_interfaces()
+        if isinstance(item, dict)
+    }
+    info = interfaces.get(interface)
+    if info is None:
+        return f"CAN interface {interface} was not found — bring it up before flashing."
+    state = str(info.get("state") or "unknown").strip() or "unknown"
+    bitrate = info.get("bitrate")
+    if state != "up" or bitrate is None:
+        bitrate_label = str(bitrate) if bitrate is not None else "unknown"
+        return (
+            f"CAN interface {interface} is {state} (bitrate {bitrate_label}) — "
+            "bring the interface up before flashing."
+        )
+    return None
+
+
+def _flashtool_version_warnings(script_path: Path) -> list[str]:
+    """Warn (never block) when the flashtool predates the bridge hand-off.
+
+    Usable-CAN support is ancient (2023-07), but the bridge → serial
+    re-dispatch only arrived in Katapult b22330e (2025-03). Hard-failing old
+    checkouts would regress demonstrably working plain-CAN flashes, so this
+    is a job-log warning only.
+    """
+    try:
+        script_text = script_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    if "is_usb_can_bridge" in script_text:
+        return []
+    return [
+        "WARNING: this flash tool predates 2025-03 (Katapult b22330e): "
+        "USB-CAN-bridge boards may need a Katapult upgrade; plain CAN nodes unaffected."
+    ]
+
+
+def _bootloader_flash_device_ids() -> set[str]:
+    """Boot-mode USB ids currently on the bus (best effort, dfu-util/lsusb)."""
+    try:
+        candidates = list(_dfu_flash_device_candidates()) + list(_rp2040_usb_flash_device_candidates())
+    except Exception:  # pragma: no cover - defensive: a probe must never crash a job
+        return set()
+    ids = set()
+    for candidate in candidates:
+        value = str(candidate.get("value") or "").strip().lower()
+        if value in {"0483:df11", "2e8a:0003"}:
+            ids.add(value)
+    return ids
+
+
 def _serial_flash_device_candidates() -> list[dict[str, str]]:
     candidates: list[dict[str, str]] = []
     seen_values: set[str] = set()
@@ -683,6 +909,7 @@ def _serial_flash_device_candidates() -> list[dict[str, str]]:
             label,
             transport="serial",
             preferred_flash_method=_FLASH_METHOD_FLASHTOOL,
+            mode=_serial_device_mode(device_value),
         )
 
     for device in list_uart_devices():
@@ -710,6 +937,15 @@ def _run_optional_text_command(command: list[str], timeout: int = 5) -> str:
             text=True,
             timeout=timeout,
             check=False,
+            # B-G1: scan legs (lsusb, dfu-util -l, flashtool -q) can spawn
+            # while a Kconfig parse holds `srctree` in os.environ
+            # process-wide — same Trident window the build/flash spawns
+            # close. canbus_query.py is NOT a leg of this helper: it is
+            # spawned in native_services.query_canbus_uuids with the ambient
+            # env (it does not read srctree, so the inheritance is inert
+            # there; wrapping it would need the hermetic-env helper shared
+            # out of flash_targets).
+            env=_hermetic_subprocess_env(),
         )
     except (FileNotFoundError, OSError, subprocess.SubprocessError):
         return ""
@@ -746,6 +982,7 @@ def _parse_dfu_util_flash_candidates(output: str) -> list[dict[str, str]]:
             label,
             transport="usb_id",
             preferred_flash_method=_FLASH_METHOD_DFU_UTIL,
+            mode="bootloader",
         )
     return candidates
 
@@ -784,6 +1021,7 @@ def _parse_lsusb_flash_candidates(output: str) -> list[dict[str, str]]:
             label,
             transport="usb_id",
             preferred_flash_method=_FLASH_METHOD_MAKE_FLASH if is_rp2040_boot else _FLASH_METHOD_DFU_UTIL,
+            mode="bootloader",
         )
     return candidates
 
@@ -846,18 +1084,160 @@ def _katapult_can_flash_device_candidates(script_path: Path, interface: str = "c
         if match is None:
             continue
         uuid = match.group(1).lower()
-        application = (match.group(2) or "Katapult").strip()
-        label = f"CAN UUID: {uuid} ({interface}, {application})"
+        # An OLD flashtool may print the UUID without the Application field:
+        # that is UNKNOWN, never a default claim of Katapult (a 'bootloader'
+        # mode would suppress the frontend's Katapult notice).
+        application = (match.group(2) or "").strip() or None
+        label = f"CAN UUID: {uuid} ({interface}, {application or 'Unknown'})"
         _append_flash_device_candidate(
             candidates,
             seen_values,
-            uuid,
+            # A-L2: carry a non-default interface in the VALUE so the plan
+            # flashes the configured bus, not a can0 default.
+            _can_candidate_value(interface, uuid),
             label,
             transport="can_uuid",
             interface=interface,
             preferred_flash_method=_FLASH_METHOD_FLASHTOOL,
+            mode=_can_application_mode(application),
         )
     return candidates
+
+
+_CAN_CONFIG_UUID_RE = re.compile(r"[0-9a-f]{12}")
+
+
+def _can_candidate_value(interface: str, uuid: str) -> str:
+    """Device value for a CAN candidate: bare uuid on the default bus,
+    ``<interface>:<uuid>`` elsewhere.
+
+    A-L2 (PR #55 round 2): the configured canbus_interface must reach the
+    PLAN — _parse_can_flash_device derives the flashtool ``-i`` argument
+    from the device string alone, so a bare uuid on can1 would silently
+    flash can0. Both the backend regex (_CAN_UUID_RE) and the frontend
+    (CAN_UUID_PATTERN) already accept the optional prefix.
+    """
+    if interface and interface != "can0":
+        return f"{interface}:{uuid}"
+    return uuid
+
+
+def _config_can_uuid_candidates(config_dir: str | Path | None = None) -> list[dict[str, Any]]:
+    """CAN UUIDs from the Klipper config files on disk.
+
+    A node bound through ``canbus_uuid`` answers no passive query whatsoever
+    (QUERY_UNASSIGNED-style queries list only UNBOUND boards), and klipper
+    derives each node's CANID from exactly these config values at connect —
+    so while a klippy owns the bus, the config it loaded IS the live list of
+    assigned nodes. Zero bus traffic, zero risk; the only staleness is an
+    edit made since klipper's last start.
+
+    Flat *.cfg glob by design (B-G4): a [mcu] section inside an INCLUDED
+    file is not enumerated — the include-closure walk lives in
+    load_native_project. A missed node degrades to manual UUID entry,
+    never to a wrong flash.
+    """
+    if config_dir is None:
+        config_dir = str(load_settings().get("config_path") or "").strip() or get_default_config_path()
+    candidates: list[dict[str, Any]] = []
+    try:
+        paths = sorted(Path(config_dir).glob("*.cfg"))
+    except OSError:
+        return candidates
+    for path in paths:
+        try:
+            parsed = parse_config_file(path)
+        except Exception:
+            continue  # one unreadable file must not hide the others
+        for section in parsed.sections:
+            if section.section_type != "mcu" or section.is_commented_out:
+                continue
+            uuid = ""
+            interface = ""
+            for param in section.params:
+                if param.is_commented_out:
+                    continue
+                if param.key == "canbus_uuid":
+                    uuid = str(param.value or "").strip().lower()
+                elif param.key == "canbus_interface":
+                    interface = str(param.value or "").strip()
+            if not _CAN_CONFIG_UUID_RE.fullmatch(uuid) or uuid == "0" * 12:
+                continue
+            iface = interface or "can0"
+            candidates.append({
+                "value": _can_candidate_value(iface, uuid),
+                "label": f"CAN UUID: {uuid} ({iface}, Klipper (config))",
+                "transport": "can_uuid",
+                "interface": iface,
+                "preferred_flash_method": _FLASH_METHOD_FLASHTOOL,
+                # No mode key: a config line is an INFERENCE, not an
+                # observation — the mode chip must only ever assert observed
+                # state (PR #55 #10). The label carries "Klipper (config)",
+                # and the frontend's Katapult notice still fires (it
+                # triggers on mode !== 'bootloader').
+            })
+    return candidates
+
+
+def _safe_can_device_candidates(interface: str = "can0") -> list[dict[str, Any]]:
+    """CAN candidates from bus-safe sources: the UNASSIGNED-only query first
+    (an observation beats an inference, so probe entries dedupe ahead of
+    config entries), then the config-derived assigned UUIDs.
+
+    A-L1 (PR #55 round 2): responders to the unassigned query are boards NO
+    klippy owns, but that set is NOT "bootloaders only" — plain Klipper CAN
+    firmware that is currently unbound answers the same query (canbus_query
+    .py prints Application: Klipper for it). The mode therefore comes from
+    the OBSERVED Application field (Klipper -> app, Katapult -> bootloader);
+    CanBoot/Unknown/absent OMITS the key — never a default claim, which
+    would suppress the frontend's Katapult notice.
+    """
+    candidates: list[dict[str, Any]] = []
+    query = query_canbus_uuids(interface)
+    applications = query.get("applications") or {}
+    for raw_uuid in query.get("uuids", []):
+        uuid = str(raw_uuid).strip().lower()
+        if not _CAN_CONFIG_UUID_RE.fullmatch(uuid):
+            continue
+        application = applications.get(uuid)
+        candidate: dict[str, Any] = {
+            "value": _can_candidate_value(interface, uuid),
+            "label": f"CAN UUID: {uuid} ({interface}, {application or 'Unassigned'})",
+            "transport": "can_uuid",
+            "interface": interface,
+            "preferred_flash_method": _FLASH_METHOD_FLASHTOOL,
+        }
+        mode = _can_application_mode(application)
+        if mode is not None:
+            candidate["mode"] = mode
+        candidates.append(candidate)
+    candidates.extend(_config_can_uuid_candidates())
+    return candidates
+
+
+def _can_broadcast_query_is_safe() -> bool:
+    """True only when NOTHING can own the CAN bus. Moonraker's explicit
+    'disconnected' wins; an UNKNOWN klippy state falls back to the klipper
+    service probe (Moonraker-less benches); absent/unknown answers stay
+    conservative — never gamble a CLEAR_NODE_ID broadcast on a bus that
+    cannot be read."""
+    state = _query_moonraker_klippy_state(timeout=1.0)
+    if state is not None:
+        return state == "disconnected"
+    return klipper_service_state() in {"inactive", "failed"}
+
+
+def _can_flash_device_candidates(script_path: Path | None, interface: str = "can0") -> list[dict[str, Any]]:
+    """CAN UUID candidates, enumerated by a probe that fits bus ownership.
+
+    ``flashtool -q`` enumerates EVERYTHING by first broadcasting
+    CLEAR_NODE_ID — which un-assigns every node a running klippy owns and
+    faults klippy out (self-healing only when klipper next starts). Run it
+    only when the bus is provably idle; otherwise fall back to the two
+    zero-impact sources (_safe_can_device_candidates)."""
+    if script_path is not None and _can_broadcast_query_is_safe():
+        return _katapult_can_flash_device_candidates(script_path, interface)
+    return _safe_can_device_candidates(interface)
 
 
 def _preferred_flash_method_for_device(
@@ -1194,6 +1574,8 @@ def get_flash_target_state(
     checkout_path: str | None = None,
     assignments: list[tuple[str, str]] | None = None,
     help_limit: int = 0,
+    print_status: dict[str, Any] | None = None,
+    include_print_guard: bool = False,
 ) -> dict[str, Any]:
     normalized_target = _require_supported_target(target)
     _start = time.monotonic()
@@ -1246,6 +1628,13 @@ def get_flash_target_state(
         "default_flash_method": default_flash_method,
         "flash_help": default_method_state["help"] if default_method_state else flash_capabilities["help"],
     }
+    if include_print_guard:
+        # Print guard value for the flash dialog: 'ok' | 'printing' |
+        # 'unreadable'. 'unreadable' drives the explicit Proceed/Cancel
+        # confirmation (an active state KWC cannot read is not a license
+        # to flash silently). Opt-in so preview/save/legacy reads never pay
+        # a Moonraker round trip for a value they do not consume.
+        state["print_guard"] = _print_guard_value(print_status)
     if issues:
         state["error"] = "; ".join(issues)
     logger.debug(
@@ -1376,7 +1765,6 @@ def scan_flash_target_devices(
             }
 
     kconfiglib, kconf, _config_path = _load_target_kconfig_state(normalized_target, resolved_path)
-    machine_symbols = _enabled_machine_symbols(kconf)
     katapult_script_path = _katapult_flashtool_path(normalized_target, resolved_path)
 
     candidates: list[dict[str, str]] = []
@@ -1393,6 +1781,7 @@ def scan_flash_target_devices(
                 candidate["value"], candidate["label"],
                 transport=candidate.get("transport") or "usb_id",
                 interface=candidate.get("interface"),
+                mode=candidate.get("mode"),
             )
 
     # STM32 DFU devices (dfu-util -l or lsusb, fast). Same reasoning: both
@@ -1403,28 +1792,38 @@ def scan_flash_target_devices(
             candidate["value"], candidate["label"],
             transport=candidate.get("transport") or "usb_id",
             interface=candidate.get("interface"),
+            mode=candidate.get("mode"),
         )
 
-    # Katapult CAN bus UUIDs (flashtool.py -q, potentially slow)
-    if katapult_script_path is not None:
-        for candidate in _katapult_can_flash_device_candidates(katapult_script_path):
-            _append_flash_device_candidate(
-                candidates, seen_values,
-                candidate["value"], candidate["label"],
-                transport=candidate.get("transport") or "can_uuid",
-                interface=candidate.get("interface") or "can0",
-                preferred_flash_method=candidate.get("preferred_flash_method"),
-            )
+    # CAN UUIDs — the probe depends on bus ownership: flashtool -q starts
+    # with a CLEAR_NODE_ID broadcast and would un-assign every node a
+    # running klippy owns. See _can_flash_device_candidates.
+    for candidate in _can_flash_device_candidates(katapult_script_path):
+        _append_flash_device_candidate(
+            candidates, seen_values,
+            candidate["value"], candidate["label"],
+            transport=candidate.get("transport") or "can_uuid",
+            interface=candidate.get("interface") or "can0",
+            preferred_flash_method=candidate.get("preferred_flash_method"),
+            mode=candidate.get("mode"),
+        )
 
-    # Serial / UART devices (fast filesystem scan)
-    if machine_symbols & {"MACH_ATSAM", "MACH_ATSAMD", "MACH_AVR", "MACH_LPC176X", "MACH_STM32"}:
-        for candidate in _serial_flash_device_candidates():
-            _append_flash_device_candidate(
-                candidates, seen_values,
-                candidate["value"], candidate["label"],
-                transport=candidate.get("transport") or "serial",
-                interface=candidate.get("interface"),
-            )
+    # Serial / UART devices (fast filesystem walk of /dev/serial/by-id — zero
+    # device I/O). Listed for both targets regardless of the checkout's current
+    # .config MCU, the same rule as the USB legs above: the dropdown shows what
+    # is physically connected, and the user may reconfigure the checkout for it.
+    # The old gate (MCU families whose `make flash` uses a serial port) never
+    # covered MACH_RPXXXX, so a Katapult-capable RP2040 running Klipper vanished
+    # from the dropdown exactly when the checkout was configured to build for
+    # it (2026-12-13, live on the Trident).
+    for candidate in _serial_flash_device_candidates():
+        _append_flash_device_candidate(
+            candidates, seen_values,
+            candidate["value"], candidate["label"],
+            transport=candidate.get("transport") or "serial",
+            interface=candidate.get("interface"),
+            mode=candidate.get("mode"),
+        )
 
     _DEVICE_SCAN_CACHE[cache_key] = {"candidates": candidates, "timestamp": now}
     logger.info(
@@ -1516,17 +1915,38 @@ def _dfu_util_app_address(checkout_path: Path) -> str:
     return _DEFAULT_FLASH_APPLICATION_ADDRESS
 
 
-def _is_dfu_util_success(command: list[str], output: str) -> bool:
+def _is_dfu_util_success(command: list[str], output: str, returncode: int | None = None) -> bool:
     """True when a dfu-util flash succeeded despite a non-zero exit code.
 
     The Voron Klipper_Expander guide documents dfu-util exiting non-zero
     *after* a successful download: the MCU immediately runs the uploaded code
     and stops enumerating as a DFU device, which dfu-util reports as an error.
     Detect success from the log instead of the exit code.
+
+    Katapult's own STM32 `make flash` rule wraps dfu-util, so the same quirk
+    surfaces through make — but only the DETACH quirk is tolerated there: the
+    log must carry the "dfu-util: can't detach" line or make's own
+    "Error 251" report (make PRINTS Error 251 but EXITS 2). A marker plus
+    some OTHER make failure (a build error, a later recipe line) is not
+    proof of a completed flash.
     """
-    if not command or os.path.basename(command[0]) != "dfu-util":
+    if not command:
         return False
-    return _DFU_UTIL_SUCCESS_MARKER in output.lower()
+    output_lower = output.lower()
+    if _DFU_UTIL_SUCCESS_MARKER not in output_lower:
+        return False
+    name = os.path.basename(command[0])
+    if name == "dfu-util":
+        return True
+    return (
+        name == "make"
+        and "dfu-util" in output_lower
+        and (
+            returncode == 251
+            or "can't detach" in output_lower
+            or "error 251" in output_lower
+        )
+    )
 
 
 def _try_dfu_util_fallback(
@@ -1544,6 +1964,9 @@ def _try_dfu_util_fallback(
             text=True,
             timeout=15,
             check=False,
+            # B-G1 sibling (round 3, F-NEW1): same request window as the
+            # job-runner scan legs — never hand it the ambient srctree.
+            env=_hermetic_subprocess_env(),
         )
     except FileNotFoundError:
         return None, "dfu-util is not available on this SBC.", make_log
@@ -1590,6 +2013,7 @@ def _resolve_dfu_util_flash_command(
             text=True,
             timeout=30,
             check=False,
+            env=_hermetic_subprocess_env(),
         )
     except FileNotFoundError:
         return None, "The `make` command is not available on this SBC.", ""
@@ -1620,29 +2044,76 @@ def _resolve_dfu_util_flash_command(
     return _try_dfu_util_fallback(checkout_path, flash_device, artifact_path, log)
 
 
-def _run_direct_flash_commands(
-    target: str,
-    checkout_path: Path,
-    flash_command: list[str],
-    timeout: int = 900,
-) -> dict[str, Any]:
-    return _run_commands(
-        target,
-        checkout_path,
-        [
-            ["make", "olddefconfig"],
-            ["make", f"-j{max(1, os.cpu_count() or 1)}"],
-            flash_command,
-        ],
-        timeout=timeout,
+def _plan_success_markers(commands: list[list[str]]) -> dict[str, list[str]]:
+    """Attach positive success markers to flashtool UPLOAD commands.
+
+    Keyed by command CONTENT (joined), never by list index: the klipper-stop
+    command is inserted at position 0 after the command list is built, so
+    index-keyed metadata silently points at the wrong command. Only uploads
+    (``-f <artifact>``) get a marker — -r entry-only and gate commands keep
+    plain exit-code semantics.
+    """
+    markers: dict[str, list[str]] = {}
+    for command in commands:
+        if len(command) < 2 or "-f" not in command:
+            continue
+        if Path(str(command[1])).name != "flashtool.py":
+            continue
+        markers[" ".join(command)] = [_FLASHTOOL_UPLOAD_SUCCESS_MARKER]
+    return markers
+
+
+def _flash_success_markers_error(
+    command: list[str],
+    output: str,
+    success_markers: dict[str, list[str]] | None,
+) -> str | None:
+    """Return an error when a command exited 0 without every required marker.
+
+    ``success_markers`` maps ``" ".join(command)`` → required output
+    substrings. Commands without an entry keep plain exit-code semantics
+    (entry-only and gate commands, make, dfu-util).
+    """
+    if not success_markers:
+        return None
+    required = success_markers.get(" ".join(command))
+    if not required:
+        return None
+    missing = [marker for marker in required if marker not in output]
+    if not missing:
+        return None
+    looked_for = ", ".join(f"`{marker}`" for marker in required)
+    return (
+        "Flash command completed but did not confirm success "
+        f"(look for {looked_for} in the log)."
     )
 
 
-def _run_commands(target: str, checkout_path: Path, commands: list[list[str]], timeout: int) -> dict[str, Any]:
+def _run_commands(
+    target: str,
+    checkout_path: Path,
+    commands: list[list[str]],
+    timeout: int,
+    *,
+    success_markers: dict[str, list[str]] | None = None,
+    plan_warnings: list[str] | None = None,
+) -> dict[str, Any]:
     normalized_target = _require_supported_target(target)
-    logs: list[str] = []
+    logs: list[str] = list(plan_warnings or [])
     try:
         for command in commands:
+            if _is_klipper_stop_command(command):
+                recheck_error, recheck_log = _print_recheck_before_stop()
+                if recheck_log is not None:
+                    logs.append(recheck_log)
+                if recheck_error is not None:
+                    return _command_result(
+                        normalized_target,
+                        False,
+                        recheck_error,
+                        "\n\n".join(chunk for chunk in logs if chunk),
+                        checkout_path,
+                    )
             completed = subprocess.run(
                 command,
                 cwd=checkout_path,
@@ -1650,10 +2121,11 @@ def _run_commands(target: str, checkout_path: Path, commands: list[list[str]], t
                 text=True,
                 timeout=timeout,
                 check=False,
+                env=_hermetic_subprocess_env(),
             )
             logs.append(_command_log(command, completed))
             if completed.returncode != 0:
-                if _is_dfu_util_success(command, completed.stdout + "\n" + completed.stderr):
+                if _is_dfu_util_success(command, completed.stdout + "\n" + completed.stderr, completed.returncode):
                     logger.info(
                         "dfu-util reported success for %s despite exit code %s",
                         " ".join(command),
@@ -1667,6 +2139,21 @@ def _run_commands(target: str, checkout_path: Path, commands: list[list[str]], t
                     "\n\n".join(chunk for chunk in logs if chunk),
                     checkout_path,
                 )
+            marker_error = _flash_success_markers_error(
+                command,
+                completed.stdout + "\n" + completed.stderr,
+                success_markers,
+            )
+            if marker_error is not None:
+                logs.append(marker_error)
+                return _command_result(
+                    normalized_target,
+                    False,
+                    marker_error,
+                    "\n\n".join(chunk for chunk in logs if chunk),
+                    checkout_path,
+                )
+
     except FileNotFoundError:
         return _command_result(
             normalized_target,
@@ -1787,7 +2274,32 @@ def plan_flash_flash_job(
             "flash_method": flash_method or "",
         }
 
-    state = get_flash_target_state(normalized_target, str(resolved_path))
+    # Print guard (Cliff's D2 ruling, 2026-12-10): the Pi lives INSIDE the
+    # printer, so no flash method is safe mid-print — including dfu-util or
+    # USB-bootloader flashes (a human is still near moving parts). Deliberately
+    # method-INDEPENDENT, so it runs before the expensive state read.
+    # ``print_state == "unknown"`` is Moonraker answering unreadably, never a
+    # fake "not printing" (PR #48 posture): it proceeds WITH a plan warning,
+    # and the dialog gates it behind an explicit Proceed/Cancel. The
+    # network-fallback dict survives for the is_printing check but is
+    # classified 'unreadable' here, so unreachable Moonraker confirms too.
+    # The 1.0 s timeout keeps a blackholed :7125 from delaying every flash
+    # POST.
+    print_status = _query_moonraker_print_status(timeout=1.0)
+    print_guard = _print_guard_value(print_status)
+    if print_guard == "printing":
+        state_label = print_status.get("print_state") or "active"
+        return immediate(_command_result(
+            normalized_target,
+            False,
+            f"A print is active (state={state_label}) — stop or cancel it before flashing.",
+            "",
+            resolved_path,
+            flash_device,
+            flash_method,
+        ))
+
+    state = get_flash_target_state(normalized_target, str(resolved_path), print_status=print_status)
     if not state["flash_supported"]:
         return immediate(_command_result(
             normalized_target,
@@ -1824,6 +2336,20 @@ def plan_flash_flash_job(
         ))
 
     resolved_device = (flash_device or "").strip() or method_state.get("default_device", "") or state.get("default_flash_device", "")
+    # A-S1: resolved_device reaches `make ... FLASH_DEVICE=<device>` (and the
+    # dfu-util resolve preview) — reject shell/make metacharacters before ANY
+    # method builds a command from it.
+    device_error = _flash_device_unsafe_error(resolved_device)
+    if device_error is not None:
+        return immediate(_command_result(
+            normalized_target,
+            False,
+            device_error,
+            "",
+            resolved_path,
+            flash_device,
+            resolved_method,
+        ))
     if method_state["device_required"] and not resolved_device:
         return immediate(_command_result(
             normalized_target,
@@ -1836,6 +2362,13 @@ def plan_flash_flash_job(
         ))
 
     make_jobs = f"-j{max(1, os.cpu_count() or 1)}"
+    plan_warnings: list[str] = []
+    if print_guard == "unreadable":
+        # The dialog gates this with an explicit confirmation; the job log
+        # records it for every path (including the legacy sync route).
+        plan_warnings.append(
+            "WARNING: print state could not be read — confirm the printer is not actively printing before proceeding."
+        )
 
     if resolved_method == _FLASH_METHOD_DFU_UTIL:
         if not _is_usb_id(resolved_device):
@@ -1894,6 +2427,22 @@ def plan_flash_flash_job(
         can_device = _parse_can_flash_device(resolved_device)
         if can_device is not None:
             interface, uuid = can_device
+            # flashtool swallows CAN send errors, so silence must never reach
+            # the upload: verify the interface is usable first. Failing here
+            # returns before the klipper-stop insert, so a precheck failure
+            # never touches the service.
+            precheck_error = _can_interface_precheck_error(interface)
+            if precheck_error is not None:
+                return immediate(_command_result(
+                    normalized_target,
+                    False,
+                    precheck_error,
+                    "",
+                    resolved_path,
+                    resolved_device,
+                    resolved_method,
+                ))
+            plan_warnings.extend(_flashtool_version_warnings(katapult_script_path))
             flash_command = [
                 "python3",
                 str(katapult_script_path),
@@ -1928,6 +2477,23 @@ def plan_flash_flash_job(
             ["make", make_jobs],
             flash_command,
         ]
+        # Raw UART app-mode needs an explicit entry step: `-f` on a non-USB
+        # serial device opens the Katapult protocol WITHOUT ever sending the
+        # magic string (SERIAL_BL_REQ is gated behind -r). USB devices
+        # (by-id usb-*, by-path *-usb-*, ttyACM) are entered by `-f` itself
+        # via DTR@1200 and keep the unchanged single-command shape — a board
+        # already in Katapult likewise needs no entry. Decided by CDC-proof
+        # device names (MCU by-id names, ttyACM), never by the display-only
+        # mode field (D6); USB-UART bridges (CH340/CP210x by-id names) are
+        # raw UART and DO get the entry step.
+        if can_device is None and _is_raw_uart_device(resolved_device):
+            commands.insert(-1, [
+                "python3",
+                str(katapult_script_path),
+                "-r",
+                "-d",
+                resolved_device,
+            ])
     else:
         flash_command = ["make", "flash", "NOSUDO=1"]
         if resolved_device:
@@ -1971,10 +2537,12 @@ def plan_flash_flash_job(
         "immediate": False,
         "result": None,
         "commands": commands,
-        "cleanup_commands": cleanup_commands,
         "checkout_path": str(resolved_path),
         "flash_device": resolved_device,
         "flash_method": resolved_method,
+        "cleanup_commands": cleanup_commands,
+        "success_markers": _plan_success_markers(commands),
+        "plan_warnings": plan_warnings,
     }
 
 
@@ -2031,6 +2599,8 @@ def flash_flash_target(
         Path(planned["checkout_path"]),
         planned["commands"],
         timeout=900,
+        success_markers=planned.get("success_markers"),
+        plan_warnings=planned.get("plan_warnings"),
     )
     # Mirror the job runner's semantics: cleanup (e.g. `systemctl start
     # klipper`) always runs after the main sequence — even on failure — so
@@ -2044,6 +2614,10 @@ def flash_flash_target(
                 text=True,
                 timeout=60,
                 check=False,
+                # B-G1 sibling (round 3, F-NEW1): the sync-path mirror of
+                # the job runner's cleanup — same hermetic env, no ambient
+                # srctree.
+                env=_hermetic_subprocess_env(),
             )
         except (FileNotFoundError, subprocess.TimeoutExpired):
             continue

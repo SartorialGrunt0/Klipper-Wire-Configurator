@@ -23,7 +23,7 @@ class _FakeJobRunner:
         self.statuses: dict[str, dict] = {}
         self.cancelled_ids: list[str] = []
 
-    def start(self, target, kind, commands, checkout_path, flash_device="", flash_method="", cleanup_commands=None):
+    def start(self, target, kind, commands, checkout_path, flash_device="", flash_method="", cleanup_commands=None, success_markers=None, plan_warnings=None):
         self.started.append({
             'target': target,
             'kind': kind,
@@ -32,6 +32,8 @@ class _FakeJobRunner:
             'flash_device': flash_device,
             'flash_method': flash_method,
             'cleanup_commands': cleanup_commands,
+            'success_markers': success_markers,
+            'plan_warnings': plan_warnings,
         })
         job_id = f'job-{len(self.started)}'
         self.statuses[job_id] = {
@@ -59,6 +61,75 @@ class _FakeJobRunner:
         self.statuses[job_id]['running'] = False
         self.cancelled_ids.append(job_id)
         return True
+
+
+def test_flash_state_route_includes_print_guard(monkeypatch, tmp_path):
+    """r2-03 wiring: the dialog-facing GET carries print_guard (opt-in at the
+    service layer); config checkout/kconfig stubs keep it HTTP-free."""
+    import services.flash_targets as flash_targets_module
+
+    config = tmp_path / '.config'
+    config.write_text('CONFIG_MACH_AVR=y\n', encoding='utf-8')
+    monkeypatch.setattr(flash_targets_module, 'resolve_flash_target_checkout',
+                        lambda target, checkout_path=None, **kw: (tmp_path, None))
+    class _ShimKconf:
+        syms = {}
+
+        def node_iter(self):
+            return iter([])
+
+        def load_config(self, filename):
+            pass
+
+        def unset_values(self):
+            pass
+
+    monkeypatch.setattr(flash_targets_module, '_load_target_kconfig_state',
+                        lambda target, checkout_path: (object(), _ShimKconf(), config))
+    monkeypatch.setattr(flash_targets_module, '_serialize_kconfig_fields',
+                        lambda kconfiglib, kconf, help_limit=0: [])
+    monkeypatch.setattr(flash_targets_module, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': False, 'print_state': 'unknown',
+                                         'print_filename': None})
+
+    response = client.get('/api/native/flash/klipper', params={'checkout_path': str(tmp_path)})
+
+    assert response.status_code == 200
+    assert response.json()['print_guard'] == 'unreadable'
+
+
+def test_legacy_firmware_flash_route_forwards_and_maps_keys(monkeypatch, tmp_path):
+    # B-G3: the legacy sync /firmware/flash route is still live and shares
+    # the plan/execute service layer — pin its wiring (argument forwarding +
+    # the checkout_path->klipper_path legacy key mapping) so a refactor of
+    # the native routes can't silently drop or reshape it.
+    import services.klipper_firmware as klipper_firmware_module
+
+    captured = {}
+
+    def fake_flash_target(target, checkout_path=None, flash_device=None, flash_method=None):
+        captured.update(target=target, checkout_path=checkout_path,
+                        flash_device=flash_device, flash_method=flash_method)
+        return {
+            'success': True, 'error': None, 'log': 'ok', 'returncode': 0,
+            'checkout_path': str(tmp_path),
+            'flash_device': flash_device or '', 'flash_method': flash_method or '',
+        }
+
+    monkeypatch.setattr(klipper_firmware_module, 'flash_flash_target', fake_flash_target)
+
+    response = client.post('/api/native/firmware/flash', json={
+        'checkout_path': str(tmp_path),
+        'flash_device': '/dev/ttyACM0',
+        'flash_method': 'make_flash',
+    })
+
+    assert response.status_code == 200
+    assert captured == {'target': 'klipper', 'checkout_path': str(tmp_path),
+                        'flash_device': '/dev/ttyACM0', 'flash_method': 'make_flash'}
+    body = response.json()
+    assert body['klipper_path'] == str(tmp_path)  # _legacy_result_keys mapping
+    assert body['success'] is True
 
 
 def test_blocking_subprocess_routes_are_sync():
@@ -108,7 +179,7 @@ def test_build_route_does_not_block_concurrent_status(monkeypatch):
     class SlowRunner:
         """Fake FlashJobRunner whose start() blocks like the old sync build."""
 
-        def start(self, target, kind, commands, checkout_path, flash_device="", flash_method=""):
+        def start(self, target, kind, commands, checkout_path, flash_device="", flash_method="", cleanup_commands=None, success_markers=None, plan_warnings=None):
             time.sleep(1.5)
             return 'job-slow'
 
@@ -250,6 +321,8 @@ def test_flash_target_route_starts_job_and_forwards_device(monkeypatch):
             'checkout_path': checkout_path,
             'flash_device': flash_device or '',
             'flash_method': flash_method or '',
+            'plan_warnings': [],
+            'success_markers': {'make flash NOSUDO=1': ['Write complete']},
         }
 
     monkeypatch.setattr(native_routes, 'plan_flash_flash_job', fake_plan)
@@ -275,6 +348,10 @@ def test_flash_target_route_starts_job_and_forwards_device(monkeypatch):
         'flash_device': '0483:df11',
         'flash_method': 'dfu_util',
         'cleanup_commands': None,
+        # F10 lock: the plan's marker map must actually be forwarded — the
+        # old fake omitted the key so this asserted None either way.
+        'success_markers': {'make flash NOSUDO=1': ['Write complete']},
+        'plan_warnings': [],
     }]
 
 
