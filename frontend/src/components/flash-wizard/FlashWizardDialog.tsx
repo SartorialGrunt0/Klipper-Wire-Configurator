@@ -514,7 +514,13 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     const state = useWizardStore.getState();
     const device = state.device.trim();
     const draft = aliasDraftRef.current.trim();
-    if (device && draft && !aliasForDevice(state.aliasStore, device)) {
+    aliasDraftRef.current = '';
+    if (device && draft) {
+      // The prompt only appears when NO stored alias exists, and the
+      // keystroke handler already mirrored the draft into the store —
+      // re-asking the store here (the old `!aliasForDevice(...)` guard)
+      // saw the just-typed value and skipped the PUT forever. A typed
+      // draft IS the intent to persist.
       state.rememberDeviceAlias(device, draft);
       try {
         await api.setNativeFlashDeviceAlias(device, draft);
@@ -597,6 +603,9 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   }
 
   function handleDeviceChange(value: string) {
+    // A draft alias belongs to the device it was typed for; changing the
+    // device without pressing Next must not carry it onto the next board.
+    aliasDraftRef.current = '';
     const target = store.target;
     store.setDevice(value);
     updatePanel(target, (current) => {
