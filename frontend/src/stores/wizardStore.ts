@@ -1,0 +1,284 @@
+/**
+ * Guided flash wizard store.
+ *
+ * Owns the wizard's navigation + device identity + the D6 command-log
+ * slice. The per-target flash ENGINE state (fields, assignments,
+ * preview status…) keeps the exact FlashPanelState shape FirmwareDialog
+ * used — the wizard is a re-arrangement, not a new engine, so the pure
+ * panel helpers here are ports, not forks (flashPanel.ts laws apply).
+ *
+ * D6 RETENTION LAW: the command log lives HERE, not in StepProgress.
+ * liveTail is written by the job poll every tick, finalLog by the
+ * finalize; both are cleared ONLY by a new job start (beginJob). Step
+ * navigation and dialog-local unmounts must not be able to eat it.
+ */
+import { create } from 'zustand';
+import type {
+  FlashTargetKey,
+  NativeFlashCommandResult,
+  NativeFlashField,
+  NativeFlashJobStatus,
+  NativeFlashProfileAssignment,
+  NativeFlashProfileSummary,
+  NativeFlashState,
+} from '../services/api';
+import {
+  carryForwardPrintGuard,
+  cloneField,
+  cloneFields,
+  fieldAssignments,
+  fieldRecord,
+  resolveFlashDevice,
+  resolveFlashMethod,
+} from '../utils/flashPanel';
+import {
+  aliasForDevice,
+  findProfileForDevice,
+  normalizeDeviceKey,
+  rememberAlias,
+} from '../utils/flashWizard';
+
+export type DialogStatus = 'idle' | 'loading' | 'previewing' | 'saving' | 'building' | 'flashing';
+export type MessageTone = 'info' | 'success' | 'error';
+
+/** Same shape as FirmwareDialog's FlashPanelState (ported — engine reuse). */
+export interface WizardPanelState {
+  status: DialogStatus;
+  message: string;
+  messageTone: MessageTone;
+  loaded: boolean;
+  checkoutPath: string;
+  flashDevice: string;
+  flashMethod: string;
+  stickyAssignments: NativeFlashProfileAssignment[];
+  flashState: NativeFlashState | null;
+  fields: NativeFlashField[];
+  knownFields: Record<string, NativeFlashField>;
+  assignmentValues: Record<string, string>;
+  isDirty: boolean;
+  commandResult: NativeFlashCommandResult | null;
+  activeJobId: string | null;
+  liveLog: string | null;
+  scannedDeviceCandidates: import('../services/api').NativeFlashDeviceCandidate[];
+  devicesScanning: boolean;
+}
+
+export function createEmptyWizardPanel(target: FlashTargetKey): WizardPanelState {
+  const displayName = target === 'klipper' ? 'Klipper' : 'Katapult';
+  return {
+    status: 'idle',
+    message: `Load the active ${displayName} build configuration from this SBC.`,
+    messageTone: 'info',
+    loaded: false,
+    checkoutPath: '',
+    flashDevice: '',
+    flashMethod: '',
+    stickyAssignments: [],
+    flashState: null,
+    fields: [],
+    knownFields: {},
+    assignmentValues: {},
+    isDirty: false,
+    commandResult: null,
+    activeJobId: null,
+    liveLog: null,
+    scannedDeviceCandidates: [],
+    devicesScanning: false,
+  };
+}
+
+/** createLoadedPanel port — same law: B-L1 print-guard carry-forward,
+ *  method/device resolution via flashPanel resolvers. */
+export function wizardLoadedPanel(
+  previous: WizardPanelState,
+  result: NativeFlashState,
+  options: { message: string; messageTone: MessageTone; keepCommandResult?: boolean },
+): WizardPanelState {
+  const fields = cloneFields(result.fields);
+  const flashMethod = resolveFlashMethod(previous, result, true);
+  return {
+    ...previous,
+    status: 'idle',
+    message: options.message,
+    messageTone: options.messageTone,
+    loaded: true,
+    checkoutPath: result.checkout_path || previous.checkoutPath,
+    flashMethod,
+    flashDevice: resolveFlashDevice(previous, result, flashMethod, true),
+    stickyAssignments: [],
+    flashState: carryForwardPrintGuard(previous.flashState, result),
+    fields,
+    knownFields: fieldRecord(fields),
+    assignmentValues: fieldAssignments(fields),
+    isDirty: false,
+    commandResult: options.keepCommandResult ? previous.commandResult : null,
+  };
+}
+
+/** mergePreviewPanel port. */
+export function wizardMergePreviewPanel(previous: WizardPanelState, result: NativeFlashState): WizardPanelState {
+  if (!result.available) {
+    return {
+      ...previous,
+      status: 'idle',
+      loaded: true,
+      flashState: carryForwardPrintGuard(previous.flashState, result),
+      checkoutPath: result.checkout_path || previous.checkoutPath,
+      message: result.error || `${result.display_name} is not available on this SBC.`,
+      messageTone: 'error',
+    };
+  }
+  const fields = cloneFields(result.fields);
+  const nextKnownFields = { ...previous.knownFields };
+  const nextAssignments = { ...previous.assignmentValues };
+  for (const field of fields) {
+    nextKnownFields[field.id] = cloneField(field);
+    nextAssignments[field.id] = field.value;
+  }
+  const flashMethod = resolveFlashMethod(previous, result, false);
+  return {
+    ...previous,
+    status: 'idle',
+    loaded: true,
+    checkoutPath: result.checkout_path || previous.checkoutPath,
+    flashMethod,
+    flashDevice: resolveFlashDevice(previous, result, flashMethod, false),
+    flashState: carryForwardPrintGuard(previous.flashState, result),
+    fields,
+    knownFields: nextKnownFields,
+    assignmentValues: nextAssignments,
+    isDirty: true,
+    message: result.error || previous.message,
+    messageTone: result.error ? 'error' : previous.messageTone,
+  };
+}
+
+export interface FlashJobRef {
+  jobId: string;
+  kind: 'build' | 'flash';
+  target: FlashTargetKey;
+}
+
+interface WizardState {
+  stepIndex: number;
+  /** Highest step index reached — roadmap forward jumps may not skip ahead of it. */
+  maxVisited: number;
+  device: string;
+  aliasStore: Record<string, string>;
+  target: FlashTargetKey;
+  panels: Record<FlashTargetKey, WizardPanelState>;
+  profilesForTarget: NativeFlashProfileSummary[];
+  /** Profile whose normalized flash_device matches `device` (D3 anchor). */
+  profileName: string | null;
+  job: FlashJobRef | null;
+  jobStatus: NativeFlashJobStatus | null;
+  /** D6 log slice — see file header law. */
+  liveTail: string[] | null;
+  finalLog: string | null;
+
+  setStep: (index: number) => void;
+  setDevice: (device: string) => void;
+  setTarget: (target: FlashTargetKey) => void;
+  setAliasStore: (store: Record<string, string>) => void;
+  rememberDeviceAlias: (device: string, alias: string) => void;
+  updatePanel: (target: FlashTargetKey, updater: (panel: WizardPanelState) => WizardPanelState) => void;
+  setProfilesForTarget: (profiles: NativeFlashProfileSummary[]) => void;
+  setProfileName: (name: string | null) => void;
+  /** New job starts HERE: log slice clears first (retention law). */
+  beginJob: (job: FlashJobRef) => void;
+  writeTail: (tail: string[]) => void;
+  setJobStatus: (status: NativeFlashJobStatus | null) => void;
+  finalizeJob: (status: NativeFlashJobStatus | null) => void;
+  clearJob: () => void;
+  resetWizard: () => void;
+}
+
+function matchProfileName(
+  profiles: NativeFlashProfileSummary[],
+  device: string,
+): string | null {
+  return findProfileForDevice(profiles, device)?.name ?? null;
+}
+
+export const useWizardStore = create<WizardState>((set) => ({
+  stepIndex: 0,
+  maxVisited: 0,
+  device: '',
+  aliasStore: {},
+  target: 'klipper',
+  panels: {
+    klipper: createEmptyWizardPanel('klipper'),
+    katapult: createEmptyWizardPanel('katapult'),
+  },
+  profilesForTarget: [],
+  profileName: null,
+  job: null,
+  jobStatus: null,
+  liveTail: null,
+  finalLog: null,
+
+  setStep: (index) => set((state) => ({
+    stepIndex: index,
+    maxVisited: Math.max(state.maxVisited, index),
+  })),
+  setDevice: (device) => set((state) => ({
+    device,
+    profileName: matchProfileName(state.profilesForTarget, device),
+  })),
+  setTarget: (target) => set((state) => ({
+    target,
+    profileName: matchProfileName(state.profilesForTarget, state.device),
+  })),
+  setAliasStore: (aliasStore) => set((state) => ({
+    aliasStore,
+    // Aliases arriving after the device was picked still resolve the
+    // display label — but the KEY law runs through normalizeDeviceKey.
+    device: state.device,
+  })),
+  rememberDeviceAlias: (device, alias) => set((state) => ({
+    aliasStore: rememberAlias(state.aliasStore, device, alias),
+  })),
+  updatePanel: (target, updater) => set((state) => ({
+    panels: { ...state.panels, [target]: updater(state.panels[target]) },
+  })),
+  setProfilesForTarget: (profiles) => set((state) => ({
+    profilesForTarget: profiles,
+    profileName: matchProfileName(profiles, state.device),
+  })),
+  setProfileName: (profileName) => set({ profileName }),
+  beginJob: (job) => {
+    // Retention law: the PREVIOUS job's output dies exactly here.
+    set({ job, jobStatus: null, liveTail: null, finalLog: null });
+  },
+  writeTail: (liveTail) => set({ liveTail }),
+  setJobStatus: (jobStatus) => set({ jobStatus }),
+  finalizeJob: (jobStatus) => set({
+    jobStatus,
+    finalLog: jobStatus?.result?.log ?? null,
+  }),
+  clearJob: () => set({ job: null }),
+  resetWizard: () => set({
+    stepIndex: 0,
+    maxVisited: 0,
+    device: '',
+    target: 'klipper',
+    profileName: null,
+    panels: {
+      klipper: createEmptyWizardPanel('klipper'),
+      katapult: createEmptyWizardPanel('katapult'),
+    },
+  }),
+}));
+
+/** Display name for the picked device: `alias — device` when aliased. */
+export function deviceDisplayName(state: Pick<WizardState, 'device' | 'aliasStore'>): string {
+  const alias = aliasForDevice(state.aliasStore, state.device);
+  return alias ? `${alias} — ${state.device}` : state.device;
+}
+
+export function deviceKey(state: Pick<WizardState, 'device'>): string {
+  return normalizeDeviceKey(state.device);
+}
+
+/** For tests / callers that want the pure matcher without a hook. */
+export { matchProfileName };

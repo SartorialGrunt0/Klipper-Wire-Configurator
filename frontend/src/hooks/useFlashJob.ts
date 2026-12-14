@@ -1,0 +1,258 @@
+/**
+ * useFlashJob — the flash-job lifecycle hook extracted from
+ * FirmwareDialog's pollFlashJob closure (:698) + start/cancel handlers.
+ *
+ * Owning: polling (1.5 s), cancel, REATTACH (jobs/active on mount and
+ * after a 409 at start — reload/second-tab never dead-end), the
+ * immediate-failure branch (`'job_id' in started`), the post-flash
+ * device rescan, and the D6 log slice writes (tail each poll, finalized
+ * `result.log` at completion — the retention law lives in wizardStore).
+ *
+ * Mounted ONCE by FlashWizardDialog (not by StepProgress) so polling
+ * survives step navigation; StepProgress consumes the store state.
+ */
+import { useCallback, useEffect, useRef } from 'react';
+import * as api from '../services/api';
+import type { FlashTargetKey, NativeFlashJobStatus } from '../services/api';
+import { useWizardStore } from '../stores/wizardStore';
+
+const JOB_POLL_MS = 1500;
+
+export type JobStartOutcome =
+  | { started: true; jobId: string; kind: 'build' | 'flash' }
+  /** Pre-job validation failure — the standard command result, shown on the summary. */
+  | { started: false; failure: api.NativeFlashCommandResult }
+  | { started: false; error: string };
+
+interface FlashJobParams {
+  checkoutPath: string;
+  flashDevice: string;
+  flashMethod: string;
+}
+
+export function useFlashJob() {
+  const pollTimerRef = useRef<number | null>(null);
+  const epochRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      // Unmount stops the poll chain; the JOB keeps running (server-side)
+      // and jobs/active re-adopts it — never cancel on unmount.
+      mountedRef.current = false;
+      epochRef.current += 1;
+      if (pollTimerRef.current !== null) {
+        window.clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const poll = useCallback((target: FlashTargetKey, jobId: string) => {
+    const epoch = epochRef.current;
+    const tick = async () => {
+      if (!mountedRef.current || epochRef.current !== epoch) {
+        return;
+      }
+      let status: api.NativeFlashJobStatus;
+      try {
+        status = await api.getNativeFlashJobStatus(target, jobId);
+      } catch {
+        // A vanished/unknown job must not strand the UI in Progress —
+        // re-attach (idle → clear, live → adopt) instead of lying.
+        void reattachRef.current?.(target);
+        return;
+      }
+      if (!mountedRef.current || epochRef.current !== epoch) {
+        return;
+      }
+      const store = useWizardStore.getState();
+      store.writeTail(status.log_tail);
+      store.setJobStatus(status);
+      if (status.running) {
+        pollTimerRef.current = window.setTimeout(() => void tick(), JOB_POLL_MS);
+        return;
+      }
+      finalize(target, jobId, status);
+    };
+    void tick();
+  }, []);
+
+  const finalize = useCallback((target: FlashTargetKey, jobId: string, status: NativeFlashJobStatus) => {
+    const store = useWizardStore.getState();
+    store.finalizeJob(status);
+    const panel = store.panels[target];
+    if (!panel.activeJobId || panel.activeJobId !== jobId) {
+      return;
+    }
+    const result = status.result;
+    const kind = status.kind;
+    store.updatePanel(target, (current) => ({
+      ...current,
+      status: 'idle',
+      activeJobId: null,
+      liveLog: null,
+      checkoutPath: result?.checkout_path || current.checkoutPath,
+      flashMethod: result?.flash_method || current.flashMethod,
+      commandResult: result || current.commandResult,
+      flashState: current.flashState && result
+        ? {
+            ...current.flashState,
+            checkout_path: result.checkout_path || current.flashState.checkout_path,
+            out_path: result.out_path || current.flashState.out_path,
+            artifacts: result.artifacts,
+            primary_artifact: result.primary_artifact,
+          }
+        : current.flashState,
+      message: result?.success
+        ? kind === 'build'
+          ? result.primary_artifact
+            ? `Built ${result.primary_artifact.name} in ${result.out_path}`
+            : `Build completed in ${result.out_path}`
+          : `${result.flash_method || current.flashMethod || 'Flash'} completed${result.flash_device ? ` using ${result.flash_device}` : ''}.`
+        : result?.error || (kind === 'build' ? 'Build failed.' : 'Flash failed.'),
+      messageTone: result?.success ? 'success' : 'error',
+    }));
+    if (kind === 'flash' && result?.success) {
+      // USB enumeration changed after a flash — refresh candidates.
+      void scanDevices(target, true);
+    }
+  }, []);
+
+  const scanDevices = useCallback(async (target: FlashTargetKey, forceRefresh = false) => {
+    const store = useWizardStore.getState();
+    const checkoutPath = store.panels[target].checkoutPath.trim() || undefined;
+    store.updatePanel(target, (panel) => ({ ...panel, devicesScanning: true }));
+    try {
+      const result = await api.scanNativeFlashDevices(target, checkoutPath, forceRefresh);
+      useWizardStore.getState().updatePanel(target, (panel) => ({
+        ...panel,
+        devicesScanning: false,
+        scannedDeviceCandidates: result.candidates,
+      }));
+    } catch {
+      useWizardStore.getState().updatePanel(target, (panel) => ({ ...panel, devicesScanning: false }));
+    }
+  }, []);
+
+  const adopt = useCallback((job: { job_id: string; kind: 'build' | 'flash' }, target: FlashTargetKey) => {
+    const store = useWizardStore.getState();
+    store.beginJob({ jobId: job.job_id, kind: job.kind, target });
+    store.updatePanel(target, (panel) => ({
+      ...panel,
+      status: job.kind === 'build' ? 'building' : 'flashing',
+      activeJobId: job.job_id,
+      liveLog: null,
+    }));
+    poll(target, job.job_id);
+  }, [poll]);
+
+  const reattach = useCallback(async (target?: FlashTargetKey) => {
+    const store = useWizardStore.getState();
+    const resolved = target || store.target;
+    try {
+      const active = await api.getActiveNativeFlashJob(resolved);
+      if ('running' in active && active.running) {
+        adopt({ job_id: active.job_id, kind: active.kind }, resolved);
+        return true;
+      }
+    } catch {
+      // Discovery is best-effort; a failed probe never blocks the wizard.
+    }
+    return false;
+  }, [adopt]);
+
+  const reattachRef = useRef(reattach);
+  reattachRef.current = reattach;
+
+  const startBuild = useCallback(async (target: FlashTargetKey, params: FlashJobParams): Promise<JobStartOutcome> => {
+    const store = useWizardStore.getState();
+    try {
+      const started = await api.startNativeFlashBuild(target, params.checkoutPath.trim() || undefined);
+      if (!('job_id' in started)) {
+        store.updatePanel(target, (current) => ({
+          ...current,
+          status: 'idle',
+          commandResult: started,
+          message: started.error || `${started.display_name} build failed.`,
+          messageTone: 'error',
+        }));
+        return { started: false, failure: started };
+      }
+      adopt({ job_id: started.job_id, kind: 'build' }, target);
+      return { started: true, jobId: started.job_id, kind: 'build' };
+    } catch (error) {
+      if (error instanceof api.ApiError && error.status === 409) {
+        // Something is already running for this target — reattach, don't
+        // dead-end (same law as the reload path).
+        if (await reattach(target)) {
+          const after = useWizardStore.getState().job;
+          return after ? { started: true, jobId: after.jobId, kind: after.kind } : { started: false, error: 'A flash job is already running.' };
+        }
+      }
+      const message = error instanceof Error ? error.message : 'Failed to build the selected target.';
+      store.updatePanel(target, (current) => ({ ...current, status: 'idle', message, messageTone: 'error' }));
+      return { started: false, error: message };
+    }
+  }, [adopt, reattach]);
+
+  const startFlash = useCallback(async (target: FlashTargetKey, params: FlashJobParams): Promise<JobStartOutcome> => {
+    const store = useWizardStore.getState();
+    try {
+      const started = await api.startNativeFlashFlash(
+        target,
+        params.checkoutPath.trim() || undefined,
+        params.flashDevice.trim() || undefined,
+        params.flashMethod || undefined,
+      );
+      if (!('job_id' in started)) {
+        store.updatePanel(target, (current) => ({
+          ...current,
+          status: 'idle',
+          commandResult: started,
+          message: started.error || `${started.display_name} flash failed.`,
+          messageTone: 'error',
+        }));
+        return { started: false, failure: started };
+      }
+      adopt({ job_id: started.job_id, kind: 'flash' }, target);
+      return { started: true, jobId: started.job_id, kind: 'flash' };
+    } catch (error) {
+      if (error instanceof api.ApiError && error.status === 409) {
+        if (await reattach(target)) {
+          const after = useWizardStore.getState().job;
+          return after ? { started: true, jobId: after.jobId, kind: after.kind } : { started: false, error: 'A flash job is already running.' };
+        }
+      }
+      const message = error instanceof Error ? error.message : 'Failed to flash the selected target.';
+      store.updatePanel(target, (current) => ({ ...current, status: 'idle', message, messageTone: 'error' }));
+      return { started: false, error: message };
+    }
+  }, [adopt, reattach]);
+
+  const cancel = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    const store = useWizardStore.getState();
+    const job = store.job;
+    if (!job) {
+      return { ok: false, error: 'No active job.' };
+    }
+    try {
+      await api.cancelNativeFlashJob(job.target, job.jobId);
+      store.updatePanel(job.target, (current) => ({
+        ...current,
+        message: current.status === 'building' ? 'Cancelling build...' : 'Cancelling flash...',
+        messageTone: 'info',
+      }));
+      return { ok: true };
+    } catch (error) {
+      // 409 here means the main command sequence already ended — the
+      // CANCEL LAW (cleanup always completes). Surface it, never pretend.
+      const message = error instanceof Error ? error.message : 'Failed to cancel the running job.';
+      store.updatePanel(job.target, (current) => ({ ...current, message, messageTone: 'error' }));
+      return { ok: false, error: message };
+    }
+  }, []);
+
+  return { startBuild, startFlash, cancel, reattach, scanDevices, adopt };
+}

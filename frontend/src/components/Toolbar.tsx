@@ -17,7 +17,7 @@ import { ChatBubbleIcon } from './icons';
 import ApplyDialog from './dialogs/ApplyDialog';
 import RevertDialog from './dialogs/RevertDialog';
 import ChatDialog from './dialogs/ChatDialog';
-import FirmwareDialog from './dialogs/FirmwareDialog';
+import FlashWizardDialog from './flash-wizard/FlashWizardDialog';
 import AcknowledgementsDialog from './dialogs/AcknowledgementsDialog';
 import ApiAccessDialog from './dialogs/ApiAccessDialog';
 import { useDialogMotion } from '../hooks/useDialogMotion';
@@ -714,7 +714,7 @@ export default function Toolbar({
           onShowTextView={onShowTextView}
         />
       )}
-      {firmwareDlg.mounted && <FirmwareDialog motion={firmwareDlg} onClose={() => setShowFlash(false)} />}
+      {firmwareDlg.mounted && <FlashWizardDialog motion={firmwareDlg} onClose={() => setShowFlash(false)} />}
       {revertDlg.mounted && <RevertDialog motion={revertDlg} onClose={() => setShowRevert(false)} />}
       {ackDlg.mounted && <AcknowledgementsDialog motion={ackDlg} onClose={() => setShowAcknowledgements(false)} />}
       {apiAccessDlg.mounted && <ApiAccessDialog motion={apiAccessDlg} onClose={() => setShowApiAccess(false)} />}

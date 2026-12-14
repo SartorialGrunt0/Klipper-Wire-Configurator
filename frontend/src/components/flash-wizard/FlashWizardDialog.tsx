@@ -1,0 +1,840 @@
+/**
+ * FlashWizardDialog — the guided flash flow (device → target → params →
+ * summary → progress), replacing FirmwareDialog entirely (D2,
+ * permanent-adoption: the old flat two-panel dialog is DELETED on this
+ * branch, not dual-pathed).
+ *
+ * ENGINE REUSE LAW: everything still flows through the same
+ * /native/flash/{target}* routes with the same panel-state machine —
+ * this file re-arranges the CHROME, not the machinery. The command→step
+ * classification lives backend-side; the log retention lives in
+ * wizardStore (D6).
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as api from '../../services/api';
+import type { FlashTargetKey, NativeFlashProfile, NativeFlashState } from '../../services/api';
+import { useFlashJob, type JobStartOutcome } from '../../hooks/useFlashJob';
+import {
+  buildPanelAssignments,
+  carryForwardPrintGuard,
+  cloneField,
+  flashMethodRecord,
+  inferFlashMethodForDevice,
+  isBusyStatus,
+  normalizeProfileAssignments,
+  PreviewEpoch,
+  resolveMethodDefaultDevice,
+} from '../../utils/flashPanel';
+import {
+  aliasForDevice,
+  buildWizardProfilePayload,
+  findProfileForDevice,
+  planWizardSteps,
+  profileNameForDevice,
+} from '../../utils/flashWizard';
+import {
+  useWizardStore,
+  wizardLoadedPanel,
+  wizardMergePreviewPanel,
+  type WizardPanelState,
+} from '../../stores/wizardStore';
+import Modal from '../Modal';
+import StepRoadmap from './StepRoadmap';
+import StepDevice from './StepDevice';
+import StepTarget from './StepTarget';
+import StepParams from './StepParams';
+import StepSummary from './StepSummary';
+import StepProgress from './StepProgress';
+import type { WizardEngine } from './wizardEngine';
+
+interface FlashWizardDialogProps {
+  /** Parent's useDialogMotion result; omitted = snap (unwired). */
+  motion?: import('../../hooks/useDialogMotion').DialogMotion;
+  onClose: () => void;
+}
+
+const TARGETS: FlashTargetKey[] = ['klipper', 'katapult'];
+const PREVIEW_DEBOUNCE_MS = 180;
+
+/** Per-session lazy help cache (same pattern as the old dialog). */
+const fieldHelpCache = new Map<string, string>();
+
+const STEP_TITLES = ['Flash a board', 'Choose target', 'Configure the build', 'Review', 'Flashing…'];
+
+export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialogProps) {
+  const store = useWizardStore();
+  const job = useFlashJob();
+  const panelsRef = useRef(store.panels);
+  const previewTimeoutsRef = useRef<Partial<Record<FlashTargetKey, number>>>({});
+  const previewRequestIdsRef = useRef<Record<FlashTargetKey, number>>({ klipper: 0, katapult: 0 });
+  const previewEpochsRef = useRef<Record<FlashTargetKey, PreviewEpoch>>({
+    klipper: new PreviewEpoch(),
+    katapult: new PreviewEpoch(),
+  });
+  const [paramsError, setParamsError] = useState<string | null>(null);
+  const [startError, setStartError] = useState<string | null>(null);
+  const [startBusy, setStartBusy] = useState(false);
+  const aliasDraftRef = useRef('');
+
+  useEffect(() => {
+    panelsRef.current = store.panels;
+  }, [store.panels]);
+
+  const updatePanel = store.updatePanel;
+
+  function beginTargetMutation(target: FlashTargetKey) {
+    const timeoutId = previewTimeoutsRef.current[target];
+    if (timeoutId !== undefined) {
+      window.clearTimeout(timeoutId);
+      delete previewTimeoutsRef.current[target];
+    }
+    previewEpochsRef.current[target].beginMutation();
+  }
+
+  const loadState = useCallback(async (target: FlashTargetKey, overridePath?: string) => {
+    const requestedPath = overridePath?.trim();
+    updatePanel(target, (panel) => ({
+      ...panel,
+      status: 'loading',
+      message: `Loading ${target === 'klipper' ? 'Klipper' : 'Katapult'} build configuration...`,
+      messageTone: 'info',
+      checkoutPath: requestedPath ?? panel.checkoutPath,
+    }));
+    try {
+      const result = await api.getNativeFlashState(target, requestedPath || undefined);
+      updatePanel(target, (panel) => {
+        if (!result.available) {
+          return wizardLoadedPanel(panel, result, {
+            message: result.error || `${result.display_name} is not available on this SBC.`,
+            messageTone: 'error',
+          });
+        }
+        const message = result.config_exists
+          ? `Loaded active ${result.display_name} build config from ${result.config_path}`
+          : `No existing .config was found. Defaults from ${result.checkout_path} are ready to edit.`;
+        return wizardLoadedPanel(panel, result, { message, messageTone: 'info' });
+      });
+    } catch (error) {
+      updatePanel(target, (panel) => ({
+        ...panel,
+        status: 'idle',
+        loaded: true,
+        message: error instanceof Error ? error.message : 'Failed to load the flash target configuration.',
+        messageTone: 'error',
+      }));
+    }
+  }, [updatePanel]);
+
+  const previewNow = useCallback(async (target: FlashTargetKey) => {
+    const panel = panelsRef.current[target];
+    const requestId = previewRequestIdsRef.current[target] + 1;
+    previewRequestIdsRef.current[target] = requestId;
+    const capturedEpoch = previewEpochsRef.current[target].current;
+    updatePanel(target, (current) => ({ ...current, status: 'previewing' }));
+    try {
+      const result = await api.previewNativeFlashConfig(
+        target,
+        buildPanelAssignments(panel.assignmentValues, panel.knownFields, panel.stickyAssignments),
+        panel.checkoutPath.trim() || undefined,
+      );
+      const live = useWizardStore.getState();
+      if (
+        previewRequestIdsRef.current[target] !== requestId ||
+        previewEpochsRef.current[target].isStale(capturedEpoch)
+      ) {
+        return;
+      }
+      live.updatePanel(target, (current) => wizardMergePreviewPanel(current, result));
+    } catch (error) {
+      if (
+        previewRequestIdsRef.current[target] !== requestId ||
+        previewEpochsRef.current[target].isStale(capturedEpoch)
+      ) {
+        return;
+      }
+      updatePanel(target, (current) => ({
+        ...current,
+        status: 'idle',
+        message: error instanceof Error ? error.message : 'Failed to refresh the menuconfig preview.',
+        messageTone: 'error',
+      }));
+    }
+  }, [updatePanel]);
+
+  const schedulePreview = useCallback((target: FlashTargetKey) => {
+    const timeoutId = previewTimeoutsRef.current[target];
+    if (timeoutId !== undefined) {
+      window.clearTimeout(timeoutId);
+    }
+    previewTimeoutsRef.current[target] = window.setTimeout(() => {
+      delete previewTimeoutsRef.current[target];
+      void previewNow(target);
+    }, PREVIEW_DEBOUNCE_MS);
+  }, [previewNow]);
+
+  const persistConfig = useCallback(async (target: FlashTargetKey, showSuccessMessage = false): Promise<boolean> => {
+    beginTargetMutation(target);
+    const panel = panelsRef.current[target];
+    if (!panel.flashState?.available) {
+      updatePanel(target, (current) => ({
+        ...current,
+        message: `${target === 'klipper' ? 'Klipper' : 'Katapult'} is not available on this SBC.`,
+        messageTone: 'error',
+      }));
+      return false;
+    }
+    updatePanel(target, (current) => ({
+      ...current,
+      status: 'saving',
+      message: `Saving ${current.flashState?.display_name || 'flash target'} build configuration...`,
+      messageTone: 'info',
+    }));
+    try {
+      const result = await api.updateNativeFlashConfig(
+        target,
+        buildPanelAssignments(panel.assignmentValues, panel.knownFields, panel.stickyAssignments),
+        panel.checkoutPath.trim() || undefined,
+      );
+      updatePanel(target, (current) => {
+        if (!result.available) {
+          return wizardLoadedPanel(current, result, {
+            message: result.error || `${result.display_name} is not available on this SBC.`,
+            messageTone: 'error',
+            keepCommandResult: true,
+          });
+        }
+        return wizardLoadedPanel(current, result, {
+          message: result.error
+            ? result.error
+            : showSuccessMessage
+              ? `Saved ${result.display_name} build configuration to ${result.config_path}`
+              : current.message,
+          messageTone: result.error ? 'error' : showSuccessMessage ? 'success' : current.messageTone,
+          keepCommandResult: true,
+        });
+      });
+      return result.available && !result.error;
+    } catch (error) {
+      updatePanel(target, (current) => ({
+        ...current,
+        status: 'idle',
+        message: error instanceof Error ? error.message : 'Failed to save the build configuration.',
+        messageTone: 'error',
+      }));
+      return false;
+    }
+  }, [updatePanel]);
+
+  const applyCheckoutPath = useCallback(async (target: FlashTargetKey, path: string): Promise<string | null> => {
+    TARGETS.forEach(beginTargetMutation);
+    const requestedPaths: Record<FlashTargetKey, string> = {
+      // The settings panel PUT BOTH targets (mirrored) — keep that law:
+      // an unset katapult path must not silently inherit the old value.
+      klipper: target === 'klipper' ? path : panelsRef.current.klipper.checkoutPath.trim(),
+      katapult: target === 'katapult' ? path : panelsRef.current.katapult.checkoutPath.trim(),
+    };
+    let firstError: string | null = null;
+    await Promise.all(TARGETS.map((eachTarget) =>
+      api.setNativeFlashCheckoutPath(eachTarget, requestedPaths[eachTarget] || null)
+        .then((res) => {
+          if (!res.ok && res.error) {
+            firstError = firstError || res.error || 'Checkout path rejected.';
+            updatePanel(eachTarget, (current) => ({ ...current, message: res.error || current.message, messageTone: 'error' }));
+          } else {
+            updatePanel(eachTarget, (current) => ({
+              ...current,
+              checkoutPath: (res.checkout_path ?? requestedPaths[eachTarget]) || '',
+            }));
+          }
+        })
+        .catch(() => undefined)));
+    await Promise.all(TARGETS.map((eachTarget) => loadState(eachTarget)));
+    void Promise.all(TARGETS.map((eachTarget) => job.scanDevices(eachTarget, true)));
+    return firstError;
+  }, [loadState, updatePanel, job]);
+
+  const autoSaveProfile = useCallback(async (target: FlashTargetKey): Promise<{ name: string } | { error: string }> => {
+    const state = useWizardStore.getState();
+    const panel = state.panels[target];
+    const device = state.device.trim();
+    const alias = aliasForDevice(state.aliasStore, device);
+    let existing: api.NativeFlashProfileSummary[];
+    try {
+      existing = await api.listNativeFlashProfiles(target);
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : 'Failed to read saved profiles.' };
+    }
+    const matched = findProfileForDevice(existing, device);
+    const name = matched?.name
+      || profileNameForDevice(existing.map((profile) => profile.name), (alias || device || 'flash').trim());
+    const payload = buildWizardProfilePayload({
+      name,
+      target,
+      checkoutPath: panel.checkoutPath.trim(),
+      flashDevice: device,
+      flashMethod: panel.flashMethod || panel.flashState?.default_flash_method || '',
+      assignmentValues: panel.assignmentValues,
+      knownFields: panel.knownFields,
+      stickyAssignments: panel.stickyAssignments,
+    });
+    try {
+      await api.saveNativeFlashProfile(target, {
+        name: payload.name,
+        checkoutPath: payload.checkout_path || undefined,
+        flashDevice: payload.flash_device || undefined,
+        flashMethod: payload.flash_method || undefined,
+        assignments: payload.assignments,
+        overwrite: Boolean(matched),
+      });
+      state.setProfileName(name);
+      state.setProfilesForTarget(existing.some((p) => p.name === name) ? existing : [...existing, {
+        name,
+        target,
+        checkout_path: payload.checkout_path,
+        flash_device: device,
+        flash_method: payload.flash_method,
+        assignment_count: payload.assignments.length,
+        created: Math.floor(Date.now() / 1000),
+        modified: Math.floor(Date.now() / 1000),
+      }]);
+      return { name };
+    } catch (error) {
+      if (error instanceof api.ApiError && error.status === 409) {
+        // Name raced (another tab saved) — retry as an explicit overwrite;
+        // a device gets exactly ONE profile (D3 law).
+        try {
+          await api.saveNativeFlashProfile(target, {
+            name: payload.name,
+            checkoutPath: payload.checkout_path || undefined,
+            flashDevice: payload.flash_device || undefined,
+            flashMethod: payload.flash_method || undefined,
+            assignments: payload.assignments,
+            overwrite: true,
+          });
+          state.setProfileName(name);
+          return { name };
+        } catch (retryError) {
+          return { error: retryError instanceof Error ? retryError.message : 'Failed to store the flash profile.' };
+        }
+      }
+      return { error: error instanceof Error ? error.message : 'Failed to store the flash profile.' };
+    }
+  }, []);
+
+  const applyProfileToPanel = useCallback(async (target: FlashTargetKey, name: string): Promise<NativeFlashProfile | { error: string }> => {
+    let loadedProfile: NativeFlashProfile;
+    try {
+      loadedProfile = await api.loadNativeFlashProfile(target, name);
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : 'Failed to load the saved flash profile.' };
+    }
+    const requestedPath = loadedProfile.checkout_path.trim();
+    const normalizedAssignments = normalizeProfileAssignments(loadedProfile.assignments);
+    try {
+      const baseState = await api.getNativeFlashState(target, requestedPath || undefined);
+      if (!baseState.available) {
+        return { error: baseState.error || `${baseState.display_name} is not available on this SBC.` };
+      }
+      let resultState: NativeFlashState = baseState;
+      if (normalizedAssignments.length > 0) {
+        resultState = await api.previewNativeFlashConfig(target, normalizedAssignments, requestedPath || undefined);
+      }
+      const state = useWizardStore.getState();
+      state.setProfileName(loadedProfile.name);
+      state.updatePanel(target, (current) => {
+        const inferredMethod = inferFlashMethodForDevice(loadedProfile.flash_device, resultState);
+        const seeded: WizardPanelState = {
+          ...current,
+          status: 'idle',
+          checkoutPath: requestedPath || current.checkoutPath,
+          flashMethod: inferredMethod || loadedProfile.flash_method || current.flashMethod,
+          flashDevice: loadedProfile.flash_device || current.flashDevice,
+          stickyAssignments: normalizedAssignments,
+        };
+        const loaded = wizardLoadedPanel(seeded, resultState, {
+          message: resultState.error || `Loaded flash profile "${loadedProfile.name}"`,
+          messageTone: resultState.error ? 'error' : 'info',
+        });
+        const preferredMethod = inferredMethod
+          || (loadedProfile.flash_method && flashMethodRecord(resultState, loadedProfile.flash_method)
+            ? loadedProfile.flash_method
+            : loaded.flashMethod);
+        const preferredDevice = loadedProfile.flash_device
+          || resolveMethodDefaultDevice(resultState, preferredMethod)
+          || state.device;
+        return {
+          ...loaded,
+          flashMethod: preferredMethod,
+          flashDevice: preferredDevice || loaded.flashDevice,
+          stickyAssignments: normalizedAssignments,
+          // Profile-loaded fields are DIRTY BY DEFINITION — the
+          // persist-before-run law then PUTs them at run time.
+          isDirty: true,
+          flashState: carryForwardPrintGuard(loaded.flashState, resultState),
+        };
+      });
+      return loadedProfile;
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : 'Failed to apply the saved flash profile.' };
+    }
+  }, []);
+
+  const loadFieldHelp = useCallback(async (target: FlashTargetKey, fieldId: string): Promise<string> => {
+    const cacheKey = `${target}:${fieldId}`;
+    const cached = fieldHelpCache.get(cacheKey);
+    if (cached !== undefined) {
+      return cached;
+    }
+    try {
+      const result = await api.getNativeFlashFieldHelp(target, fieldId, panelsRef.current[target]?.checkoutPath.trim() || undefined);
+      if (result.help) {
+        fieldHelpCache.set(cacheKey, result.help);
+      }
+      return result.help;
+    } catch {
+      return '';
+    }
+  }, []);
+
+  const runJob = useCallback(async (target: FlashTargetKey, kind: 'build' | 'flash'): Promise<JobStartOutcome> => {
+    const state = useWizardStore.getState();
+    const panel = state.panels[target];
+    const method = panel.flashMethod || panel.flashState?.default_flash_method || '';
+    const methodState = flashMethodRecord(panel.flashState, method);
+    if (kind === 'flash') {
+      if (!panel.flashState?.flash_supported) {
+        return { started: false, error: panel.flashState?.flash_reason || 'Flashing is not supported for the current target.' };
+      }
+      if (!methodState) {
+        return { started: false, error: 'Select a supported flash method before flashing.' };
+      }
+      if (methodState.device_required && !state.device.trim()) {
+        return { started: false, error: 'This method needs a flash device — go back to step 1.' };
+      }
+    }
+    // PERSIST-BEFORE-RUN LAW: always PUT /config first — the job reads
+    // the on-disk .config, never the profile JSON.
+    setStartBusy(true);
+    try {
+      const saved = await persistConfig(target, false);
+      if (!saved) {
+        return { started: false, error: panelsRef.current[target].message || 'Failed to save the build configuration.' };
+      }
+      const params = {
+        checkoutPath: panelsRef.current[target].checkoutPath.trim(),
+        flashDevice: state.device.trim(),
+        flashMethod: method,
+      };
+      const outcome = kind === 'build'
+        ? await job.startBuild(target, params)
+        : await job.startFlash(target, params);
+      if (outcome.started) {
+        setStep(4);
+      }
+      return outcome;
+    } finally {
+      setStartBusy(false);
+    }
+  }, [persistConfig, job]);
+
+  // ---- mount: load both targets, scan, aliases, profiles, reattach ----
+  const didMountRef = useRef(false);
+  useEffect(() => {
+    if (didMountRef.current) {
+      return;
+    }
+    didMountRef.current = true;
+    // The store is module-level (it must outlive StepProgress unmounts —
+    // D6), so an OPENED dialog re-seeds navigation on mount instead of
+    // on close: closing mid-exit-animation must not blank the dying
+    // panel (PR #50 A3 content-retention law).
+    useWizardStore.getState().resetWizard();
+    TARGETS.forEach((target) => {
+      void loadState(target).then(() => {
+        void job.scanDevices(target);
+      });
+    });
+    void api.getNativeFlashDeviceAliases().then((aliases) => {
+      useWizardStore.getState().setAliasStore(aliases);
+    }).catch(() => undefined);
+    void api.listNativeFlashProfiles('klipper').then((profiles) => {
+      useWizardStore.getState().setProfilesForTarget(profiles);
+    }).catch(() => undefined);
+    // Reattach: a job already running for either target (page reload,
+    // second tab) jumps straight to Progress — never a dead-end 409.
+    void (async () => {
+      for (const target of TARGETS) {
+        if (await job.reattach(target)) {
+          useWizardStore.getState().setTarget(target);
+          useWizardStore.getState().setStep(4);
+          return;
+        }
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Profiles follow the chosen target (device-keyed matching is per-target
+  // because profiles are stored per target).
+  const profilesForTargetKey = `${store.target}:${store.profilesForTarget.length}`;
+  useEffect(() => {
+    void api.listNativeFlashProfiles(store.target).then((profiles) => {
+      useWizardStore.getState().setProfilesForTarget(profiles);
+    }).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profilesForTargetKey, store.target]);
+
+  useEffect(() => () => {
+    TARGETS.forEach((target) => {
+      const timeoutId = previewTimeoutsRef.current[target];
+      if (timeoutId !== undefined) {
+        window.clearTimeout(timeoutId);
+      }
+    });
+  }, []);
+
+  const setStep = useCallback((index: number) => {
+    useWizardStore.getState().setStep(index);
+  }, []);
+
+  const steps = useMemo(() => planWizardSteps({
+    // Until Katapult's state has LOADED, show the step (an unavailable
+    // claim needs evidence — the roadmap must not lie pre-load).
+    katapultAvailable: store.panels.katapult.loaded ? Boolean(store.panels.katapult.flashState?.available) : true,
+    hasProfileForDevice: Boolean(store.profileName),
+  }), [store.panels.katapult.loaded, store.panels.katapult.flashState?.available, store.profileName]);
+
+  const panel = store.panels[store.target];
+  const anyPanelBusy = TARGETS.some((target) => store.panels[target].status !== 'idle');
+  const actionBusy = isBusyStatus(panel.status);
+  const previewPending = panel.status === 'previewing';
+  const jobFailed = Boolean(store.jobStatus && !store.jobStatus.running && store.jobStatus.result && !store.jobStatus.result.success);
+
+  const handleDeviceNext = useCallback(async () => {
+    const state = useWizardStore.getState();
+    const device = state.device.trim();
+    const draft = aliasDraftRef.current.trim();
+    if (device && draft && !aliasForDevice(state.aliasStore, device)) {
+      state.rememberDeviceAlias(device, draft);
+      try {
+        await api.setNativeFlashDeviceAlias(device, draft);
+      } catch {
+        // The store keeps the alias for THIS session regardless — a lost
+        // PUT must not re-prompt the user mid-flow.
+      }
+    }
+    const nextSkipped = steps[1]?.skipped;
+    setStep(nextSkipped ? 2 : 1);
+  }, [steps, setStep]);
+
+  const handleTargetNext = useCallback(async () => {
+    const state = useWizardStore.getState();
+    let profiles = state.profilesForTarget;
+    try {
+      profiles = await api.listNativeFlashProfiles(state.target);
+      state.setProfilesForTarget(profiles);
+    } catch {
+      // fall back to whatever's cached
+    }
+    const matched = findProfileForDevice(profiles, state.device);
+    if (matched) {
+      const applied = await applyProfileToPanel(state.target, matched.name);
+      if ('error' in applied) {
+        // Profile load failed — DON'T skip params on a broken seed.
+        setParamsError(applied.error);
+        setStep(2);
+        return;
+      }
+      setStep(3);
+      return;
+    }
+    setStep(2);
+  }, [applyProfileToPanel, setStep]);
+
+  const handleParamsNext = useCallback(async () => {
+    setParamsError(null);
+    const outcome = await autoSaveProfile(store.target);
+    if ('error' in outcome) {
+      setParamsError(outcome.error);
+      return;
+    }
+    setStep(3);
+  }, [autoSaveProfile, setStep, store.target]);
+
+  const handleStart = useCallback(async (kind: 'build' | 'flash') => {
+    setStartError(null);
+    const outcome = await runJob(store.target, kind);
+    if (!outcome.started) {
+      setStartError('failure' in outcome ? (outcome.failure.error || 'The job could not start.') : outcome.error);
+    }
+  }, [runJob, store.target]);
+
+  function handleFieldChange(fieldId: string, value: string, previewImmediately: boolean) {
+    const target = store.target;
+    const panelState = panelsRef.current[target];
+    const nextFields = panelState.fields.map((field) => (field.id === fieldId ? { ...field, value } : field));
+    const changedField = nextFields.find((field) => field.id === fieldId);
+    const nextKnownFields = { ...panelState.knownFields };
+    if (changedField) {
+      nextKnownFields[fieldId] = cloneField(changedField);
+    }
+    const nextAssignments = { ...panelState.assignmentValues, [fieldId]: value };
+    updatePanel(target, (current) => ({
+      ...current,
+      fields: nextFields,
+      knownFields: nextKnownFields,
+      assignmentValues: nextAssignments,
+      isDirty: true,
+    }));
+    if (previewImmediately) {
+      schedulePreview(target);
+    }
+  }
+
+  function handleFieldBlur() {
+    beginTargetMutation(store.target);
+    void previewNow(store.target);
+  }
+
+  function handleDeviceChange(value: string) {
+    const target = store.target;
+    store.setDevice(value);
+    updatePanel(target, (current) => {
+      const inferredMethod = inferFlashMethodForDevice(value, current.flashState);
+      const fallbackMethod = !value.trim()
+        ? current.flashState?.default_flash_method || current.flashMethod
+        : current.flashMethod;
+      return { ...current, flashDevice: value, flashMethod: inferredMethod || fallbackMethod };
+    });
+  }
+
+  function handleMethodChange(method: string) {
+    updatePanel(store.target, (current) => {
+      const currentMethod = current.flashMethod || current.flashState?.default_flash_method || '';
+      const currentMethodState = flashMethodRecord(current.flashState, currentMethod);
+      const nextMethodState = flashMethodRecord(current.flashState, method);
+      const currentDefaultDevice = currentMethodState?.default_device || '';
+      const nextDefaultDevice = nextMethodState?.default_device || '';
+      const nextFlashDevice = !current.flashDevice || current.flashDevice === currentDefaultDevice
+        ? nextDefaultDevice
+        : current.flashDevice;
+      return { ...current, flashMethod: method, flashDevice: nextFlashDevice };
+    });
+  }
+
+  const engine: WizardEngine = useMemo(() => ({
+    loadState,
+    scanDevices: job.scanDevices,
+    schedulePreview,
+    previewNow,
+    persistConfig,
+    autoSaveProfile,
+    applyProfileToPanel,
+    runJob,
+    loadFieldHelp,
+    applyCheckoutPath,
+    cancelJob: job.cancel,
+  }), [loadState, job, schedulePreview, previewNow, persistConfig, autoSaveProfile, applyProfileToPanel, runJob, loadFieldHelp, applyCheckoutPath]);
+
+  const stepBody = (() => {
+    switch (store.stepIndex) {
+      case 0:
+        return (
+          <StepDevice
+            device={store.device}
+            aliasStore={store.aliasStore}
+            panels={store.panels}
+            hasProfileForDevice={Boolean(store.profileName)}
+            devicesScanning={store.panels.klipper.devicesScanning || store.panels.katapult.devicesScanning}
+            onDeviceChange={handleDeviceChange}
+            onAliasChange={(alias) => {
+              aliasDraftRef.current = alias;
+              if (store.device.trim()) {
+                store.rememberDeviceAlias(store.device, alias);
+              }
+            }}
+            onScan={() => {
+              TARGETS.forEach((target) => void job.scanDevices(target, true));
+            }}
+            engine={engine}
+          />
+        );
+      case 1:
+        return (
+          <StepTarget
+            target={store.target}
+            panels={store.panels}
+            onSelect={(next) => store.setTarget(next)}
+          />
+        );
+      case 2:
+        return (
+          <StepParams
+            target={store.target}
+            panel={panel}
+            aliasStore={store.aliasStore}
+            previewPending={previewPending}
+            onFieldChange={handleFieldChange}
+            onFieldBlur={handleFieldBlur}
+            onDeviceChange={handleDeviceChange}
+            onMethodChange={handleMethodChange}
+            error={paramsError}
+            engine={engine}
+          />
+        );
+      case 3:
+        return (
+          <StepSummary
+            target={store.target}
+            device={store.device}
+            aliasStore={store.aliasStore}
+            panel={panel}
+            profileName={store.profileName}
+            assignmentCount={Object.keys(panel.assignmentValues).length}
+            onStart={(kind) => void handleStart(kind)}
+            busy={startBusy || anyPanelBusy}
+            startError={startError}
+            engine={engine}
+          />
+        );
+      default:
+        return (
+          <StepProgress
+            panel={panel}
+            jobStatus={store.jobStatus}
+            liveTail={store.liveTail}
+            finalLog={store.finalLog}
+            kind={store.job?.kind ?? store.jobStatus?.kind ?? null}
+            target={store.target}
+            onDone={onClose}
+            onBack={() => setStep(3)}
+            onCancel={async () => {
+              await job.cancel();
+            }}
+          />
+        );
+    }
+  })();
+
+  const footerLeft = (() => {
+    if (store.stepIndex === 0) {
+      return (
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-primary)]"
+        >
+          Cancel
+        </button>
+      );
+    }
+    if (store.stepIndex === 4) {
+      return null; // StepProgress renders its own action footer.
+    }
+    const backTarget = store.stepIndex === 1
+      ? 0
+      : store.stepIndex === 2
+        ? (steps[1]?.skipped ? 0 : 1)
+        : (steps[2]?.skipped ? 1 : 2);
+    return (
+      <button
+        type="button"
+        onClick={() => setStep(backTarget)}
+        className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-primary)]"
+      >
+        Back
+      </button>
+    );
+  })();
+
+  const footerRight = (() => {
+    if (store.stepIndex === 0) {
+      return (
+        <button
+          type="button"
+          onClick={() => void handleDeviceNext()}
+          disabled={!store.device.trim()}
+          className="rounded-md bg-[var(--color-accent)] px-4 py-2 text-xs font-semibold text-[var(--color-on-accent)] transition-colors hover:bg-[var(--color-accent-hover)] disabled:opacity-50"
+        >
+          Next
+        </button>
+      );
+    }
+    if (store.stepIndex === 1) {
+      return (
+        <button
+          type="button"
+          onClick={() => void handleTargetNext()}
+          className="rounded-md bg-[var(--color-accent)] px-4 py-2 text-xs font-semibold text-[var(--color-on-accent)] transition-colors hover:bg-[var(--color-accent-hover)]"
+        >
+          Next
+        </button>
+      );
+    }
+    if (store.stepIndex === 2) {
+      return (
+        <button
+          type="button"
+          onClick={() => void handleParamsNext()}
+          className="rounded-md bg-[var(--color-accent)] px-4 py-2 text-xs font-semibold text-[var(--color-on-accent)] transition-colors hover:bg-[var(--color-accent-hover)]"
+        >
+          Next
+        </button>
+      );
+    }
+    return null;
+  })();
+
+  return (
+    <Modal
+      motion={motion}
+      onClose={onClose}
+      label="Flash"
+      panelClassName="flex max-h-[92vh] w-[880px] max-w-[96vw] flex-col overflow-hidden rounded-2xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shadow-2xl"
+    >
+      <div className="flex items-start justify-between border-b border-[var(--color-bg-tertiary)] px-5 py-4">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold text-[var(--color-text-primary)]">{STEP_TITLES[store.stepIndex] || 'Flash'}</h2>
+          <div className="mt-2">
+            <StepRoadmap
+              steps={steps}
+              current={store.stepIndex}
+              failed={jobFailed}
+              maxVisited={store.maxVisited}
+              onJump={setStep}
+            />
+          </div>
+        </div>
+        <button
+          aria-label="Close"
+          onClick={onClose}
+          className="rounded p-1 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)]"
+        >
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{stepBody}</div>
+
+      {(footerLeft || footerRight) && (
+        <div className="flex items-center justify-between gap-3 border-t border-[var(--color-bg-tertiary)] px-5 py-3">
+          <div className="min-w-0 flex-1">
+            <p className={`truncate text-xs ${
+              panel.messageTone === 'error'
+                ? 'text-[var(--color-danger-text)]'
+                : panel.messageTone === 'success'
+                  ? 'text-[var(--color-success-text)]'
+                  : 'text-[var(--color-text-secondary)]'
+            }`}>
+              {store.stepIndex === 4 ? '' : panel.message}
+            </p>
+          </div>
+          {footerLeft}
+          {footerRight}
+        </div>
+      )}
+    </Modal>
+  );
+}

@@ -1,0 +1,114 @@
+/**
+ * Pure logic of the flash wizard's display layer + store laws.
+ * Component rendering is deliberately NOT tested here (deferred per
+ * project test policy — pure utils and the zustand store first).
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { roadmapStates } from '../../components/flash-wizard/StepRoadmap';
+import { cancellableFromRows, rowSublabel } from '../../components/flash-wizard/StepProgress';
+import { useWizardStore } from '../../stores/wizardStore';
+import { aliasForDevice } from '../../utils/flashWizard';
+import type { WizardStep } from '../../utils/flashWizard';
+
+const STEPS: WizardStep[] = [
+  { id: 'device', label: 'Device', skipped: false },
+  { id: 'target', label: 'Target', skipped: false },
+  { id: 'params', label: 'Params', skipped: false },
+  { id: 'summary', label: 'Summary', skipped: false },
+  { id: 'progress', label: 'Progress', skipped: false },
+];
+
+const withSkipped = (index: number): WizardStep[] =>
+  STEPS.map((step, i) => (i === index ? { ...step, skipped: true, auto: index === 1 ? 'klipper' as const : undefined } : step));
+
+beforeEach(() => {
+  useWizardStore.getState().resetWizard();
+  useWizardStore.setState({ aliasStore: {}, profilesForTarget: [], job: null, jobStatus: null, liveTail: null, finalLog: null });
+});
+
+describe('roadmapStates', () => {
+  it('always yields five states (D5: skipped steps stay visible)', () => {
+    expect(roadmapStates(STEPS, 2, false)).toEqual(['done', 'done', 'current', 'todo', 'todo']);
+    expect(roadmapStates(withSkipped(1), 2, false)).toEqual(['done', 'skipped', 'current', 'todo', 'todo']);
+  });
+
+  it('marks the failed Progress bubble red only while it is current', () => {
+    expect(roadmapStates(STEPS, 4, true)).toEqual(['done', 'done', 'done', 'done', 'failed']);
+    expect(roadmapStates(STEPS, 3, true)).toEqual(['done', 'done', 'done', 'current', 'todo']);
+  });
+
+  it('re-entry into a skipped step renders current, not a hole', () => {
+    expect(roadmapStates(withSkipped(1), 1, false)).toEqual(['done', 'current', 'todo', 'todo', 'todo']);
+  });
+});
+
+describe('StepProgress pure helpers', () => {
+  it('sublabels the make_flash flashing row (compile happens inside `make flash`)', () => {
+    const row = { id: 'flashing_board', label: 'Flashing board', state: 'running' as const };
+    expect(rowSublabel(row, true)).toBe('Building & flashing');
+    expect(rowSublabel(row, false)).toBeNull();
+    expect(rowSublabel({ id: 'building_firmware', label: 'Building firmware', state: 'done' }, true)).toBeNull();
+  });
+
+  it('Cancel law: cancellable only while a command-derived row moves', () => {
+    const commandRows = [
+      { id: 'stopping_klipper', label: 'Stopping Klipper', state: 'done' as const },
+      { id: 'flashing_board', label: 'Flashing board', state: 'done' as const },
+    ];
+    // All command rows terminal, job still "running" = cleanup/probe →
+    // a Cancel there would 409, so the button must be disabled.
+    expect(cancellableFromRows([...commandRows, { id: 'klipper_running', label: 'Klipper running', state: 'pending' }], true)).toBe(false);
+    expect(cancellableFromRows(
+      [{ id: 'building_firmware', label: 'Building firmware', state: 'running' as const }],
+      true,
+    )).toBe(true);
+    expect(cancellableFromRows(commandRows, false)).toBe(false);
+  });
+});
+
+describe('wizardStore laws', () => {
+  it('D6 retention: beginJob is the ONLY clear; finalize keeps the full log', () => {
+    const store = useWizardStore.getState();
+    store.writeTail(['a', 'b']);
+    store.finalizeJob({
+      job_id: 'j1', running: false, target: 'klipper', kind: 'flash',
+      log_tail: ['a', 'b'], result: { log: 'FULL LOG' } as never, steps: null,
+    });
+    const after = useWizardStore.getState();
+    expect(after.finalLog).toBe('FULL LOG');
+    // Step navigation writes (other slices) never eat the log:
+    after.setStep(2);
+    expect(useWizardStore.getState().finalLog).toBe('FULL LOG');
+    // A new job start DOES clear it (both halves).
+    useWizardStore.getState().beginJob({ jobId: 'j2', kind: 'flash', target: 'klipper' });
+    expect(useWizardStore.getState().finalLog).toBeNull();
+    expect(useWizardStore.getState().liveTail).toBeNull();
+  });
+
+  it('alias memory keys through normalizeDeviceKey (store + lookup spellings agree)', () => {
+    const store = useWizardStore.getState();
+    store.rememberDeviceAlias('aabbCCddeeff', 'toolhead');
+    // Store side AND lookup side must land on the SAME key — both
+    // spellings are one entry (the device-key law).
+    expect(Object.keys(useWizardStore.getState().aliasStore)).toEqual(['can0:aabbccddeeff']);
+    expect(aliasForDevice(useWizardStore.getState().aliasStore, 'can0:AABBCCDDEEFF')).toBe('toolhead');
+    // Empty alias never writes.
+    useWizardStore.getState().rememberDeviceAlias('/dev/ttyUSB0', '   ');
+    expect(useWizardStore.getState().aliasStore['/dev/ttyUSB0']).toBeUndefined();
+  });
+
+  it('profile matching follows device AND target-scoped profile lists', () => {
+    const store = useWizardStore.getState();
+    store.setDevice('aabbccddeeff');
+    expect(useWizardStore.getState().profileName).toBeNull();
+    useWizardStore.getState().setProfilesForTarget([{
+      name: 'Trident', target: 'klipper', checkout_path: '', flash_device: 'can0:aabbccddeeff',
+      flash_method: 'katapult_can', assignment_count: 3, created: 0, modified: 0,
+    }]);
+    // Bare-UUID device vs can0:-profile is ONE device (key law):
+    expect(useWizardStore.getState().profileName).toBe('Trident');
+    // An EMPTY-profile-device never matches a real device.
+    useWizardStore.getState().setDevice('');
+    expect(useWizardStore.getState().profileName).toBeNull();
+  });
+});
