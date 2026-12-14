@@ -1,8 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useRef, useState } from 'react';
 import * as api from '../../services/api';
 import { getSaveButtonClass } from '../../utils/saveButtonClass';
 import Modal from '../Modal';
+import FlashDeviceField from '../firmware/FlashDeviceField';
+import FlashFieldEditor from '../firmware/FlashFieldEditor';
+import HelpPopover from '../firmware/HelpPopover';
 import type {
   FlashTargetKey,
   NativeFlashArtifact,
@@ -33,7 +35,6 @@ import {
   flashOutcomeLabel,
   formatBytes,
   formatModified,
-  groupedFields,
   inferFlashMethodForDevice,
   isBusyStatus,
   mergeDeviceCandidates,
@@ -112,16 +113,8 @@ const TARGETS: FlashTargetKey[] = ['klipper', 'katapult'];
 const FLASH_WORKFLOW_HELP = 'Changes update the visible menuconfig fields immediately. Use the settings gear to override the Klipper and Katapult checkout paths and refresh detected flash devices. Save writes the active .config file and then lets you store the current flash setup under a unique host-side profile name. Load opens the active config or any saved host-side flash profile for the current target. Flash auto-matches the selected device to a supported method when possible, while still letting you override the method manually.';
 const ARTIFACTS_HELP = 'Generated files stay on the SBC under the active out directory. You can download them directly here or delete stale artifacts you no longer need.';
 const COMMAND_LOG_HELP = 'The latest output from the most recent build or flash command.';
-const HELP_POPOVER_WIDTH = 288;
-const HELP_POPOVER_MARGIN = 12;
-const HELP_POPOVER_OFFSET = 8;
 const PREVIEW_DEBOUNCE_MS = 180;
 const JOB_POLL_MS = 1500;
-
-interface HelpPopoverPosition {
-  top: number;
-  left: number;
-}
 
 function createEmptyPanelState(target: FlashTargetKey, checkoutPath = ''): FlashPanelState {
   const displayName = target === 'klipper' ? 'Klipper' : 'Katapult';
@@ -236,266 +229,6 @@ function useAnimatedDots(active: boolean): string {
 
 /** Per-session cache of lazy-loaded full field help, keyed by `${target}:${fieldId}`. */
 const fieldHelpCache = new Map<string, string>();
-
-function HelpPopover({
-  text,
-  lazyFetch,
-}: {
-  text: string;
-  lazyFetch?: () => Promise<string>;
-}) {
-  const [open, setOpen] = useState(false);
-  const [position, setPosition] = useState<HelpPopoverPosition | null>(null);
-  const [fullText, setFullText] = useState<string | null>(null);
-  const [loadingHelp, setLoadingHelp] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const popoverRef = useRef<HTMLDivElement | null>(null);
-
-  // When the payload help was truncated ("…"), fetch the full text lazily the
-  // first time the popover opens. Falls back to the truncated text on error.
-  // One-shot via startedRef: setLoadingHelp(true) below changes a value that
-  // used to be in this effect's deps, which re-ran the effect and fired the
-  // previous cleanup (cancelled=true) mid-flight — every handler of the
-  // in-flight fetch then no-op'd and loadingHelp never flipped back: an
-  // indefinitely spinning (i). The fetch must never cancel itself.
-  const startedRef = useRef(false);
-  useEffect(() => {
-    if (!open || !lazyFetch || !text.endsWith('…') || startedRef.current) {
-      return;
-    }
-    startedRef.current = true;
-    setLoadingHelp(true);
-    lazyFetch()
-      .then((fetched) => {
-        setFullText(fetched || text);
-      })
-      .catch(() => { /* keep the truncated text */ })
-      .finally(() => {
-        setLoadingHelp(false);
-      });
-  }, [open, lazyFetch, text]);
-
-  function updatePosition() {
-    const trigger = triggerRef.current;
-    if (!open || !trigger) {
-      return;
-    }
-
-    const rect = trigger.getBoundingClientRect();
-    const viewportWidth = window.innerWidth;
-    const viewportHeight = window.innerHeight;
-    const popoverWidth = Math.min(
-      popoverRef.current?.offsetWidth || HELP_POPOVER_WIDTH,
-      viewportWidth - (HELP_POPOVER_MARGIN * 2),
-    );
-    const popoverHeight = popoverRef.current?.offsetHeight || 120;
-    const left = Math.max(
-      HELP_POPOVER_MARGIN,
-      Math.min(rect.right - popoverWidth, viewportWidth - popoverWidth - HELP_POPOVER_MARGIN),
-    );
-    const fitsBelow = rect.bottom + HELP_POPOVER_OFFSET + popoverHeight <= viewportHeight - HELP_POPOVER_MARGIN;
-    const top = fitsBelow
-      ? rect.bottom + HELP_POPOVER_OFFSET
-      : Math.max(HELP_POPOVER_MARGIN, rect.top - popoverHeight - HELP_POPOVER_OFFSET);
-
-    setPosition({ top, left });
-  }
-
-  useLayoutEffect(() => {
-    if (!open) {
-      setPosition(null);
-      return;
-    }
-    updatePosition();
-  }, [open, fullText, loadingHelp]);
-
-  useEffect(() => {
-    if (!open) {
-      return undefined;
-    }
-
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node)) {
-        setOpen(false);
-        return;
-      }
-      if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) {
-        return;
-      }
-      setOpen(false);
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpen(false);
-      }
-    };
-
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    document.addEventListener('scroll', updatePosition, true);
-    window.addEventListener('resize', updatePosition);
-
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-      document.removeEventListener('scroll', updatePosition, true);
-      window.removeEventListener('resize', updatePosition);
-    };
-  }, [open]);
-
-  if (!text) {
-    return null;
-  }
-
-  return (
-    <div className="shrink-0">
-      <button
-        ref={triggerRef}
-        type="button"
-        onClick={() => setOpen((value) => !value)}
-        className="flex h-5 w-5 items-center justify-center rounded-full border border-[var(--color-bg-tertiary)] text-[10px] font-semibold text-[var(--color-text-secondary)] hover:border-[var(--color-accent)] hover:text-[var(--color-text-primary)] transition-colors"
-        aria-label="Show option help"
-        aria-expanded={open}
-      >
-        i
-      </button>
-      {open && createPortal(
-        // kl-menu carries the global viewport floor (index.css): ceiling +
-        // internal scroll. updatePosition reads the RENDERED offsetHeight, so
-        // the ceiling also makes the above/below flip decision correct.
-        <div
-          ref={popoverRef}
-          className="kl-menu fixed rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] p-3 shadow-2xl"
-          style={{
-            top: position?.top ?? 0,
-            left: position?.left ?? HELP_POPOVER_MARGIN,
-            width: `min(18rem, calc(100vw - ${HELP_POPOVER_MARGIN * 2}px))`,
-            visibility: position ? 'visible' : 'hidden',
-            zIndex: 80,
-          }}
-        >
-          <p className="text-xs leading-5 whitespace-pre-wrap text-[var(--color-text-secondary)]">
-            {loadingHelp && fullText === null ? 'Loading help…' : (fullText ?? text)}
-          </p>
-        </div>,
-        document.body,
-      )}
-    </div>
-  );
-}
-
-function FlashDeviceField({
-  value,
-  onChange,
-  placeholder,
-  candidates,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  placeholder: string;
-  candidates: FlashDeviceCandidate[];
-}) {
-  const [open, setOpen] = useState(false);
-  const fieldRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open) {
-      return undefined;
-    }
-
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (target instanceof Node && fieldRef.current?.contains(target)) {
-        return;
-      }
-      setOpen(false);
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpen(false);
-      }
-    };
-
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [open]);
-
-  return (
-    <div ref={fieldRef} className="relative">
-      <input
-        type="text"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={placeholder}
-        className="w-full rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-3 py-2 pr-12 text-xs font-mono text-[var(--color-text-primary)]"
-      />
-      <button
-        type="button"
-        onClick={() => {
-          if (candidates.length > 0) {
-            setOpen((current) => !current);
-          }
-        }}
-        disabled={candidates.length === 0}
-        title={candidates.length > 0 ? 'Select a detected flash device' : 'No detected flash devices are available yet'}
-        className="absolute inset-y-[1px] right-[1px] flex w-10 items-center justify-center rounded-r-md border-l border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text-primary)] disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:text-[var(--color-text-secondary)]"
-        aria-label="Select detected flash device"
-        aria-expanded={open}
-      >
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 16 16"
-          fill="none"
-          className={`transition-transform ${open ? 'rotate-180' : ''}`}
-        >
-          <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      </button>
-      {open && candidates.length > 0 && (
-        <div className="absolute right-0 top-[calc(100%+0.5rem)] z-30 max-h-64 w-full overflow-auto rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shadow-xl">
-          {candidates.map((candidate) => (
-            <button
-              key={`${candidate.value}:${candidate.label}`}
-              type="button"
-              onClick={() => {
-                onChange(candidate.value);
-                setOpen(false);
-              }}
-              className={`block w-full px-3 py-2 text-left transition-colors hover:bg-[var(--color-bg-primary)] ${value === candidate.value ? 'bg-[var(--color-bg-primary)]/70' : ''}`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-mono text-[var(--color-text-primary)]">{candidate.value}</p>
-                  {candidate.label !== candidate.value && (
-                    <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{candidate.label}</p>
-                  )}
-                </div>
-                {(() => {
-                  const chip = flashModeChip(candidate);
-                  return chip ? (
-                    <span
-                      className={`shrink-0 rounded-full border border-[var(--color-bg-tertiary)] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] ${chip.tone}`}
-                    >
-                      {chip.label}
-                    </span>
-                  ) : null;
-                })()}
-              </div>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
 
 export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps) {
   const [activeTarget, setActiveTarget] = useState<FlashTargetKey>('klipper');
@@ -1455,7 +1188,6 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
   }, [activeTarget, visibleTargets]);
 
   const panel = panels[activeTarget];
-  const fieldGroups = groupedFields(panel.fields);
   const artifacts = panel.commandResult?.artifacts || panel.flashState?.artifacts || [];
   const primaryArtifact = panel.commandResult?.primary_artifact || panel.flashState?.primary_artifact || null;
   const anyPanelBusy = TARGETS.some((target) => panels[target].status !== 'idle');
@@ -1804,12 +1536,6 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
                 </div>
               )}
 
-              {panel.flashState?.available && fieldGroups.size === 0 && (
-                <div className="rounded-xl border border-[var(--color-bg-tertiary)] p-4 text-sm text-[var(--color-text-secondary)]">
-                  No visible menuconfig options are available for the current selection.
-                </div>
-              )}
-
               {previewPending && (
                 <p className="flex items-center gap-1.5 text-[11px] text-[var(--color-text-secondary)]">
                   <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--color-accent)]" />
@@ -1817,80 +1543,12 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
                 </p>
               )}
 
-              {Array.from(fieldGroups.entries()).map(([groupName, groupFields]) => (
-                <section key={groupName} className="overflow-hidden rounded-xl border border-[var(--color-bg-tertiary)]">
-                  <div className="border-b border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)]/70 px-4 py-3">
-                    <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">{groupName}</h3>
-                  </div>
-                  <div className="divide-y divide-[var(--color-bg-tertiary)]">
-                    {groupFields.map((field) => (
-                      <div key={field.id} className="space-y-2 px-4 py-3">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <p className="text-sm font-medium text-[var(--color-text-primary)]">{field.prompt}</p>
-                              <HelpPopover text={field.help} lazyFetch={() => fetchFieldHelp(activeTarget, field.id)} />
-                            </div>
-                            {field.symbol && (
-                              <p className="mt-1 text-[10px] font-mono text-[var(--color-text-secondary)]">{field.symbol}</p>
-                            )}
-                          </div>
-
-                          {field.kind === 'bool' ? (
-                            <label className="inline-flex shrink-0 cursor-pointer items-center gap-2 text-xs text-[var(--color-text-secondary)]">
-                              <input
-                                type="checkbox"
-                                checked={field.value === 'y'}
-                                onChange={(event) => handleFieldChange(activeTarget, field.id, event.target.checked ? 'y' : 'n', true)}
-                                className="rounded"
-                              />
-                              {field.value === 'y' ? 'Enabled' : 'Disabled'}
-                            </label>
-                          ) : field.kind === 'choice' ? (
-                            <select
-                              value={field.value}
-                              onChange={(event) => handleFieldChange(activeTarget, field.id, event.target.value, true)}
-                              className="w-64 shrink-0 rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-2 py-1.5 text-xs text-[var(--color-text-primary)]"
-                            >
-                              <option value="">Select an option</option>
-                              {(field.options || []).map((option) => (
-                                <option key={option.symbol} value={option.symbol}>
-                                  {option.prompt}
-                                </option>
-                              ))}
-                            </select>
-                          ) : field.kind === 'tristate' ? (
-                            <select
-                              value={field.value}
-                              onChange={(event) => handleFieldChange(activeTarget, field.id, event.target.value, true)}
-                              className="w-28 shrink-0 rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-2 py-1.5 text-xs text-[var(--color-text-primary)]"
-                            >
-                              {(field.assignable.length > 0 ? field.assignable : ['n', 'm', 'y']).map((value) => (
-                                <option key={value} value={value}>
-                                  {value}
-                                </option>
-                              ))}
-                            </select>
-                          ) : (
-                            <input
-                              type="text"
-                              value={field.value}
-                              onChange={(event) => handleFieldChange(activeTarget, field.id, event.target.value, false)}
-                              onBlur={() => handleFieldBlur(activeTarget)}
-                              onKeyDown={(event) => {
-                                if (event.key === 'Enter') {
-                                  event.currentTarget.blur();
-                                }
-                              }}
-                              className="w-64 shrink-0 rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-2 py-1.5 text-xs font-mono text-[var(--color-text-primary)]"
-                            />
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              ))}
+              <FlashFieldEditor
+                fields={panel.fields}
+                onFieldChange={(fieldId, value, previewImmediately) => handleFieldChange(activeTarget, fieldId, value, previewImmediately)}
+                onFieldBlur={() => handleFieldBlur(activeTarget)}
+                fetchFieldHelp={(fieldId) => fetchFieldHelp(activeTarget, fieldId)}
+              />
             </div>
           </div>
 
