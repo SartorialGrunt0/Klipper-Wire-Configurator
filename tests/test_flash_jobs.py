@@ -415,6 +415,124 @@ def test_marker_failure_without_new_bootloader_id_adds_no_hint(tmp_path, monkeyp
     assert 'ROM bootloader' not in runner.status(job_id)['raw_result']['log']
 
 
+def test_landing_hint_diffs_against_preexisting_bootloader_ids(tmp_path, monkeypatch):
+    # C-L2: a board ALREADY in its ROM bootloader before the job is not
+    # evidence the job put it there — the hint must diff the post-failure
+    # probe against the preexisting set, not just probe once.
+    import services.flash_jobs as flash_jobs_module
+
+    scans = [{'0483:df11'}, {'0483:df11'}]
+    monkeypatch.setattr(flash_jobs_module, '_bootloader_flash_device_ids',
+                        lambda: scans.pop(0) if scans else set())
+
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    command = _py(['print("Device is not Katapult, exiting...")'])
+
+    job_id = runner.start('klipper', 'flash', [command], str(tmp_path),
+                          success_markers=_markers_for(command))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    assert 'ROM bootloader' not in runner.status(job_id)['raw_result']['log']
+
+
+def test_nonzero_exit_after_upload_appends_dfu_landing_hint(tmp_path, monkeypatch):
+    # A-G3: an upload that dies NON-ZERO (not a timeout, not a missing
+    # marker) can still land the board in its ROM bootloader — the recovery
+    # hint the timeout/marker-failure paths give must also fire here.
+    import services.flash_jobs as flash_jobs_module
+
+    scans = [set(), {'0483:df11'}]
+    monkeypatch.setattr(flash_jobs_module, '_bootloader_flash_device_ids',
+                        lambda: scans.pop(0) if scans else set())
+
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    command = _py(['raise SystemExit(1)'])
+
+    job_id = runner.start('klipper', 'flash', [command], str(tmp_path),
+                          success_markers=_markers_for(command))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    status = runner.status(job_id)
+    log = status['raw_result']['log']
+    assert status['raw_result']['success'] is False
+    assert 'failed with exit code 1' in (status['raw_result']['error'] or '')
+    assert 'ROM bootloader' in log
+    assert '0483:df11' in log
+
+
+def test_cleanup_children_do_not_inherit_srctree(monkeypatch, tmp_path):
+    # B-G1: cleanup (`systemctl start klipper`) spawns in the same request
+    # window as the flash itself — the ambient srctree parse scratch must
+    # not leak to it either.
+    import subprocess as _sp
+    import services.flash_jobs as flash_jobs_module
+
+    monkeypatch.setenv('srctree', str(tmp_path / 'poisoned-checkout'))
+    captured_envs = []
+    real_run = _sp.run
+
+    def fake_run(cmd, **kwargs):
+        captured_envs.append(kwargs.get('env'))
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setattr(flash_jobs_module.subprocess, 'run', fake_run)
+    script = "import os; print('SRCTREE=' + repr(os.environ.get('srctree')))"
+
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    job_id = runner.start('klipper', 'build', [_py([script])], str(tmp_path),
+                          cleanup_commands=[_py([script])])
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    log = runner.status(job_id)['raw_result']['log']
+    assert log.count('SRCTREE=None') == 2  # main child AND cleanup child
+    assert captured_envs, 'cleanup never went through subprocess.run'
+    for env in captured_envs:
+        assert env is not None and 'srctree' not in env
+
+
+def test_status_never_reports_finished_without_result(tmp_path, monkeypatch):
+    # D-L1 (pre-existing on main, surfaced by PR #55 gating): _finish used to
+    # clear running BEFORE publishing raw_result, with the log-file read in
+    # between — a status() observer polling in that window saw a finished job
+    # with raw_result None. The publish is now one critical section; this
+    # test stretches the old window with a slow log read and asserts the
+    # invariant holds for every observation.
+    import pathlib
+    import time as _time
+
+    real_read_text = pathlib.Path.read_text
+
+    def slow_read_text(self, *args, **kwargs):
+        _time.sleep(0.4)  # the old window: this used to run after running=False
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, 'read_text', slow_read_text)
+
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    # The command's own delay guarantees the patch lands before _finish reads.
+    command = _py(['import time; time.sleep(0.3); print("Write complete: 128 pages")'])
+    job_id = runner.start('klipper', 'flash', [command], str(tmp_path),
+                          success_markers=_markers_for(command))
+
+    violations = []
+    finished = False
+    deadline = _time.monotonic() + 6.0
+    while _time.monotonic() < deadline:
+        status = runner.status(job_id)
+        if not status['running']:
+            if status['raw_result'] is None:
+                violations.append(status)
+            finished = True
+            break
+        _time.sleep(0.005)
+
+    assert finished, 'job did not finish in time'
+    assert not violations, f'status reported a finished job with raw_result=None: {violations}'
+    result = runner.status(job_id)['raw_result']
+    assert result['success'] is True
+    assert 'Write complete' in result['log']
+
+
 def test_cancel_during_upload_adds_bootloader_recovery_hint(tmp_path):
     runner = FlashJobRunner(log_dir=tmp_path / 'logs')
     command = _py(['import time; print("uploading", flush=True); time.sleep(30)'])

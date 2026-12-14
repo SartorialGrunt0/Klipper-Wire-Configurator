@@ -17,7 +17,13 @@ from typing import Any, TypedDict
 from urllib.parse import quote, unquote
 
 # Regex for extracting CAN bus UUIDs from canbus_query.py output
-_CANBUS_UUID_RE = re.compile(r"canbus_uuid=([0-9a-fA-F]+)")
+# canbus_query.py prints "Found canbus_uuid=XXXXXXXXXXXX, Application: Klipper".
+# The Application field is OPTIONAL (older klipper trees omit it): capture it
+# when present so callers can classify the responder; absent/blank stays None
+# — never a default claim (PR #55 A-L1).
+_CANBUS_UUID_RE = re.compile(
+    r"canbus_uuid=([0-9a-fA-F]+)(?:,\s*Application:\s*([^,\r\n]+))?"
+)
 _KLIPPY_SECTION_RE = re.compile(r"section ['\"]?([^'\"]+)['\"]?", re.IGNORECASE)
 _KLIPPY_OPTION_RE = re.compile(r"option ['\"]?([^'\"]+)['\"]?", re.IGNORECASE)
 
@@ -145,9 +151,12 @@ def query_canbus_uuids(interface: str = "can0") -> dict:
     """Query CAN bus for device UUIDs using Klipper's canbus_query.py.
 
     First checks if the CAN interface exists and is up, then runs the query script.
-    Returns a dict with 'uuids' list and optional 'error' message.
+    Returns a dict with 'uuids' list, an 'applications' map (lowercased
+    uuid -> the OBSERVED Application field canbus_query.py printed beside it,
+    or None when absent/blank — never a default claim, PR #55 A-L1), and an
+    optional 'error' message.
     """
-    result: dict = {"uuids": [], "interface": interface, "error": None}
+    result: dict = {"uuids": [], "applications": {}, "interface": interface, "error": None}
 
     # Check if interface exists using ip command
     try:
@@ -201,11 +210,14 @@ def query_canbus_uuids(interface: str = "can0") -> dict:
             [str(python_path), str(script_path), interface],
             capture_output=True, text=True, timeout=10,
         )
-        # Parse output for UUIDs — format: "Found canbus_uuid=XXXXXXXXXXXX, Application: Klipper"
+        # Parse output for UUIDs — format: "Found canbus_uuid=XXXXXXXXXXXX, Application: Klipper".
+        # The Application field is optional: record it per-uuid when present
+        # (None otherwise) so callers can classify the responder honestly.
         for line in query.stdout.splitlines():
             match = _CANBUS_UUID_RE.search(line)
             if match:
                 result["uuids"].append(match.group(1))
+                result["applications"][match.group(1).lower()] = (match.group(2) or "").strip() or None
         if query.returncode != 0 and not result["uuids"]:
             stderr_msg = query.stderr.strip()
             if stderr_msg:
@@ -875,8 +887,12 @@ def _query_moonraker_print_status(timeout: float = 2.0) -> dict[str, Any]:
       Moonraker ANSWERED and the state is unreadable, which is never a
       fake not-printing (PR #48).
     - Unreachable BY NETWORK (no Moonraker at all — standalone installs)
-      → today's not-printing fallback stays; it is the honest answer
-      there. (SECURITY.md keeps the same distinction — PR #48 C-04.)
+      → the not-printing FALLBACK stays at THIS layer (is_printing False,
+      print_state None): a missing Moonraker is never faked as printing.
+      Downstream, the flash guard classifies print_state None as
+      'unreadable' — an explicit Proceed/Cancel confirmation, never a
+      silent proceed (PR #55 F2). SECURITY.md "Print state honesty"
+      describes both layers.
     """
     fallback = {
         "is_printing": False,

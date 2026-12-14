@@ -98,6 +98,40 @@ def test_flash_state_route_includes_print_guard(monkeypatch, tmp_path):
     assert response.json()['print_guard'] == 'unreadable'
 
 
+def test_legacy_firmware_flash_route_forwards_and_maps_keys(monkeypatch, tmp_path):
+    # B-G3: the legacy sync /firmware/flash route is still live and shares
+    # the plan/execute service layer — pin its wiring (argument forwarding +
+    # the checkout_path->klipper_path legacy key mapping) so a refactor of
+    # the native routes can't silently drop or reshape it.
+    import services.klipper_firmware as klipper_firmware_module
+
+    captured = {}
+
+    def fake_flash_target(target, checkout_path=None, flash_device=None, flash_method=None):
+        captured.update(target=target, checkout_path=checkout_path,
+                        flash_device=flash_device, flash_method=flash_method)
+        return {
+            'success': True, 'error': None, 'log': 'ok', 'returncode': 0,
+            'checkout_path': str(tmp_path),
+            'flash_device': flash_device or '', 'flash_method': flash_method or '',
+        }
+
+    monkeypatch.setattr(klipper_firmware_module, 'flash_flash_target', fake_flash_target)
+
+    response = client.post('/api/native/firmware/flash', json={
+        'checkout_path': str(tmp_path),
+        'flash_device': '/dev/ttyACM0',
+        'flash_method': 'make_flash',
+    })
+
+    assert response.status_code == 200
+    assert captured == {'target': 'klipper', 'checkout_path': str(tmp_path),
+                        'flash_device': '/dev/ttyACM0', 'flash_method': 'make_flash'}
+    body = response.json()
+    assert body['klipper_path'] == str(tmp_path)  # _legacy_result_keys mapping
+    assert body['success'] is True
+
+
 def test_blocking_subprocess_routes_are_sync():
     """Blocking subprocess/socket/file routes must run in the threadpool,
     not on the FastAPI event loop (a frozen loop stalls AI chat, config

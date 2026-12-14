@@ -5,6 +5,7 @@ import {
   PreviewEpoch,
   buildAssignments,
   buildPanelAssignments,
+  carryForwardPrintGuard,
   fieldRecord,
   flashMethodRecord,
   flashModeChip,
@@ -446,5 +447,31 @@ describe('flashPrintGuardNotice', () => {
     expect(flashPrintGuardNotice('printing')).toBe(false);
     expect(flashPrintGuardNotice(undefined)).toBe(false);
     expect(flashPrintGuardNotice(null)).toBe(false);
+  });
+});
+
+describe('carryForwardPrintGuard', () => {
+  const state = (printGuard?: 'ok' | 'printing' | 'unreadable'): NativeFlashState =>
+    ({ print_guard: printGuard } as unknown as NativeFlashState);
+
+  it('carries the last observed guard when the new payload lacks the key', () => {
+    // B-L1: preview/save payloads never carry print_guard (opt-in GET
+    // only); dropping it would silently turn Proceed/Cancel back into a
+    // plain Flash button for the rest of the session.
+    expect(carryForwardPrintGuard(state('unreadable'), state()).print_guard).toBe('unreadable');
+    expect(carryForwardPrintGuard(state('printing'), state()).print_guard).toBe('printing');
+  });
+
+  it('a payload that DOES carry the key always wins', () => {
+    expect(carryForwardPrintGuard(state('unreadable'), state('ok')).print_guard).toBe('ok');
+    expect(carryForwardPrintGuard(state('printing'), state('unreadable')).print_guard).toBe('unreadable');
+  });
+
+  it('stays absent when there is nothing to carry', () => {
+    expect(carryForwardPrintGuard(null, state()).print_guard).toBeUndefined();
+    expect(carryForwardPrintGuard(undefined, state()).print_guard).toBeUndefined();
+    expect(carryForwardPrintGuard(state('ok'), state()).print_guard).toBe('ok');
+    const noKey = {} as NativeFlashState;
+    expect('print_guard' in carryForwardPrintGuard(null, noKey)).toBe(false);
   });
 });

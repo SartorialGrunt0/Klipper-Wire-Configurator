@@ -644,18 +644,22 @@ info "Updating package lists..."
 sudo apt-get update
 
 info "Installing system dependencies..."
-# python3-serial: KWC spawns flashtool.py with the SYSTEM python3, and
-# Klipper's USB-serial `make flash` (flash_usb.py) runs under it too —
-# klippy-env's pyserial does not cover either (proven live on a kiauh
-# production host, 2026-12-13).
 sudo apt-get install -y -qq \
     python3 \
     python3-venv \
     python3-pip \
-    python3-serial \
     git \
     curl \
     ca-certificates
+
+# python3-serial: KWC spawns flashtool.py with the SYSTEM python3, and
+# Klipper's USB-serial `make flash` (flash_usb.py) runs under it too —
+# klippy-env's pyserial does not cover either (proven live on a kiauh
+# production host, 2026-12-13). Warn-never-fatal: a missing pyserial
+# breaks only the flash path, it must not abort the whole install.
+if ! sudo apt-get install -y -qq python3-serial; then
+    warn "python3-serial could not be installed — USB-serial flashing may fail until it is."
+fi
 ok "System dependencies installed."
 
 # --- Install Node.js if not present or too old ---

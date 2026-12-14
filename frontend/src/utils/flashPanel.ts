@@ -335,6 +335,24 @@ export function flashPrintGuardNotice(
 }
 
 /**
+ * B-L1 (PR #55 round 2): the flash-state GET is the only payload that
+ * carries print_guard (opt-in — preview/save never pay a Moonraker round
+ * trip). A later preview/save payload must not silently DROP the guard and
+ * turn the dialog's Proceed/Cancel confirmation back into a plain Flash
+ * button: carry the last observed value forward when the new payload lacks
+ * the key. A payload that DOES carry the key always wins (fresh truth).
+ */
+export function carryForwardPrintGuard(
+  previous: NativeFlashState | null | undefined,
+  result: NativeFlashState,
+): NativeFlashState {
+  if (result.print_guard !== undefined || previous?.print_guard === undefined) {
+    return result;
+  }
+  return { ...result, print_guard: previous.print_guard };
+}
+
+/**
  * Orders preview responses against mutations (save/build/flash/checkout
  * changes). A preview captures the current epoch when it starts; if any
  * mutation lands before the response arrives, the epoch is bumped and the

@@ -135,6 +135,13 @@ _RP2_BOOT_HINT_RE = re.compile(r"\brp2\s+boot\b", re.IGNORECASE)
 _STM32_DFU_HINT_RE = re.compile(r"\bstm device in dfu mode\b", re.IGNORECASE)
 _USB_ID_RE = re.compile(r"^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$")
 _CAN_UUID_RE = re.compile(r"^(?:(?P<interface>[A-Za-z0-9_-]+):)?(?P<uuid>[0-9a-fA-F]{12})$")
+# A-S1: Klipper's Makefile expands FLASH_DEVICE through make's variable
+# machinery — $(shell ...) in the value runs AT EXPANSION TIME and the
+# recipe line runs through /bin/sh at execution — so a request-supplied
+# device string must never carry shell/make metacharacters. Legitimate
+# values (serial by-id/by-path paths, VID:PID, `first`/`second`, CAN
+# `iface:uuid`) all fit this conservative set.
+_MAKE_FLASH_DEVICE_ALLOWED_RE = re.compile(r"^[A-Za-z0-9._/:=+@-]+$")
 _KATAPULT_QUERY_UUID_RE = re.compile(
     r"Detected UUID:\s*([0-9a-fA-F]{12})(?:,\s*Application:\s*([^,]+))?",
     re.IGNORECASE,
@@ -705,6 +712,25 @@ def _is_usb_id(value: str) -> bool:
     return _USB_ID_RE.fullmatch(value.strip()) is not None
 
 
+def _flash_device_unsafe_error(device: str) -> str | None:
+    """Error when a flash device string is unsafe to interpolate into a
+    make command line (``FLASH_DEVICE=...``), else None.
+
+    A-S1 (PR #55 round 2): the make_flash method and the dfu-util resolve
+    preview both put the request-supplied device into a make invocation,
+    and Klipper's Makefile expands it through make's variable machinery
+    (``$(shell ...)`` runs at expansion time) and the recipe shell. Every
+    legitimate device shape fits _MAKE_FLASH_DEVICE_ALLOWED_RE; anything
+    else is rejected before any method builds a command from it.
+    """
+    if not device or _MAKE_FLASH_DEVICE_ALLOWED_RE.fullmatch(device.strip()):
+        return None
+    return (
+        "The flash device name contains characters that cannot be passed "
+        "to make safely — allowed: letters, digits, and . _ / : - + = @."
+    )
+
+
 def _serial_device_mode(device_value: str) -> str | None:
     """Classify a serial device by the USB manufacturer in its by-id name.
 
@@ -911,6 +937,10 @@ def _run_optional_text_command(command: list[str], timeout: int = 5) -> str:
             text=True,
             timeout=timeout,
             check=False,
+            # B-G1: scan legs (lsusb, dfu-util -l, flashtool -q, canbus_query)
+            # can spawn while a Kconfig parse holds `srctree` in os.environ
+            # process-wide — same Trident window the build/flash spawns close.
+            env=_hermetic_subprocess_env(),
         )
     except (FileNotFoundError, OSError, subprocess.SubprocessError):
         return ""
@@ -1057,7 +1087,9 @@ def _katapult_can_flash_device_candidates(script_path: Path, interface: str = "c
         _append_flash_device_candidate(
             candidates,
             seen_values,
-            uuid,
+            # A-L2: carry a non-default interface in the VALUE so the plan
+            # flashes the configured bus, not a can0 default.
+            _can_candidate_value(interface, uuid),
             label,
             transport="can_uuid",
             interface=interface,
@@ -1070,6 +1102,21 @@ def _katapult_can_flash_device_candidates(script_path: Path, interface: str = "c
 _CAN_CONFIG_UUID_RE = re.compile(r"[0-9a-f]{12}")
 
 
+def _can_candidate_value(interface: str, uuid: str) -> str:
+    """Device value for a CAN candidate: bare uuid on the default bus,
+    ``<interface>:<uuid>`` elsewhere.
+
+    A-L2 (PR #55 round 2): the configured canbus_interface must reach the
+    PLAN — _parse_can_flash_device derives the flashtool ``-i`` argument
+    from the device string alone, so a bare uuid on can1 would silently
+    flash can0. Both the backend regex (_CAN_UUID_RE) and the frontend
+    (CAN_UUID_PATTERN) already accept the optional prefix.
+    """
+    if interface and interface != "can0":
+        return f"{interface}:{uuid}"
+    return uuid
+
+
 def _config_can_uuid_candidates(config_dir: str | Path | None = None) -> list[dict[str, Any]]:
     """CAN UUIDs from the Klipper config files on disk.
 
@@ -1079,6 +1126,11 @@ def _config_can_uuid_candidates(config_dir: str | Path | None = None) -> list[di
     so while a klippy owns the bus, the config it loaded IS the live list of
     assigned nodes. Zero bus traffic, zero risk; the only staleness is an
     edit made since klipper's last start.
+
+    Flat *.cfg glob by design (B-G4): a [mcu] section inside an INCLUDED
+    file is not enumerated — the include-closure walk lives in
+    load_native_project. A missed node degrades to manual UUID entry,
+    never to a wrong flash.
     """
     if config_dir is None:
         config_dir = str(load_settings().get("config_path") or "").strip() or get_default_config_path()
@@ -1106,13 +1158,18 @@ def _config_can_uuid_candidates(config_dir: str | Path | None = None) -> list[di
                     interface = str(param.value or "").strip()
             if not _CAN_CONFIG_UUID_RE.fullmatch(uuid) or uuid == "0" * 12:
                 continue
+            iface = interface or "can0"
             candidates.append({
-                "value": uuid,
-                "label": f"CAN UUID: {uuid} ({interface or 'can0'}, Klipper (config))",
+                "value": _can_candidate_value(iface, uuid),
+                "label": f"CAN UUID: {uuid} ({iface}, Klipper (config))",
                 "transport": "can_uuid",
-                "interface": interface or "can0",
+                "interface": iface,
                 "preferred_flash_method": _FLASH_METHOD_FLASHTOOL,
-                "mode": "app",
+                # No mode key: a config line is an INFERENCE, not an
+                # observation — the mode chip must only ever assert observed
+                # state (PR #55 #10). The label carries "Klipper (config)",
+                # and the frontend's Katapult notice still fires (it
+                # triggers on mode !== 'bootloader').
             })
     return candidates
 
@@ -1122,25 +1179,33 @@ def _safe_can_device_candidates(interface: str = "can0") -> list[dict[str, Any]]
     (an observation beats an inference, so probe entries dedupe ahead of
     config entries), then the config-derived assigned UUIDs.
 
-    Responders to the unassigned query are, by definition, boards NO klippy
-    owns — bootloaders or unbound firmware — which is why 'bootloader' is an
-    honest mode for them. The existing query_canbus_uuids service drops the
-    Application field; it is not needed for that claim.
+    A-L1 (PR #55 round 2): responders to the unassigned query are boards NO
+    klippy owns, but that set is NOT "bootloaders only" — plain Klipper CAN
+    firmware that is currently unbound answers the same query (canbus_query
+    .py prints Application: Klipper for it). The mode therefore comes from
+    the OBSERVED Application field (Klipper -> app, Katapult -> bootloader);
+    CanBoot/Unknown/absent OMITS the key — never a default claim, which
+    would suppress the frontend's Katapult notice.
     """
     candidates: list[dict[str, Any]] = []
     query = query_canbus_uuids(interface)
+    applications = query.get("applications") or {}
     for raw_uuid in query.get("uuids", []):
         uuid = str(raw_uuid).strip().lower()
         if not _CAN_CONFIG_UUID_RE.fullmatch(uuid):
             continue
-        candidates.append({
-            "value": uuid,
-            "label": f"CAN UUID: {uuid} ({interface}, Unassigned)",
+        application = applications.get(uuid)
+        candidate: dict[str, Any] = {
+            "value": _can_candidate_value(interface, uuid),
+            "label": f"CAN UUID: {uuid} ({interface}, {application or 'Unassigned'})",
             "transport": "can_uuid",
             "interface": interface,
             "preferred_flash_method": _FLASH_METHOD_FLASHTOOL,
-            "mode": "bootloader",
-        })
+        }
+        mode = _can_application_mode(application)
+        if mode is not None:
+            candidate["mode"] = mode
+        candidates.append(candidate)
     candidates.extend(_config_can_uuid_candidates())
     return candidates
 
@@ -2263,6 +2328,20 @@ def plan_flash_flash_job(
         ))
 
     resolved_device = (flash_device or "").strip() or method_state.get("default_device", "") or state.get("default_flash_device", "")
+    # A-S1: resolved_device reaches `make ... FLASH_DEVICE=<device>` (and the
+    # dfu-util resolve preview) — reject shell/make metacharacters before ANY
+    # method builds a command from it.
+    device_error = _flash_device_unsafe_error(resolved_device)
+    if device_error is not None:
+        return immediate(_command_result(
+            normalized_target,
+            False,
+            device_error,
+            "",
+            resolved_path,
+            flash_device,
+            resolved_method,
+        ))
     if method_state["device_required"] and not resolved_device:
         return immediate(_command_result(
             normalized_target,

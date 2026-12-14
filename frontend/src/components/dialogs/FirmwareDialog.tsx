@@ -21,6 +21,7 @@ import {
   applyFieldValue,
   buildAssignments,
   buildPanelAssignments,
+  carryForwardPrintGuard,
   cloneField,
   cloneFields,
   fieldAssignments,
@@ -167,7 +168,9 @@ function createLoadedPanel(
     flashMethod,
     flashDevice: resolveFlashDevice(previous, result, flashMethod, true),
     stickyAssignments: [],
-    flashState: result,
+    // B-L1: keep the last observed print guard — save payloads never carry
+    // it, and dropping it would silently remove the Proceed confirmation.
+    flashState: carryForwardPrintGuard(previous.flashState, result),
     fields,
     knownFields: fieldRecord(fields),
     assignmentValues: fieldAssignments(fields),
@@ -182,7 +185,7 @@ function mergePreviewPanel(previous: FlashPanelState, result: NativeFlashState):
       ...previous,
       status: 'idle',
       loaded: true,
-      flashState: result,
+      flashState: carryForwardPrintGuard(previous.flashState, result),
       checkoutPath: result.checkout_path || previous.checkoutPath,
       message: result.error || `${result.display_name} is not available on this SBC.`,
       messageTone: 'error',
@@ -204,7 +207,7 @@ function mergePreviewPanel(previous: FlashPanelState, result: NativeFlashState):
     checkoutPath: result.checkout_path || previous.checkoutPath,
     flashMethod: resolveFlashMethod(previous, result, false),
     flashDevice: resolveFlashDevice(previous, result, resolveFlashMethod(previous, result, false), false),
-    flashState: result,
+    flashState: carryForwardPrintGuard(previous.flashState, result),
     fields,
     knownFields: nextKnownFields,
     assignmentValues: nextAssignments,
@@ -2219,7 +2222,7 @@ export default function FirmwareDialog({ onClose, motion }: FirmwareDialogProps)
               {flashConfirmView.printGuardNotice && (
                 <div className="rounded-xl border border-[var(--color-warning)]/40 bg-[var(--color-warning)]/10 p-3">
                   <p className="text-xs font-medium text-[var(--color-warning-text)]">
-                    The printers active state could not be read. Ensure the printer is not actively printing.
+                    The printer&apos;s active state could not be read. Ensure the printer is not actively printing.
                   </p>
                 </div>
               )}

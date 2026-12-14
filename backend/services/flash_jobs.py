@@ -307,6 +307,12 @@ class FlashJobRunner:
                             self._append(job, _BOOTLOADER_MAY_BE_LEFT_HINT)
                             if _has_preceding_entry_command(job.commands, index):
                                 self._append(job, _DTR_AUTO_RESET_HINT)
+                            # A-G3: a failed upload can still land the board
+                            # in its ROM bootloader — the same recovery hint
+                            # the timeout and marker-failure paths give.
+                            hint = self._bootloader_landing_hint(preexisting_bootloader_ids)
+                            if hint is not None:
+                                self._append(job, hint)
                         break
                 # Exit 0 is not proof of a flash: flashtool exits 0 when the
                 # board lands in the WRONG bootloader. Require the marker.
@@ -345,6 +351,9 @@ class FlashJobRunner:
                     text=True,
                     timeout=60,
                     check=False,
+                    # B-G1: cleanup spawns in the same request window as the
+                    # flash — never hand it the ambient srctree parse scratch.
+                    env=_hermetic_subprocess_env(),
                 )
             except FileNotFoundError:
                 self._append(job, f"Cleanup command not found: {command[0]}")
@@ -398,9 +407,13 @@ class FlashJobRunner:
             handle.write(line + "\n")
 
     def _finish(self, job: FlashJob, success: bool, error: str | None) -> None:
-        with job.lock:
-            job.running = False
-            job.finished_at = time.monotonic()
+        # Publish raw_result and clear running in ONE critical section, with
+        # the log read outside it: an observer (the frontend polls status())
+        # must never see running=False while raw_result is still None. The
+        # old order cleared running first and read the log file BETWEEN the
+        # two flag updates — a polling client could read a finished job as
+        # result-less (D-L1, pre-existing on main, surfaced by PR #55
+        # gating under combined load).
         log = job.log_path.read_text(encoding="utf-8") if job.log_path.exists() else ""
         with job.lock:
             job.raw_result = {
@@ -409,6 +422,8 @@ class FlashJobRunner:
                 "log": log,
                 "returncode": job.returncode,
             }
+            job.running = False
+            job.finished_at = time.monotonic()
         logger.info(
             "flash job %s (%s %s) finished: success=%s elapsed=%.1fs",
             job.job_id,
