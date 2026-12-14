@@ -2063,6 +2063,87 @@ def _resolve_dfu_util_flash_command(
     return _try_dfu_util_fallback(checkout_path, flash_device, artifact_path, log)
 
 
+# ── Wizard step derivation (guided flash wizard, Phase 2) ─────
+#
+# The checklist is DERIVED from the commands the planners already emit —
+# one source of truth, zero new command semantics. A row appears ONLY if
+# a matching command exists (klipper_running excepted: command_count 0,
+# resolved by the runner's post-cleanup probe). First matching pattern
+# wins, so stop/build/entry/upload rows stay disjoint; unknown shapes
+# default INTO flashing_board so a command is never dropped. CLEANUP LAW:
+# cleanup commands are labeled starting_klipper EXPLICITLY here and are
+# never routed through the matcher (a start-shaped systemctl command
+# falls to the default bucket there and renders a phantom "Flashing
+# board" row).
+
+_WIZARD_STEP_LABELS = {
+    "stopping_klipper": "Stopping Klipper",
+    "building_firmware": "Building firmware",
+    "entering_bootloader": "Entering bootloader",
+    "flashing_board": "Flashing board",
+    "starting_klipper": "Starting Klipper",
+    "klipper_running": "Klipper running",
+}
+
+
+def _wizard_step_for_command(command: list[str]) -> str:
+    """First matching pattern wins (order matters); never raises."""
+    parts = [str(token) for token in command]
+    if not parts:
+        return "flashing_board"
+    if len(parts) > 1 and _is_klipper_stop_command(parts):
+        # _is_klipper_stop_command already requires "stop"; the explicit
+        # branch keeps the intent readable if the classifier ever widens.
+        return "stopping_klipper" if "stop" in parts else "starting_klipper"
+    if parts[0] == "make" or Path(str(parts[0])).name == "make":
+        # `make flash` compiles INSIDE the recipe (no separate -j row) —
+        # the frontend sublabels that row "Building & flashing".
+        return "flashing_board" if "flash" in parts[1:2] else "building_firmware"
+    if len(parts) > 1 and any(Path(str(token)).name == "flashtool.py" for token in parts):
+        # -f uploads (CAN uploads fold entry into the SAME call — no
+        # bootloader row); a bare -r entry command gets its own row.
+        return "flashing_board" if "-f" in parts else "entering_bootloader"
+    if Path(str(parts[0])).name == "dfu-util":
+        return "flashing_board"
+    return "flashing_board"
+
+
+def derive_flash_steps(commands: list[list[str]], cleanup_commands: list[list[str]]) -> list[dict]:
+    """Ordered wizard rows [{id, label, command_count}] for a job plan.
+
+    Rows appear in order of first command claim; commands claiming the
+    same step merge into one row. Cleanup maps to starting_klipper, and
+    the klipper_running row rides the post-cleanup probe (command_count
+    0) — it exists exactly when there is a Klipper start to confirm.
+    """
+    rows: dict[str, dict] = {}
+    order: list[str] = []
+    for command in commands:
+        step_id = _wizard_step_for_command(command)
+        row = rows.get(step_id)
+        if row is None:
+            row = rows[step_id] = {
+                "id": step_id,
+                "label": _WIZARD_STEP_LABELS[step_id],
+                "command_count": 0,
+            }
+            order.append(step_id)
+        row["command_count"] += 1
+    steps = [rows[step_id] for step_id in order]
+    if cleanup_commands:
+        steps.append({
+            "id": "starting_klipper",
+            "label": _WIZARD_STEP_LABELS["starting_klipper"],
+            "command_count": len(cleanup_commands),
+        })
+        steps.append({
+            "id": "klipper_running",
+            "label": _WIZARD_STEP_LABELS["klipper_running"],
+            "command_count": 0,
+        })
+    return steps
+
+
 def _plan_success_markers(commands: list[list[str]]) -> dict[str, list[str]]:
     """Attach positive success markers to flashtool UPLOAD commands.
 

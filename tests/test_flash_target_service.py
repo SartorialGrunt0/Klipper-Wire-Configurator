@@ -20,6 +20,7 @@ from services.flash_targets import (  # noqa: E402
     _serial_device_mode,
     _truncate_help,
     delete_flash_target_artifact,
+    derive_flash_steps,
     get_flash_field_help,
     get_flash_target_state,
     flash_flash_target,
@@ -2139,3 +2140,106 @@ def test_normalize_flash_device_key_passes_non_can_values_through():
     assert normalize_flash_device_key('   ') == ''
     # A 12-hex value with a non-word interface prefix is NOT a CAN candidate.
     assert normalize_flash_device_key('/dev:aabbccddeeff') == '/dev:aabbccddeeff'
+
+
+# ── derive_flash_steps: wizard checklist rows from planner commands ──
+#
+# Step-mapping law: a row appears ONLY if a matching command exists
+# (klipper_running excepted — it rides the post-job probe, command_count
+# 0, resolved by the runner). Cleanup commands are labeled EXPLICITLY as
+# starting_klipper and NEVER routed through the matcher — routing
+# `systemctl start klipper` through the matcher falls to the default
+# bucket and renders a phantom "Flashing board" row (harness bug T-series
+# 2026-12-13). First matching pattern wins so stop/build/entry/upload
+# rows stay disjoint; unknown shapes default INTO flashing_board (never
+# drop a command).
+
+
+_STOP = ['sudo', 'systemctl', 'stop', 'klipper.service']
+_START = ['sudo', 'systemctl', 'start', 'klipper.service']
+_OLDDEF = ['make', 'olddefconfig']
+_MAKE_J = ['make', '-j8']
+_MAKE_FLASH = ['make', 'flash', 'NOSUDO=1', 'FLASH_DEVICE=/dev/serial/by-id/usb-xyz']
+_DFU = ['dfu-util', '-d', '0483:df11', '-R', '-a', '0', '-D', 'out/klipper.bin']
+_FT = '/home/pi/katapult/scripts/flashtool.py'
+_FT_ENTRY = ['python3', _FT, '-r', '-d', '/dev/ttyUSB0']
+_FT_UPLOAD_SERIAL = ['python3', _FT, '-d', '/dev/ttyUSB0', '-f', 'out/klipper.bin']
+_FT_UPLOAD_CAN = ['python3', _FT, '-i', 'can0', '-f', 'out/klipper.bin', '-u', 'aabbccddeeff']
+
+
+def _row_ids(steps):
+    return [row['id'] for row in steps]
+
+
+def test_derive_flash_steps_make_flash_serial_full_sequence():
+    steps = derive_flash_steps([_STOP, _OLDDEF, _MAKE_FLASH], [_START])
+
+    assert _row_ids(steps) == [
+        'stopping_klipper', 'building_firmware', 'flashing_board',
+        'starting_klipper', 'klipper_running',
+    ]
+    assert [row['command_count'] for row in steps] == [1, 1, 1, 1, 0]
+    # make_flash compiles INSIDE `make flash` — the build row is
+    # olddefconfig-only; the display sublabel law lives frontend-side.
+    assert all(row['label'] for row in steps)
+
+
+def test_derive_flash_steps_make_flash_rp2040_no_stop_no_klipper_rows():
+    steps = derive_flash_steps([_OLDDEF, ['make', 'flash', 'NOSUDO=1', 'FLASH_DEVICE=1234:abcd']], [])
+
+    assert _row_ids(steps) == ['building_firmware', 'flashing_board']
+    assert [row['command_count'] for row in steps] == [1, 1]
+
+
+def test_derive_flash_steps_dfu_util_merges_both_make_rows():
+    steps = derive_flash_steps([_OLDDEF, _MAKE_J, _DFU], [])
+
+    assert _row_ids(steps) == ['building_firmware', 'flashing_board']
+    assert [row['command_count'] for row in steps] == [2, 1]
+
+
+def test_derive_flash_steps_flashtool_serial_entry_gets_its_own_row():
+    steps = derive_flash_steps([_STOP, _OLDDEF, _MAKE_J, _FT_ENTRY, _FT_UPLOAD_SERIAL], [_START])
+
+    assert _row_ids(steps) == [
+        'stopping_klipper', 'building_firmware', 'entering_bootloader',
+        'flashing_board', 'starting_klipper', 'klipper_running',
+    ]
+    assert [row['command_count'] for row in steps] == [1, 2, 1, 1, 1, 0]
+
+
+def test_derive_flash_steps_flashtool_can_has_no_bootloader_row():
+    """The CAN upload carries -f (entry+upload in ONE flashtool call) —
+    it claims flashing_board, so NO fake entering_bootloader row appears."""
+    steps = derive_flash_steps([_STOP, _OLDDEF, _MAKE_J, _FT_UPLOAD_CAN], [_START])
+
+    assert _row_ids(steps) == [
+        'stopping_klipper', 'building_firmware', 'flashing_board',
+        'starting_klipper', 'klipper_running',
+    ]
+    assert 'entering_bootloader' not in _row_ids(steps)
+
+
+def test_derive_flash_steps_build_job_is_building_only():
+    steps = derive_flash_steps([_OLDDEF, _MAKE_J], [])
+
+    assert _row_ids(steps) == ['building_firmware']
+    assert steps[0]['command_count'] == 2
+
+
+def test_derive_flash_steps_cleanup_labels_starting_klipper_never_the_matcher():
+    """THE cleanup LAW: a cleanup list routed through the command matcher
+    would fall into the flashing_board default bucket (systemctl+start is
+    not a stop shape) — a phantom 'Flashing board' row after every flash."""
+    steps = derive_flash_steps([_OLDDEF], [_START])
+
+    assert _row_ids(steps) == ['building_firmware', 'starting_klipper', 'klipper_running']
+    assert 'flashing_board' not in _row_ids(steps)
+
+
+def test_derive_flash_steps_unknown_shapes_default_into_flashing_board():
+    # A single-token command must not IndexError and must not vanish.
+    steps = derive_flash_steps([['gdbserver'], ['python3', 'custom_wrapper.sh']], [])
+
+    assert _row_ids(steps) == ['flashing_board']
+    assert steps[0]['command_count'] == 2

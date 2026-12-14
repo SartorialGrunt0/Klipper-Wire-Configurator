@@ -710,3 +710,287 @@ def test_plan_warnings_appear_in_the_job_log(tmp_path):
     assert _wait_until(lambda: not runner.status(job_id)['running'])
     assert runner.status(job_id)['raw_result']['log'].startswith('WARNING: old flash tool')
 
+
+
+# ---------------------------------------------------------------------------
+# Guided flash wizard, Phase 2 — structured step rows on the runner.
+# The checklist derives from the planner's own commands; rows flip at the
+# SUCCESS-DECISION branches (dfu-exit-251 continue, marker check), never at
+# raw exit codes. Display-only rows (klipper_running) must never flip the
+# job result.
+# ---------------------------------------------------------------------------
+
+import pytest  # noqa: E402
+
+import services.flash_jobs as flash_jobs_module  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _stub_klipper_running_probe(monkeypatch):
+    """The post-cleanup klipper_running probe is display-only but touches
+    systemctl + Moonraker. Default-stub it UNKNOWN-fast (service inactive +
+    moonraker None -> immediate 'skipped', zero sleep) so the pre-existing
+    cleanup tests neither add probe latency nor hit a live Moonraker —
+    conftest carries NO network guard (pitfall 14). Probe-behaviour tests
+    below override these bindings explicitly."""
+    monkeypatch.setattr(flash_jobs_module, 'klipper_service_state', lambda: 'inactive')
+    monkeypatch.setattr(flash_jobs_module, '_query_moonraker_klippy_state', lambda *a, **k: None)
+
+
+def _step_states(status):
+    return {row['id']: row['state'] for row in status['steps']}
+
+
+def _wait_steps_idle(job_id, runner, timeout=10.0):
+    """Wait for the MAIN sequence to end (commands_done) — cleanup/probe
+    may still be running, which is exactly the cancel-law window."""
+    return _wait_until(
+        lambda: runner._jobs[job_id].commands_done if job_id in runner._jobs else False,
+        timeout=timeout,
+    )
+
+
+def test_steps_are_derived_and_all_done_after_a_successful_flash(tmp_path):
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    upload = _py(['print("Write complete: 2 pages")'])
+    cleanup = _py(['print("cleanup-ran")', 'systemctl', 'start', 'klipper'])
+
+    job_id = runner.start('klipper', 'flash', [_STOP_ARGS, upload], str(tmp_path),
+                          cleanup_commands=[cleanup], success_markers=_markers_for(upload))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    status = runner.status(job_id)
+    assert status['raw_result']['success'] is True
+    # status() exposes EXACTLY {id,label,state} per row (route contract).
+    assert all(set(row) == {'id', 'label', 'state'} for row in status['steps'])
+    states = _step_states(status)
+    assert states == {
+        'stopping_klipper': 'done',
+        'flashing_board': 'done',
+        'starting_klipper': 'done',
+        'klipper_running': 'skipped',   # probe stubbed UNKNOWN -> skipped, never failed
+    }
+    assert status['steps'][0]['label'] == 'Stopping Klipper'
+
+
+def test_step_row_is_running_while_its_command_executes(tmp_path):
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+
+    job_id = runner.start('klipper', 'flash',
+                          [_py(['import time; print("Write complete: 1 pages", flush=True); time.sleep(5)'])],
+                          str(tmp_path),
+                          success_markers={' '.join(['unused']): []})
+
+    # The row must show 'running' while the upload streams — this is what
+    # animates the checklist under the 1500 ms poll.
+    saw_running = _wait_until(lambda: any(
+        row['state'] == 'running' for row in runner.status(job_id)['steps']))
+    assert saw_running, 'step row never entered running state'
+    runner.cancel(job_id)
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+
+
+def test_dfu_util_tolerated_nonzero_exit_flips_step_done_not_failed(tmp_path):
+    """THE dfu branch point: exit 74 WITH the download marker is SUCCESS —
+    the row must be done, not failed (raw exit codes must not select this)."""
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    command = _fake_dfu_util_script(tmp_path, 'File downloaded successfully', 74)
+
+    job_id = runner.start('katapult', 'flash', [command], str(tmp_path))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    status = runner.status(job_id)
+    assert status['raw_result']['success'] is True
+    assert _step_states(status)['flashing_board'] == 'done'
+
+
+def test_exit_zero_without_marker_flips_step_failed_not_done(tmp_path):
+    """THE marker branch point: exit 0 WITHOUT the marker is FAILURE — a
+    green flashing_board row here would be the wizard's worst lie."""
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    command = _py(['print("Device is not Katapult, exiting...")'])
+
+    job_id = runner.start('klipper', 'flash', [command], str(tmp_path),
+                          success_markers=_markers_for(command))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    assert _step_states(runner.status(job_id))['flashing_board'] == 'failed'
+
+
+def test_remaining_steps_stay_pending_after_a_mid_sequence_failure(tmp_path):
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    # An executable shim NAMED 'make' taking olddefconfig — the classifier
+    # matches make by PATH BASENAME, so test shims claim the same rows the
+    # real ["make", …] planner commands claim.
+    build_shim = tmp_path / 'bin' / 'make'
+    build_shim.parent.mkdir(parents=True, exist_ok=True)
+    build_shim.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
+    build_shim.chmod(0o755)
+    failing = _fake_dfu_util_script(tmp_path, 'dfu-util: error: nope', 74)
+
+    job_id = runner.start('katapult', 'flash', [[str(build_shim), 'olddefconfig'], failing], str(tmp_path))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    states = _step_states(runner.status(job_id))
+    assert states['building_firmware'] == 'done'
+    assert states['flashing_board'] == 'failed'
+
+
+def test_cancel_mid_command_marks_the_row_cancelled(tmp_path):
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+
+    job_id = runner.start('klipper', 'flash', [_py([_SLEEP_SCRIPT.format(seconds=30)])], str(tmp_path))
+    assert _wait_until(lambda: runner.status(job_id)['running'] is True)
+
+    assert runner.cancel(job_id) is True
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    assert _step_states(runner.status(job_id))['flashing_board'] == 'cancelled'
+
+
+def test_cancel_returns_false_once_main_commands_are_done(tmp_path):
+    """THE cancel law: cleanup ALWAYS completes — cancelling it would lie.
+    Between main-sequence end and job finish, cancel() returns False
+    (route maps that to 409) while the cleanup/probe rows still advance."""
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    upload = _py(['print("Write complete: 1 pages")'])
+    cleanup = _py([_SLEEP_SCRIPT.format(seconds=4), 'systemctl', 'start', 'klipper'])
+
+    job_id = runner.start('klipper', 'flash', [upload], str(tmp_path),
+                          cleanup_commands=[cleanup], success_markers=_markers_for(upload))
+
+    assert _wait_steps_idle(job_id, runner), 'main sequence never ended'
+    assert runner.status(job_id)['running'] is True, 'job should still be in cleanup'
+    assert runner.cancel(job_id) is False, 'cancel during cleanup must refuse'
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    status = runner.status(job_id)
+    assert status['raw_result']['success'] is True  # the refused cancel changed nothing
+    assert _step_states(status)['starting_klipper'] == 'done'
+
+
+def test_active_job_reports_the_live_job_then_goes_idle(tmp_path):
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+
+    job_id = runner.start('klipper', 'flash', [_py([_SLEEP_SCRIPT.format(seconds=30)])], str(tmp_path))
+
+    # The wizard's reattach path: a client that lost the job id (reload,
+    # second tab) must be able to rediscover it through the target.
+    active = runner.active_job('klipper')
+    assert active == {'job_id': job_id, 'kind': 'flash', 'running': True}
+    assert runner.active_job('katapult') is None
+
+    runner.cancel(job_id)
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    assert runner.active_job('klipper') is None
+
+
+def test_cleanup_nonzero_exit_fails_only_the_starting_klipper_row(tmp_path):
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    upload = _py(['print("Write complete: 1 pages")'])
+    cleanup = _py(['raise SystemExit(3)', 'systemctl', 'start', 'klipper'])
+
+    job_id = runner.start('klipper', 'flash', [upload], str(tmp_path),
+                          cleanup_commands=[cleanup], success_markers=_markers_for(upload))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    status = runner.status(job_id)
+    assert status['raw_result']['success'] is True   # display-only law
+    states = _step_states(status)
+    assert states['flashing_board'] == 'done'
+    assert states['starting_klipper'] == 'failed'    # cleanup reflects cleanup
+    assert states['klipper_running'] == 'skipped'    # probe never claims attention here
+
+
+def test_klipper_running_probe_service_active_short_circuits_done(monkeypatch, tmp_path):
+    monkeypatch.setattr(flash_jobs_module, 'klipper_service_state', lambda: 'active')
+    calls = []
+    monkeypatch.setattr(flash_jobs_module, '_query_moonraker_klippy_state',
+                        lambda *a, **k: calls.append(1) or None)
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    cleanup = _py(['pass', 'systemctl', 'start', 'klipper'])
+
+    job_id = runner.start('klipper', 'flash', [_py(['print("hi")'])], str(tmp_path),
+                          cleanup_commands=[cleanup])
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    assert _step_states(runner.status(job_id))['klipper_running'] == 'done'
+    assert calls == [], 'Moonraker poll must not run when systemctl already says active'
+
+
+def test_klipper_running_probe_polls_until_ready(monkeypatch, tmp_path):
+    monkeypatch.setattr(flash_jobs_module, 'klipper_service_state', lambda: 'inactive')
+    states = ['startup', 'startup', 'ready']
+    monkeypatch.setattr(flash_jobs_module, '_query_moonraker_klippy_state',
+                        lambda *a, **k: states.pop(0) if states else 'ready')
+    monkeypatch.setattr(flash_jobs_module, '_KLIPPER_PROBE_INTERVAL_SECONDS', 0.01)
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    cleanup = _py(['pass', 'systemctl', 'start', 'klipper'])
+
+    job_id = runner.start('klipper', 'flash', [_py(['print("hi")'])], str(tmp_path),
+                          cleanup_commands=[cleanup])
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    assert _step_states(runner.status(job_id))['klipper_running'] == 'done'
+
+
+def test_klipper_running_probe_unknown_short_circuits_skipped(monkeypatch, tmp_path):
+    """No Moonraker -> UNKNOWN -> skipped IMMEDIATELY (never polls, never
+    'failed'): the row is display-only and an unreachable probe is not a
+    failure signal."""
+    monkeypatch.setattr(flash_jobs_module, 'klipper_service_state', lambda: '')
+    calls = []
+    monkeypatch.setattr(flash_jobs_module, '_query_moonraker_klippy_state',
+                        lambda *a, **k: calls.append(1) or None)
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    cleanup = _py(['pass', 'systemctl', 'start', 'klipper'])
+
+    job_id = runner.start('klipper', 'flash', [_py(['print("hi")'])], str(tmp_path),
+                          cleanup_commands=[cleanup])
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    assert _step_states(runner.status(job_id))['klipper_running'] == 'skipped'
+    assert len(calls) <= 1, 'UNKNOWN must short-circuit, not poll'
+
+
+def test_klipper_running_probe_deadline_is_attention_not_failed(monkeypatch, tmp_path):
+    """klippy stuck in startup for the whole window -> attention (amber),
+    NEVER failed — the flash itself succeeded."""
+    monkeypatch.setattr(flash_jobs_module, 'klipper_service_state', lambda: 'inactive')
+    monkeypatch.setattr(flash_jobs_module, '_query_moonraker_klippy_state', lambda *a, **k: 'startup')
+    monkeypatch.setattr(flash_jobs_module, '_KLIPPER_PROBE_TIMEOUT_SECONDS', 0.05)
+    monkeypatch.setattr(flash_jobs_module, '_KLIPPER_PROBE_INTERVAL_SECONDS', 0.01)
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    cleanup = _py(['pass', 'systemctl', 'start', 'klipper'])
+
+    job_id = runner.start('klipper', 'flash', [_py(['print("hi")'])], str(tmp_path),
+                          cleanup_commands=[cleanup])
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    status = runner.status(job_id)
+    assert status['raw_result']['success'] is True
+    assert _step_states(status)['klipper_running'] == 'attention'
+
+
+def test_print_guard_abort_marks_stopping_row_failed(tmp_path, monkeypatch):
+    _stub_recheck(monkeypatch, 'A print started after the flash was confirmed - aborting.', None)
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    upload = _py(['print("upload-ran")'])
+
+    job_id = runner.start('klipper', 'flash', [_STOP_ARGS, upload], str(tmp_path))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    states = _step_states(runner.status(job_id))
+    assert states['stopping_klipper'] == 'failed'
+    assert states['flashing_board'] == 'pending'  # never reached — stays pending
+
+
+def test_explicit_steps_parameter_overrides_derivation(tmp_path):
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    custom = [{'id': 'flashing_board', 'label': 'Custom upload', 'command_count': 1}]
+
+    job_id = runner.start('klipper', 'flash', [_py(['print("hi")'])], str(tmp_path),
+                          steps=custom)
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    steps = runner.status(job_id)['steps']
+    assert steps == [{'id': 'flashing_board', 'label': 'Custom upload', 'state': 'done'}]

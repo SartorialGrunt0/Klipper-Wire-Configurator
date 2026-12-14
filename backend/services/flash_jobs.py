@@ -28,12 +28,24 @@ from services.flash_targets import (
     _is_dfu_util_success,
     _is_klipper_stop_command,
     _print_recheck_before_stop,
+    _wizard_step_for_command,
+    derive_flash_steps,
+)
+from services.native_services import (
+    _query_moonraker_klippy_state,
+    klipper_service_state,
 )
 
 logger = logging.getLogger(__name__)
 
 _TAIL_LIMIT = 200
 _COMMAND_TIMEOUT_SECONDS = 900
+
+# Display-only klipper_running probe window (guided flash wizard). The
+# row NEVER flips the job result; UNKNOWN short-circuits to skipped so a
+# host without Moonraker never sits in the loop.
+_KLIPPER_PROBE_TIMEOUT_SECONDS = 30.0
+_KLIPPER_PROBE_INTERVAL_SECONDS = 2.0
 
 _SUPPORTED_TARGETS = {"klipper", "katapult"}
 
@@ -77,6 +89,7 @@ class FlashJob:
         cleanup_commands: list[list[str]] | None = None,
         success_markers: dict[str, list[str]] | None = None,
         plan_warnings: list[str] | None = None,
+        steps: list[dict] | None = None,
     ) -> None:
         self.job_id = job_id
         self.target = target
@@ -85,6 +98,23 @@ class FlashJob:
         self.cleanup_commands = cleanup_commands or []
         self.success_markers = success_markers or {}
         self.plan_warnings = plan_warnings or []
+        # Wizard checklist rows: {id,label,command_count,completed_commands,
+        # state}. state is pending|running|done|failed|cancelled|skipped|
+        # attention; klipper_running is resolved by the post-cleanup probe.
+        self.steps = [
+            {
+                "id": str(row.get("id", "")),
+                "label": str(row.get("label") or row.get("id", "")),
+                "command_count": int(row.get("command_count", 0)),
+                "completed_commands": 0,
+                "state": "pending",
+            }
+            for row in (steps or [])
+        ]
+        # True once the MAIN command sequence has ended (cleanup/probe may
+        # still run). cancel() refuses from that point: cleanup always
+        # completes, so cancelling it would report a stop that never lands.
+        self.commands_done = False
         self.checkout_path = checkout_path
         self.log_path = log_path
         self.flash_device = flash_device
@@ -122,13 +152,21 @@ class FlashJobRunner:
         cleanup_commands: list[list[str]] | None = None,
         success_markers: dict[str, list[str]] | None = None,
         plan_warnings: list[str] | None = None,
+        steps: list[dict] | None = None,
     ) -> str:
-        """Start a job and return its id. Raises ValueError if the target is busy."""
+        """Start a job and return its id. Raises ValueError if the target is busy.
+
+        `steps` defaults to derive_flash_steps(commands, cleanup_commands) —
+        the wizard checklist derived from the very commands this job will
+        run (one source of truth; passing it explicitly is a test hook).
+        """
         normalized = str(target).strip().lower()
         if normalized not in _SUPPORTED_TARGETS:
             raise ValueError(f"Unsupported flash target: {target}")
         if not commands:
             raise ValueError("A flash job needs at least one command.")
+        if steps is None:
+            steps = derive_flash_steps(commands, cleanup_commands or [])
 
         job_id = uuid.uuid4().hex[:12]
         with self._lock:
@@ -153,6 +191,7 @@ class FlashJobRunner:
                 cleanup_commands=cleanup_commands,
                 success_markers=success_markers,
                 plan_warnings=plan_warnings,
+                steps=steps,
             )
             self._jobs[job_id] = job
             self._active_by_target[normalized] = job_id
@@ -183,16 +222,38 @@ class FlashJobRunner:
                 "returncode": job.returncode,
                 "log_tail": list(job.tail),
                 "raw_result": job.raw_result,
+                # Wizard checklist rows (the ROUTE must forward this —
+                # status() alone is invisible to the frontend).
+                "steps": [
+                    {"id": row["id"], "label": row["label"], "state": row["state"]}
+                    for row in job.steps
+                ],
             }
 
+    def active_job(self, target: str) -> dict | None:
+        """The live job for a target (wizard reattach after reload/second
+        tab), or None when idle. _active_by_target already tracks this —
+        no route used to expose it, so a lost job id dead-ended at 409."""
+        normalized = str(target).strip().lower()
+        with self._lock:
+            job = self._jobs.get(self._active_by_target.get(normalized, ""))
+            if job is None:
+                return None
+            with job.lock:
+                if not job.running:
+                    return None
+                return {"job_id": job.job_id, "kind": job.kind, "running": True}
+
     def cancel(self, job_id: str) -> bool:
-        """Terminate a running job. Returns False if it is unknown or already done."""
+        """Terminate a running job. Returns False if it is unknown, already
+        done, or past the main command sequence (cleanup always completes —
+        cancelling it would lie; the route maps False to 409)."""
         with self._lock:
             job = self._jobs.get(job_id)
         if job is None:
             return False
         with job.lock:
-            if not job.running:
+            if not job.running or job.commands_done:
                 return False
             job.cancelled = True
             process = job.process
@@ -213,10 +274,13 @@ class FlashJobRunner:
             for warning in job.plan_warnings:
                 self._append(job, warning)
             for index, command in enumerate(job.commands):
+                row = self._row_for_main_command(job, index)
                 if self._is_cancelled(job):
                     success, error = False, "Cancelled."
+                    self._abandon_step(job, row, "cancelled")
                     break
                 self._append(job, f"$ {' '.join(command)}")
+                self._begin_step(job, row)
                 if _is_klipper_stop_command(command):
                     # TOCTOU gate: the plan-time check only covered the
                     # instant of the POST. A print that started after the
@@ -228,6 +292,7 @@ class FlashJobRunner:
                         self._append(job, recheck_log)
                     if recheck_error is not None:
                         success, error = False, recheck_error
+                        self._abandon_step(job, row, "failed")
                         break
                 try:
                     process = subprocess.Popen(
@@ -242,6 +307,7 @@ class FlashJobRunner:
                     )
                 except FileNotFoundError:
                     success, error = False, f"Command not found: {command[0]}"
+                    self._abandon_step(job, row, "failed")
                     break
                 with job.lock:
                     job.process = process
@@ -253,6 +319,7 @@ class FlashJobRunner:
                     self._terminate(process)
                     process.wait()
                     success, error = False, "Cancelled."
+                    self._abandon_step(job, row, "cancelled")
                     if " ".join(command) in job.success_markers:
                         # The command had already started — the same
                         # between-modes window the cancel branch below
@@ -284,12 +351,14 @@ class FlashJobRunner:
 
                 if cancelled:
                     success, error = False, "Cancelled."
+                    self._abandon_step(job, row, "cancelled")
                     if " ".join(command) in job.success_markers:
                         # Entry/upload had begun: the board is between modes.
                         self._append(job, _BOOTLOADER_MAY_BE_LEFT_HINT)
                     break
                 if timed_out:
                     success, error = False, f"{' '.join(command)} timed out."
+                    self._abandon_step(job, row, "failed")
                     hint = self._bootloader_landing_hint(preexisting_bootloader_ids)
                     if hint is not None:
                         self._append(job, hint)
@@ -303,6 +372,9 @@ class FlashJobRunner:
                         logger.info("dfu-util reported success for %s despite exit code %s", " ".join(command), returncode)
                     else:
                         success, error = False, f"{' '.join(command)} failed with exit code {returncode}."
+                        # Step row flips HERE, at the success decision — raw
+                        # exit codes must never select the row state.
+                        self._abandon_step(job, row, "failed")
                         if " ".join(command) in job.success_markers:
                             self._append(job, _BOOTLOADER_MAY_BE_LEFT_HINT)
                             if _has_preceding_entry_command(job.commands, index):
@@ -321,26 +393,41 @@ class FlashJobRunner:
                 if marker_error is not None:
                     self._append(job, marker_error)
                     success, error = False, marker_error
+                    self._abandon_step(job, row, "failed")
                     hint = self._bootloader_landing_hint(preexisting_bootloader_ids)
                     if hint is not None:
                         self._append(job, hint)
                     self._append(job, _BOOTLOADER_MAY_BE_LEFT_HINT)
                     break
+                # This command's success decision passed (clean exit, or
+                # dfu-tolerated + marker): the row advances HERE, never on
+                # the raw exit code.
+                self._complete_step_command(job, row)
             else:
                 success = True
         except Exception as exc:  # pragma: no cover - safety net for runaway jobs
             logger.exception("flash job %s crashed", job.job_id)
             success, error = False, f"Job crashed: {exc}"
 
-        # Cleanup commands (e.g. `systemctl start klipper`) always run after
-        # the main sequence, even on failure/cancel/timeout, so services the
-        # job stopped are guaranteed to come back.
+        # Cancel law: the main sequence is over, cleanup always runs to
+        # completion — from here on cancel() returns False (route: 409)
+        # until the job finishes.
+        with job.lock:
+            job.commands_done = True
         self._run_cleanup(job)
+        self._resolve_klipper_running_row(job)
         self._finish(job, success, error)
 
     def _run_cleanup(self, job: FlashJob) -> None:
         if not job.cleanup_commands:
             return
+        # Cleanup rows are labeled starting_klipper EXPLICITLY (they are
+        # never routed through the command matcher — a start-shaped
+        # systemctl command falls to the default bucket there and would
+        # render a phantom "Flashing board" row). The row reflects the
+        # cleanup, not the main result — display-only either way.
+        row = self._row_index_for_id(job, "starting_klipper")
+        self._begin_step(job, row)
         for command in job.cleanup_commands:
             self._append(job, f"$ {' '.join(command)}")
             try:
@@ -357,9 +444,11 @@ class FlashJobRunner:
                 )
             except FileNotFoundError:
                 self._append(job, f"Cleanup command not found: {command[0]}")
+                self._abandon_step(job, row, "failed")
                 continue
             except subprocess.TimeoutExpired:
                 self._append(job, f"Cleanup command timed out: {' '.join(command)}")
+                self._abandon_step(job, row, "failed")
                 continue
             output = "\n".join(chunk for chunk in (completed.stdout, completed.stderr) if chunk)
             if output:
@@ -367,6 +456,81 @@ class FlashJobRunner:
                     self._append(job, raw_line)
             if completed.returncode != 0:
                 self._append(job, f"Cleanup command exited with code {completed.returncode}")
+                self._abandon_step(job, row, "failed")
+                continue
+            self._complete_step_command(job, row)
+
+    # ── wizard step rows ─────────────────────────────────────────
+
+    def _row_index_for_id(self, job: FlashJob, step_id: str) -> int | None:
+        for position, row in enumerate(job.steps):
+            if row["id"] == step_id:
+                return position
+        return None
+
+    def _row_for_main_command(self, job: FlashJob, index: int) -> int | None:
+        if index >= len(job.commands) or not job.steps:
+            return None
+        return self._row_index_for_id(job, _wizard_step_for_command(job.commands[index]))
+
+    def _begin_step(self, job: FlashJob, position: int | None) -> None:
+        if position is None:
+            return
+        with job.lock:
+            if job.steps[position]["state"] == "pending":
+                job.steps[position]["state"] = "running"
+
+    def _complete_step_command(self, job: FlashJob, position: int | None) -> None:
+        if position is None:
+            return
+        with job.lock:
+            row = job.steps[position]
+            if row["state"] in {"failed", "cancelled", "skipped"}:
+                return
+            row["completed_commands"] += 1
+            if row["completed_commands"] >= max(1, row["command_count"]):
+                row["state"] = "done"
+
+    def _abandon_step(self, job: FlashJob, position: int | None, state: str) -> None:
+        """Move an open row (pending/running) to a terminal state; rows that
+        already succeeded stay done — the failing command lives in another
+        row, and 'done' rows are the honest history."""
+        if position is None:
+            return
+        with job.lock:
+            row = job.steps[position]
+            if row["state"] in {"pending", "running"}:
+                row["state"] = state
+
+    def _resolve_klipper_running_row(self, job: FlashJob) -> None:
+        """Display-only klipper_running: klipper_service_state() first
+        (cheap local), then _query_moonraker_klippy_state polling. UNKNOWN
+        short-circuits to skipped IMMEDIATELY (no network -> no polling);
+        a stuck klippy ends 'attention', never 'failed' — the row can
+        never flip the job verdict, and it only runs once cleanup ran."""
+        position = self._row_index_for_id(job, "klipper_running")
+        if position is None:
+            return
+        if not job.cleanup_commands:
+            self._abandon_step(job, position, "skipped")
+            return
+        self._begin_step(job, position)
+        if klipper_service_state() == "active":
+            self._abandon_step(job, position, "done")
+            return
+        deadline = time.monotonic() + _KLIPPER_PROBE_TIMEOUT_SECONDS
+        while True:
+            klippy_state = _query_moonraker_klippy_state()
+            if klippy_state is None:
+                self._abandon_step(job, position, "skipped")
+                return
+            if klippy_state == "ready":
+                self._abandon_step(job, position, "done")
+                return
+            if time.monotonic() >= deadline:
+                self._abandon_step(job, position, "attention")
+                return
+            time.sleep(_KLIPPER_PROBE_INTERVAL_SECONDS)
 
     def _is_cancelled(self, job: FlashJob) -> bool:
         with job.lock:

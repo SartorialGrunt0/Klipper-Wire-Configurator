@@ -625,6 +625,18 @@ def flash_target_api(target: str, data: FlashTargetCommandRequest):
     return {"job_id": job_id, "running": True, "target": normalized, "kind": "flash"}
 
 
+# Registered BEFORE /flash/{target}/jobs/{job_id}: FastAPI matches in
+# declaration order and would otherwise read "active" as a job id and 404.
+@router.get("/flash/{target}/jobs/active")
+def flash_job_active_api(target: str):
+    """The live job for this target, for a wizard that lost its job id
+    (page reload, second tab) — reattach instead of dead-ending at 409."""
+    active = flash_job_runner.active_job(_validated_target(target))
+    if active is None:
+        return {"running": False}
+    return active
+
+
 @router.get("/flash/{target}/jobs/{job_id}")
 def flash_job_status_api(target: str, job_id: str):
     """Return live output for a build/flash job; the final result when done."""
@@ -649,6 +661,10 @@ def flash_job_status_api(target: str, job_id: str):
         "kind": status["kind"],
         "log_tail": status["log_tail"],
         "result": result,
+        # The route hand-picks keys — WITHOUT this line the runner's steps
+        # are invisible over HTTP and the wizard checklist is unreadable
+        # (rev-2 blocker; status() alone is NOT the contract).
+        "steps": status.get("steps"),
     }
 
 
