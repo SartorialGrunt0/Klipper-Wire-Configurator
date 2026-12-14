@@ -937,9 +937,14 @@ def _run_optional_text_command(command: list[str], timeout: int = 5) -> str:
             text=True,
             timeout=timeout,
             check=False,
-            # B-G1: scan legs (lsusb, dfu-util -l, flashtool -q, canbus_query)
-            # can spawn while a Kconfig parse holds `srctree` in os.environ
-            # process-wide — same Trident window the build/flash spawns close.
+            # B-G1: scan legs (lsusb, dfu-util -l, flashtool -q) can spawn
+            # while a Kconfig parse holds `srctree` in os.environ
+            # process-wide — same Trident window the build/flash spawns
+            # close. canbus_query.py is NOT a leg of this helper: it is
+            # spawned in native_services.query_canbus_uuids with the ambient
+            # env (it does not read srctree, so the inheritance is inert
+            # there; wrapping it would need the hermetic-env helper shared
+            # out of flash_targets).
             env=_hermetic_subprocess_env(),
         )
     except (FileNotFoundError, OSError, subprocess.SubprocessError):
@@ -1959,6 +1964,9 @@ def _try_dfu_util_fallback(
             text=True,
             timeout=15,
             check=False,
+            # B-G1 sibling (round 3, F-NEW1): same request window as the
+            # job-runner scan legs — never hand it the ambient srctree.
+            env=_hermetic_subprocess_env(),
         )
     except FileNotFoundError:
         return None, "dfu-util is not available on this SBC.", make_log
@@ -2606,6 +2614,10 @@ def flash_flash_target(
                 text=True,
                 timeout=60,
                 check=False,
+                # B-G1 sibling (round 3, F-NEW1): the sync-path mirror of
+                # the job runner's cleanup — same hermetic env, no ambient
+                # srctree.
+                env=_hermetic_subprocess_env(),
             )
         except (FileNotFoundError, subprocess.TimeoutExpired):
             continue

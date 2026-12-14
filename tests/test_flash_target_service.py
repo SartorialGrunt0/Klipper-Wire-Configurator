@@ -42,7 +42,8 @@ def _neutralize_live_can_probes(monkeypatch):
     monkeypatch.setattr(flash_targets, '_query_moonraker_klippy_state', lambda timeout=1.0: None)
     monkeypatch.setattr(flash_targets, 'klipper_service_state', lambda: '')
     monkeypatch.setattr(flash_targets, 'query_canbus_uuids',
-                        lambda interface='can0': {'uuids': [], 'interface': interface, 'error': None})
+                        lambda interface='can0': {'uuids': [], 'applications': {},
+                                                  'interface': interface, 'error': None})
     monkeypatch.setattr(flash_targets, '_config_can_uuid_candidates', lambda **kw: [])
 
 
@@ -1531,6 +1532,47 @@ def test_can_parser_mode_from_application_string(monkeypatch, tmp_path):
     labels = {c['value']: c['label'] for c in candidates}
     assert 'Unknown' in labels['feedfacebeef']
     assert 'Katapult' not in labels['feedfacebeef']
+
+
+def test_katapult_builder_carries_non_default_interface_in_value(monkeypatch, tmp_path):
+    """A-L2 wiring pin (PR #55 round 3, L-2): the KATAPULT builder's
+    non-default-interface leg. The config builder's can1 leg is pinned
+    separately; without this, reverting the builder's _can_candidate_value
+    call back to a bare uuid would keep the whole suite green."""
+    script = tmp_path / 'flashtool.py'
+    script.write_text('#!/usr/bin/env python3\n', encoding='utf-8')
+    captured = []
+
+    def fake_run(command, timeout=5):
+        captured.append(command)
+        return 'Detected UUID: aabbccddeeff, Application: Klipper\n'
+
+    monkeypatch.setattr('services.flash_targets._run_optional_text_command', fake_run)
+
+    candidates = _katapult_can_flash_device_candidates(script, interface='can1')
+
+    assert captured and captured[0][2:4] == ['-i', 'can1']
+    assert candidates[0]['value'] == 'can1:aabbccddeeff'
+    assert candidates[0]['interface'] == 'can1'
+
+
+def test_safe_enumeration_carries_non_default_interface_in_value(monkeypatch):
+    """A-L2 wiring pin (PR #55 round 3, L-2): the SAFE-ENUMERATION leg on a
+    non-default bus — probe candidates must carry can1:<uuid> so the plan
+    flashes the configured bus, never the can0 default."""
+    monkeypatch.setattr(
+        flash_targets, 'query_canbus_uuids',
+        lambda interface='can0': {
+            'uuids': ['f3cc6f667348'],
+            'applications': {'f3cc6f667348': 'Klipper'},
+            'interface': interface,
+            'error': None,
+        },
+    )
+    candidates = flash_targets._safe_can_device_candidates('can1')
+    assert candidates[0]['value'] == 'can1:f3cc6f667348'
+    assert candidates[0]['interface'] == 'can1'
+    assert candidates[0]['mode'] == 'app'
 
 
 def test_scan_forwards_mode_from_dynamic_candidates(monkeypatch, tmp_path):
