@@ -7,12 +7,14 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  adoptProfileAlias,
   aliasForDevice,
   buildWizardProfilePayload,
   commandLogView,
   findProfileForDevice,
   formatDeviceLabel,
   normalizeDeviceKey,
+  planAliasSync,
   planWizardSteps,
   profileNameForDevice,
   rememberAlias,
@@ -361,5 +363,53 @@ describe('buildWizardProfilePayload', () => {
       stickyAssignments: [{ symbol: 'MACH_AVR', value: 'y' }],
     });
     expect(payload.assignments).toEqual([{ symbol: 'MACH_AVR', value: 'n' }]);
+  });
+});
+
+describe('adoptProfileAlias — board-name unification (display half)', () => {
+  it('adopts the matched profile name when no alias exists', () => {
+    const next = adoptProfileAlias({}, 'aabbccddeeff', 'Trident');
+    expect(next['can0:aabbccddeeff']).toBe('Trident');
+  });
+
+  it('never clobbers an existing alias', () => {
+    const store = { 'can0:aabbccddeeff': 'Typed' };
+    expect(adoptProfileAlias(store, 'can0:aabbccddeeff', 'Trident')).toBe(store);
+  });
+
+  it('is a no-op without a match or a device', () => {
+    const store: Record<string, string> = {};
+    expect(adoptProfileAlias(store, 'aabbccddeeff', null)).toBe(store);
+    expect(adoptProfileAlias(store, '   ', 'Trident')).toBe(store);
+  });
+
+  it('skips a name that is just the raw device string (the label would read "X — X")', () => {
+    expect(adoptProfileAlias({}, '/dev/ttyS0', '/dev/ttyS0')).toEqual({});
+  });
+
+  it('keys through normalizeDeviceKey (one spelling)', () => {
+    const next = adoptProfileAlias({}, 'can0:AABBCCDDEEFF', 'Trident');
+    expect(Object.keys(next)).toEqual(['can0:aabbccddeeff']);
+  });
+});
+
+describe('planAliasSync — board-name unification (on-save half)', () => {
+  it('plans the sync when the saved name differs from the stored alias', () => {
+    expect(planAliasSync({ currentAlias: 'Old', name: 'New', device: '/dev/ttyS0' }))
+      .toEqual({ device: '/dev/ttyS0', alias: 'New' });
+  });
+
+  it('skips when the name is just the raw device string', () => {
+    expect(planAliasSync({ currentAlias: undefined, name: '/dev/ttyS0', device: '/dev/ttyS0' })).toBeNull();
+  });
+
+  it('skips when already unified', () => {
+    expect(planAliasSync({ currentAlias: 'Trident', name: 'Trident', device: '/dev/ttyS0' })).toBeNull();
+  });
+
+  it('trims both sides', () => {
+    expect(planAliasSync({ currentAlias: '  Trident ', name: ' Trident ', device: '/dev/ttyS0 ' })).toBeNull();
+    expect(planAliasSync({ currentAlias: undefined, name: '  Trident  ', device: '  /dev/ttyS0  ' }))
+      .toEqual({ device: '/dev/ttyS0', alias: 'Trident' });
   });
 });

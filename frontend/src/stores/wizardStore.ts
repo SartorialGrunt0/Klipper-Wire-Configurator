@@ -32,6 +32,7 @@ import {
   resolveFlashMethod,
 } from '../utils/flashPanel';
 import {
+  adoptProfileAlias,
   aliasForDevice,
   findProfileForDevice,
   normalizeDeviceKey,
@@ -239,37 +240,57 @@ export const useWizardStore = create<WizardState>((set) => ({
     stepIndex: index,
     maxVisited: Math.max(state.maxVisited, index),
   })),
-  setDevice: (device) => set((state) => ({
-    device,
-    profileName: matchProfileName(state.profilesForTarget, device),
-    // Both drafts belong to the context they were typed in: a device
-    // change drops them (alias-draft law).
-    profileNameDraft: null,
-    aliasDraft: '',
-  })),
-  setTarget: (target) => set((state) => ({
-    target,
-    profileName: matchProfileName(state.profilesForTarget, state.device),
-    // Profiles are per-target — the old target's draft is meaningless.
-    // aliasDraft deliberately SURVIVES: aliases are device-scoped.
-    profileNameDraft: null,
-  })),
-  setAliasStore: (aliasStore) => set((state) => ({
-    aliasStore,
-    // Aliases arriving after the device was picked still resolve the
-    // display label — but the KEY law runs through normalizeDeviceKey.
-    device: state.device,
-  })),
+  setDevice: (device) => set((state) => {
+    const profileName = matchProfileName(state.profilesForTarget, device);
+    return {
+      device,
+      profileName,
+      // Both drafts belong to the context they were typed in: a device
+      // change drops them (alias-draft law).
+      profileNameDraft: null,
+      aliasDraft: '',
+      // Unification (display): a matched profile's name adopts into
+      // the alias map when the board has no alias of its own.
+      aliasStore: adoptProfileAlias(state.aliasStore, device, profileName),
+    };
+  }),
+  setTarget: (target) => set((state) => {
+    const profileName = matchProfileName(state.profilesForTarget, state.device);
+    return {
+      target,
+      profileName,
+      // Profiles are per-target — the old target's draft is meaningless.
+      // aliasDraft deliberately SURVIVES: aliases are device-scoped.
+      profileNameDraft: null,
+      aliasStore: adoptProfileAlias(state.aliasStore, state.device, profileName),
+    };
+  }),
+  setAliasStore: (aliasStore) => set((state) => {
+    const profileName = matchProfileName(state.profilesForTarget, state.device);
+    return {
+      // Aliases arriving after the device was picked still resolve the
+      // display label — but the KEY law runs through normalizeDeviceKey.
+      device: state.device,
+      // Unification (display): the server map can land AFTER an
+      // adoption (mount race) — re-adopt so a profile-named board
+      // never flashes its raw device string.
+      aliasStore: adoptProfileAlias(aliasStore, state.device, profileName),
+    };
+  }),
   rememberDeviceAlias: (device, alias) => set((state) => ({
     aliasStore: rememberAlias(state.aliasStore, device, alias),
   })),
   updatePanel: (target, updater) => set((state) => ({
     panels: { ...state.panels, [target]: updater(state.panels[target]) },
   })),
-  setProfilesForTarget: (profiles) => set((state) => ({
-    profilesForTarget: profiles,
-    profileName: matchProfileName(profiles, state.device),
-  })),
+  setProfilesForTarget: (profiles) => set((state) => {
+    const profileName = matchProfileName(profiles, state.device);
+    return {
+      profilesForTarget: profiles,
+      profileName,
+      aliasStore: adoptProfileAlias(state.aliasStore, state.device, profileName),
+    };
+  }),
   setProfileName: (profileName) => set({ profileName, profileNameDraft: null }),
   setProfileNameDraft: (profileNameDraft) => set({ profileNameDraft }),
   setAliasDraft: (aliasDraft) => set({ aliasDraft }),

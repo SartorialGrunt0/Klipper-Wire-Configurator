@@ -109,6 +109,49 @@ export function aliasForDevice(store: Record<string, string>, device: string): s
   return store[normalizeDeviceKey(device)];
 }
 
+/** BOARD-NAME UNIFICATION (Cliff, 2026-12-14): the device's alias and
+ *  its flash-profile name are ONE concept — the params step's name
+ *  field is the editor. When a profile matches the device and NO alias
+ *  exists yet, the profile's name adopts into the alias map for
+ *  DISPLAY (store-side only — persistence rides the explicit saves).
+ *  An existing alias is never clobbered here; the on-save sync
+ *  (planAliasSync) is what reconciles a renamed profile. A name that
+ *  IS the raw device string is skipped — the `alias — device` label
+ *  would read "X — X" and add nothing. */
+export function adoptProfileAlias(
+  store: Record<string, string>,
+  device: string,
+  matchedName: string | null,
+): Record<string, string> {
+  const key = normalizeDeviceKey(device);
+  const name = matchedName?.trim();
+  if (!key || !name || store[key] || name === device.trim()) {
+    return store;
+  }
+  return { ...store, [key]: name };
+}
+
+/** On-save half of the unification law: after the auto-save resolves
+ *  the profile name, the alias follows it (so the device dropdown, the
+ *  summary row, and the params header all show ONE name) unless the
+ *  name is just the raw device string or already matches the stored
+ *  alias. Returns the commit pair or null. */
+export function planAliasSync(params: {
+  currentAlias: string | undefined;
+  name: string;
+  device: string;
+}): { device: string; alias: string } | null {
+  const name = params.name.trim();
+  const device = params.device.trim();
+  if (!name || !device || name === device) {
+    return null;
+  }
+  if (params.currentAlias?.trim() === name) {
+    return null;
+  }
+  return { device, alias: name };
+}
+
 /** Auto-saved profile names dedupe `name`, `name (2)`, `name (3)`… —
  * profiles stay 1:1 with devices; a same-name DIFFERENT device never
  * gets silently overwritten. */

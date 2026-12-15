@@ -177,4 +177,29 @@ describe('wizardStore laws', () => {
     useWizardStore.getState().resetWizard();
     expect(useWizardStore.getState().aliasDraft).toBe('');
   });
+
+  it('board-name unification: the matched profile name adopts into the alias display', () => {
+    // Selecting the device adopts a matched profile's name for DISPLAY
+    // (store-side only — persistence rides the explicit saves).
+    useWizardStore.getState().setProfilesForTarget([{
+      name: 'Trident', target: 'klipper', checkout_path: '', flash_device: 'can0:aabbccddeeff',
+      flash_method: 'katapult_can', assignment_count: 3, created: 0, modified: 0,
+    }]);
+    useWizardStore.getState().setDevice('aabbccddeeff');
+    expect(aliasForDevice(useWizardStore.getState().aliasStore, 'can0:AABBCCDDEEFF')).toBe('Trident');
+    // An existing alias is never clobbered by adoption…
+    useWizardStore.getState().rememberDeviceAlias('can0:aabbccddeeff', 'Typed');
+    useWizardStore.getState().setProfilesForTarget([{
+      name: 'Trident', target: 'klipper', checkout_path: '', flash_device: 'can0:aabbccddeeff',
+      flash_method: 'katapult_can', assignment_count: 3, created: 0, modified: 0,
+    }]);
+    expect(aliasForDevice(useWizardStore.getState().aliasStore, 'can0:aabbccddeeff')).toBe('Typed');
+    // …a target switch re-matches without clobbering…
+    useWizardStore.getState().setTarget('katapult');
+    expect(aliasForDevice(useWizardStore.getState().aliasStore, 'can0:aabbccddeeff')).toBe('Typed');
+    // …and a server-alias replacement re-adopts when the map loses the
+    // entry (mount race: setAliasStore can land after an adoption).
+    useWizardStore.getState().setAliasStore({});
+    expect(aliasForDevice(useWizardStore.getState().aliasStore, 'can0:aabbccddeeff')).toBe('Trident');
+  });
 });

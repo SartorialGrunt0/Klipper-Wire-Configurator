@@ -29,6 +29,7 @@ import {
   aliasForDevice,
   buildWizardProfilePayload,
   findProfileForDevice,
+  planAliasSync,
   planWizardSteps,
   profileNameForDevice,
   resolveProfileSaveName,
@@ -298,6 +299,27 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       knownFields: panel.knownFields,
       stickyAssignments: panel.stickyAssignments,
     });
+    // Unification law (Cliff): the board's name IS its profile name —
+    // after a successful save the alias follows the resolved name so
+    // the device dropdown, the summary row, and the params header
+    // never disagree. Best-effort PUT: the store copy is what the
+    // labels read, and a lost write must not fail a saved profile.
+    const syncBoardAlias = async () => {
+      const plan = planAliasSync({
+        currentAlias: aliasForDevice(useWizardStore.getState().aliasStore, device),
+        name,
+        device,
+      });
+      if (!plan) {
+        return;
+      }
+      state.rememberDeviceAlias(plan.device, plan.alias);
+      try {
+        await api.setNativeFlashDeviceAlias(plan.device, plan.alias);
+      } catch {
+        // The store keeps the alias for THIS session regardless.
+      }
+    };
     try {
       await api.saveNativeFlashProfile(target, {
         name: payload.name,
@@ -315,6 +337,10 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
         await api.deleteNativeFlashProfile(target, matched.name).catch(() => undefined);
       }
       state.setProfileName(name);
+      // Unification: the alias follows the saved name BEFORE the list
+      // update — the adoption inside setProfilesForTarget then sees the
+      // committed alias, and the PUT persists it.
+      await syncBoardAlias();
       // The fresh summary replaces BOTH name slots so the device can
       // never match a stale old-named entry.
       state.setProfilesForTarget([
@@ -345,6 +371,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             overwrite: true,
           });
           state.setProfileName(name);
+          await syncBoardAlias();
           return { name };
         } catch (retryError) {
           return { error: retryError instanceof Error ? retryError.message : 'Failed to store the flash profile.' };
