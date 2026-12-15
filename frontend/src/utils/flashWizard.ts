@@ -64,7 +64,7 @@ export function planWizardSteps(facts: {
     { id: 'device', label: 'Device', skipped: false },
     target,
     { id: 'params', label: 'Params', skipped: facts.hasProfileForDevice },
-    { id: 'summary', label: 'Summary', skipped: false },
+    { id: 'summary', label: 'Review', skipped: false },
     { id: 'progress', label: 'Build / Flash', skipped: false },
   ];
 }

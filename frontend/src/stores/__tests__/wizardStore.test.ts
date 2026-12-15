@@ -15,8 +15,8 @@ const STEPS: WizardStep[] = [
   { id: 'device', label: 'Device', skipped: false },
   { id: 'target', label: 'Target', skipped: false },
   { id: 'params', label: 'Params', skipped: false },
-  { id: 'summary', label: 'Summary', skipped: false },
-  { id: 'progress', label: 'Progress', skipped: false },
+  { id: 'summary', label: 'Review', skipped: false },
+  { id: 'progress', label: 'Build / Flash', skipped: false },
 ];
 
 const withSkipped = (index: number): WizardStep[] =>

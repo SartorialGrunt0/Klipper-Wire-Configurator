@@ -53,7 +53,7 @@ describe('planWizardSteps', () => {
   it('always returns five steps for the roadmap (D5)', () => {
     const steps = planWizardSteps({ katapultAvailable: true, hasProfileForDevice: false });
     expect(steps.map((step) => step.id)).toEqual(['device', 'target', 'params', 'summary', 'progress']);
-    expect(steps.map((step) => step.label)).toEqual(['Device', 'Target', 'Params', 'Summary', 'Build / Flash']);
+    expect(steps.map((step) => step.label)).toEqual(['Device', 'Target', 'Params', 'Review', 'Build / Flash']);
     expect(steps.every((step) => !step.skipped)).toBe(true);
   });
 
