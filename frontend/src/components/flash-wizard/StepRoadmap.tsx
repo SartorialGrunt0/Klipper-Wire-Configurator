@@ -98,7 +98,12 @@ export default function StepRoadmap({
                     <path d="M3 8.5l3 3 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 ) : state === 'failed' ? (
-                  '×'
+                  // SVG ×, not a text glyph: same 12px box and stroke
+                  // weight as the check; 9-unit span so it reads at the
+                  // check's size without out-shouting it.
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+                    <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
                 ) : (
                   index + 1
                 )}
