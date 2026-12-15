@@ -27,6 +27,7 @@ from services.flash_targets import (  # noqa: E402
     list_flash_target_artifacts,
     normalize_flash_device_key,
     pick_primary_flash_target_artifact,
+    plan_build_flash_job,
     plan_flash_flash_job,
     save_flash_target_config,
     scan_flash_target_devices,
@@ -112,6 +113,8 @@ class _CountingKconfigLib:
 def test_list_flash_target_artifacts_prefers_katapult_primary_names(tmp_path):
     out_dir = tmp_path / 'out'
     out_dir.mkdir()
+    # RP-configured checkout: the static name priority stands (uf2 leads).
+    (tmp_path / '.config').write_text('CONFIG_MACH_RPXXXX=y\n', encoding='utf-8')
     (out_dir / 'katapult.bin').write_bytes(b'bin')
     (out_dir / 'katapult.uf2').write_bytes(b'uf2')
     (out_dir / 'deployer.bin').write_bytes(b'deployer')
@@ -120,6 +123,116 @@ def test_list_flash_target_artifacts_prefers_katapult_primary_names(tmp_path):
 
     assert [artifact['name'] for artifact in artifacts] == ['katapult.uf2', 'katapult.bin', 'deployer.bin']
     assert pick_primary_flash_target_artifact('katapult', artifacts)['name'] == 'katapult.uf2'
+
+
+def test_artifact_list_demotes_uf2_when_checkout_is_not_rp_configured(tmp_path):
+    """The reported bug: an STM32-configured checkout whose out/ still held
+    katapult.uf2 from an earlier RP2040 build ranked the stale .uf2 FIRST,
+    so the flash menu offered it as the primary artifact. A .uf2 can only be
+    current output of an RP part's build — demote it below every other
+    artifact, but keep it listed (downloadable/deletable)."""
+    out_dir = tmp_path / 'out'
+    out_dir.mkdir()
+    (tmp_path / '.config').write_text(
+        'CONFIG_MACH_STM32=y\nCONFIG_MCU="stm32f042x6"\n', encoding='utf-8')
+    (out_dir / 'katapult.uf2').write_bytes(b'stale-rp2040-uf2')
+    (out_dir / 'katapult.bin').write_bytes(b'fresh-stm32-bin')
+
+    artifacts = list_flash_target_artifacts('katapult', tmp_path)
+
+    assert pick_primary_flash_target_artifact('katapult', artifacts)['name'] == 'katapult.bin'
+    assert artifacts[-1]['name'] == 'katapult.uf2'
+
+
+def test_artifact_list_keeps_uf2_primary_for_rp_configured_checkout(tmp_path):
+    out_dir = tmp_path / 'out'
+    out_dir.mkdir()
+    (tmp_path / '.config').write_text(
+        'CONFIG_MACH_RPXXXX=y\nCONFIG_MACH_RP2040=y\n', encoding='utf-8')
+    (out_dir / 'katapult.uf2').write_bytes(b'rp2040-uf2')
+    (out_dir / 'katapult.bin').write_bytes(b'bin')
+
+    artifacts = list_flash_target_artifacts('katapult', tmp_path)
+
+    assert pick_primary_flash_target_artifact('katapult', artifacts)['name'] == 'katapult.uf2'
+
+
+def test_artifact_list_demotes_uf2_without_a_config(tmp_path):
+    out_dir = tmp_path / 'out'
+    out_dir.mkdir()
+    (out_dir / 'katapult.uf2').write_bytes(b'uf2')
+    (out_dir / 'katapult.bin').write_bytes(b'bin')
+
+    artifacts = list_flash_target_artifacts('katapult', tmp_path)
+
+    # No .config = unknown family: conservative demote, .bin leads.
+    assert pick_primary_flash_target_artifact('katapult', artifacts)['name'] == 'katapult.bin'
+
+
+# ---------------------------------------------------------------------------
+# Stale-artifact guards (2026-12-14): a Katapult build on an STM32-configured
+# checkout surfaced a stale RP2040 katapult.uf2 (left in out/ by an earlier
+# family's build) as the PRIMARY artifact. Two laws pin the fix:
+#   (a) every job plan that builds starts with `make clean`, so out/ never
+#       carries artifacts from an earlier MCU-family build into a new one;
+#   (b) the artifact ranking demotes .uf2 files when the checkout's .config
+#       does not select an RP part — UF2 is the RP bootrom format, so a .uf2
+#       in a non-RP out/ is by definition stale output.
+# ---------------------------------------------------------------------------
+
+def test_build_plan_prepends_make_clean(monkeypatch, tmp_path):
+    checkout = tmp_path / 'katapult'
+    checkout.mkdir()
+    monkeypatch.setattr(flash_targets, 'resolve_flash_target_checkout',
+                        lambda target, path=None, **kw: (checkout, None))
+
+    planned = plan_build_flash_job('katapult', str(checkout))
+
+    assert planned['immediate'] is False
+    assert planned['commands'][0] == ['make', 'clean']
+    assert planned['commands'][1] == ['make', 'olddefconfig']
+
+
+def test_flash_plan_make_flash_prepends_make_clean(monkeypatch, tmp_path):
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path)
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: dict(_NOT_PRINTING_STATUS))
+
+    planned = plan_flash_flash_job('klipper', str(checkout))
+
+    assert planned['immediate'] is False
+    assert planned['commands'][0] == ['make', 'clean']
+    assert planned['commands'][1] == ['make', 'olddefconfig']
+
+
+def test_flash_plan_dfu_util_prepends_make_clean(monkeypatch, tmp_path):
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path,
+                                    method=_FLASH_METHOD_DFU_UTIL, device='0483:df11')
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: dict(_NOT_PRINTING_STATUS))
+    monkeypatch.setattr(
+        'services.flash_targets._resolve_dfu_util_flash_command',
+        lambda *args: (['dfu-util', '-d', ',0483:df11', '-D', 'out/klipper.bin'], None, ''),
+    )
+
+    planned = plan_flash_flash_job('klipper', str(checkout), '0483:df11', _FLASH_METHOD_DFU_UTIL)
+
+    assert planned['immediate'] is False
+    assert planned['commands'][0] == ['make', 'clean']
+    assert planned['commands'][-1][0] == 'dfu-util'
+
+
+def test_flash_plan_flashtool_prepends_make_clean(monkeypatch, tmp_path):
+    """The flashtool plan rebuilds (olddefconfig + make -jN) before the
+    upload, so a leading `make clean` is safe there too — and required: the
+    uploaded artifact must come from the CURRENT .config, never survive from
+    an older build of a different MCU family."""
+    planned = _flashtool_plan(monkeypatch, tmp_path, '/dev/serial/by-id/usb-Klipper_x-if00')
+
+    assert planned['immediate'] is False
+    assert planned['commands'][0] == ['make', 'clean']
+    assert planned['commands'][1] == ['make', 'olddefconfig']
+    assert planned['commands'][-1][0] == 'python3'
 
 
 def test_get_flash_target_state_keeps_dynamic_serial_candidates_in_scan_results(monkeypatch, tmp_path):

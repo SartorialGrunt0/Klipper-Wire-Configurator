@@ -1554,6 +1554,22 @@ def _is_flash_target_artifact(target: str, path: Path) -> bool:
     return path.name.startswith(("katapult.", "canboot.", "deployer.")) and path.suffix in {".bin", ".uf2", ".elf"}
 
 
+_RP_MACH_CONFIG_RE = re.compile(r"^CONFIG_MACH_RP\w+=y", re.MULTILINE)
+
+
+def _checkout_targets_rp_part(checkout_path: Path) -> bool:
+    """True when the checkout's .config selects an RP part (MACH_RPXXXX,
+    MACH_RP2040 or MACH_RP2350) — the only machine family whose builds emit
+    .uf2 artifacts (the RP bootrom flashes via BOOTSEL UF2). A .uf2 sitting
+    in a non-RP checkout's out/ is stale output from an earlier family's
+    build and must not win the primary-artifact slot."""
+    try:
+        config_text = (checkout_path / ".config").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return _RP_MACH_CONFIG_RE.search(config_text) is not None
+
+
 def list_flash_target_artifacts(target: str, checkout_path: str | Path) -> list[dict[str, Any]]:
     normalized_target = _require_supported_target(target)
     root = Path(checkout_path)
@@ -1573,9 +1589,21 @@ def list_flash_target_artifacts(target: str, checkout_path: str | Path) -> list[
             "modified": stat.st_mtime,
         })
 
+    rp_part = _checkout_targets_rp_part(root)
+
+    def _sort_priority(item: dict[str, Any]) -> int:
+        priority = _TARGET_ARTIFACT_PRIORITY[normalized_target].get(item["name"], 100)
+        if item["name"].endswith(".uf2") and not rp_part:
+            # Stale-family guard: a .uf2 in a non-RP checkout can only be an
+            # earlier family's build output — demote it below every other
+            # artifact instead of letting it win the primary slot. Demoted
+            # artifacts stay listed (download/delete still work).
+            return 1000
+        return priority
+
     artifacts.sort(
         key=lambda item: (
-            _TARGET_ARTIFACT_PRIORITY[normalized_target].get(item["name"], 100),
+            _sort_priority(item),
             -item["modified"],
             item["name"],
         ),
@@ -2329,6 +2357,11 @@ def plan_build_flash_job(target: str, checkout_path: str | None = None) -> dict[
         "immediate": False,
         "result": None,
         "commands": [
+            # `make clean` first: out/ must never carry artifacts from an
+            # earlier MCU-family build into this one (stale .uf2 from an
+            # RP2040 build ranked itself primary on an STM32 checkout).
+            # `clean:` is `rm -rf $(OUT)` in both Makefiles — .config survives.
+            ["make", "clean"],
             ["make", "olddefconfig"],
             ["make", f"-j{max(1, os.cpu_count() or 1)}"],
         ],
@@ -2497,6 +2530,7 @@ def plan_flash_flash_job(
                 resolved_method,
             ))
         commands = [
+            ["make", "clean"],
             ["make", "olddefconfig"],
             ["make", make_jobs],
             flash_command,
@@ -2573,6 +2607,7 @@ def plan_flash_flash_job(
                 str(artifact_path),
             ]
         commands = [
+            ["make", "clean"],
             ["make", "olddefconfig"],
             ["make", make_jobs],
             flash_command,
@@ -2599,6 +2634,7 @@ def plan_flash_flash_job(
         if resolved_device:
             flash_command.append(f"FLASH_DEVICE={resolved_device}")
         commands = [
+            ["make", "clean"],
             ["make", "olddefconfig"],
             flash_command,
         ]
