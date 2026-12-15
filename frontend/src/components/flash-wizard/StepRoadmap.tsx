@@ -3,6 +3,10 @@
  * Progress), ALWAYS all five (D5: auto-skipped steps render as dim
  * checks, never hidden). Tokens only (theme law). Backward clicks jump
  * to visited steps; forward movement is the Next button's job.
+ * The Progress bubble mirrors the job outcome while CURRENT: a failed
+ * job turns it red, a succeeded one flips the number to a green check
+ * (symmetric "only when current" law — a past job never lights it from
+ * a later step).
  */
 import type { WizardStep } from '../../utils/flashWizard';
 
@@ -12,6 +16,7 @@ export function roadmapStates(
   steps: WizardStep[],
   current: number,
   failed: boolean,
+  succeeded = false,
 ): RoadmapState[] {
   return steps.map((step, index) => {
     if (step.skipped) {
@@ -21,7 +26,13 @@ export function roadmapStates(
       return index === current ? 'current' : 'skipped';
     }
     if (index === current) {
-      return step.id === 'progress' && failed ? 'failed' : 'current';
+      if (step.id === 'progress' && failed) {
+        return 'failed';
+      }
+      if (step.id === 'progress' && succeeded) {
+        return 'done';
+      }
+      return 'current';
     }
     if (index < current) {
       // A failed job leaves the Progress bubble red only when current;
@@ -36,16 +47,18 @@ export default function StepRoadmap({
   steps,
   current,
   failed,
+  succeeded = false,
   maxVisited,
   onJump,
 }: {
   steps: WizardStep[];
   current: number;
   failed: boolean;
+  succeeded?: boolean;
   maxVisited: number;
   onJump: (index: number) => void;
 }) {
-  const states = roadmapStates(steps, current, failed);
+  const states = roadmapStates(steps, current, failed, succeeded);
   return (
     <ol className="flex items-center gap-1" aria-label="Flash wizard progress">
       {steps.map((step, index) => {

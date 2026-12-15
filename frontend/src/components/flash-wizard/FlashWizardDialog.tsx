@@ -620,6 +620,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   const actionBusy = isBusyStatus(panel.status);
   const previewPending = panel.status === 'previewing';
   const jobFailed = Boolean(store.jobStatus && !store.jobStatus.running && store.jobStatus.result && !store.jobStatus.result.success);
+  const jobSucceeded = Boolean(store.jobStatus && !store.jobStatus.running && store.jobStatus.result?.success);
 
   const handleDeviceNext = useCallback(async () => {
     const state = useWizardStore.getState();
@@ -932,6 +933,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
               steps={steps}
               current={store.stepIndex}
               failed={jobFailed}
+              succeeded={jobSucceeded}
               maxVisited={store.maxVisited}
               onJump={setStep}
             />

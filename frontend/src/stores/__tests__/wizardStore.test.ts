@@ -41,6 +41,17 @@ describe('roadmapStates', () => {
   it('re-entry into a skipped step renders current, not a hole', () => {
     expect(roadmapStates(withSkipped(1), 1, false)).toEqual(['done', 'current', 'todo', 'todo', 'todo']);
   });
+
+  it('turns the CURRENT Progress bubble into a check once the job succeeds', () => {
+    expect(roadmapStates(STEPS, 4, false, true)).toEqual(['done', 'done', 'done', 'done', 'done']);
+    // Failed outranks succeeded in the (degenerate) both-set case.
+    expect(roadmapStates(STEPS, 4, true, true)).toEqual(['done', 'done', 'done', 'done', 'failed']);
+    // A past success must not light step 5 while the user is back on Review
+    // (the same "only when current" law as the red failed bubble).
+    expect(roadmapStates(STEPS, 3, false, true)).toEqual(['done', 'done', 'done', 'current', 'todo']);
+    // The 4-arg call keeps the old behavior (succeeded defaults false).
+    expect(roadmapStates(STEPS, 4, false)).toEqual(['done', 'done', 'done', 'done', 'current']);
+  });
 });
 
 describe('StepProgress pure helpers', () => {
