@@ -3,8 +3,13 @@
  * (D1b): selecting a detected board with no stored alias opens a name
  * input, persisted via PUT /flash/device-aliases on Next. Labels render
  * as `alias — device`. Back from here closes the dialog.
+ *
+ * The prompt's typed value is the STORE's aliasDraft — never the
+ * committed aliasStore (visibility keys on the committed alias; a
+ * keystroke that committed would unmount the prompt mid-typing) and
+ * never component state (a step remount would eat it).
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import type { FlashTargetKey, NativeFlashDeviceCandidate } from '../../services/api';
 import { mergeDeviceCandidates } from '../../utils/flashPanel';
 import { aliasForDevice, formatDeviceLabel, normalizeDeviceKey } from '../../utils/flashWizard';
@@ -15,6 +20,7 @@ import type { WizardPanelState } from '../../stores/wizardStore';
 export default function StepDevice({
   device,
   aliasStore,
+  aliasDraft,
   panels,
   hasProfileForDevice,
   devicesScanning,
@@ -24,6 +30,7 @@ export default function StepDevice({
 }: {
   device: string;
   aliasStore: Record<string, string>;
+  aliasDraft: string;
   panels: Record<FlashTargetKey, WizardPanelState>;
   hasProfileForDevice: boolean;
   devicesScanning: boolean;
@@ -52,13 +59,7 @@ export default function StepDevice({
   }, [panels]);
 
   const storedAlias = device.trim() ? aliasForDevice(aliasStore, device) : undefined;
-  const [aliasDraft, setAliasDraft] = useState('');
   const aliasAsked = device.trim() !== '' && !storedAlias;
-  useEffect(() => {
-    // Reset the draft whenever the device changes — the prompt belongs
-    // to THIS device (key law: normalizeDeviceKey).
-    setAliasDraft('');
-  }, [device]);
 
   return (
     <div className="space-y-4">
@@ -102,10 +103,7 @@ export default function StepDevice({
           <input
             type="text"
             value={aliasDraft}
-            onChange={(event) => {
-              setAliasDraft(event.target.value);
-              onAliasChange(event.target.value);
-            }}
+            onChange={(event) => onAliasChange(event.target.value)}
             placeholder="e.g. toolhead MCU"
             maxLength={80}
             className="w-full rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-3 py-2 text-xs text-[var(--color-text-primary)]"

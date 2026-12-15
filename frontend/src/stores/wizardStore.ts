@@ -175,6 +175,15 @@ interface WizardState {
    *  (device/target switch, a save/apply resolving it into profileName,
    *  resetWizard); step navigation PRESERVES it. */
   profileNameDraft: string | null;
+  /** Name typed in the device step's alias prompt — the prompt's DRAFT,
+   *  never the committed aliasStore (the prompt's visibility keys on the
+   *  committed alias, so a keystroke that committed would unmount the
+   *  prompt mid-typing — the eager-mirror bug). A device change drops
+   *  it (the draft belongs to the board it was typed for); step
+   *  navigation and target switches PRESERVE it (aliases are
+   *  device-scoped, not per-target). The resolve-by-save commit
+   *  (rememberDeviceAlias + PUT + clear) lives in handleDeviceNext. */
+  aliasDraft: string;
   job: FlashJobRef | null;
   jobStatus: NativeFlashJobStatus | null;
   /** D6 log slice — see file header law. */
@@ -190,6 +199,7 @@ interface WizardState {
   setProfilesForTarget: (profiles: NativeFlashProfileSummary[]) => void;
   setProfileName: (name: string | null) => void;
   setProfileNameDraft: (name: string | null) => void;
+  setAliasDraft: (alias: string) => void;
   /** New job starts HERE: log slice clears first (retention law). */
   beginJob: (job: FlashJobRef) => void;
   writeTail: (tail: string[]) => void;
@@ -219,6 +229,7 @@ export const useWizardStore = create<WizardState>((set) => ({
   profilesForTarget: [],
   profileName: null,
   profileNameDraft: null,
+  aliasDraft: '',
   job: null,
   jobStatus: null,
   liveTail: null,
@@ -231,13 +242,16 @@ export const useWizardStore = create<WizardState>((set) => ({
   setDevice: (device) => set((state) => ({
     device,
     profileName: matchProfileName(state.profilesForTarget, device),
-    // A draft belongs to the device it was typed for (alias-draft law).
+    // Both drafts belong to the context they were typed in: a device
+    // change drops them (alias-draft law).
     profileNameDraft: null,
+    aliasDraft: '',
   })),
   setTarget: (target) => set((state) => ({
     target,
     profileName: matchProfileName(state.profilesForTarget, state.device),
     // Profiles are per-target — the old target's draft is meaningless.
+    // aliasDraft deliberately SURVIVES: aliases are device-scoped.
     profileNameDraft: null,
   })),
   setAliasStore: (aliasStore) => set((state) => ({
@@ -258,6 +272,7 @@ export const useWizardStore = create<WizardState>((set) => ({
   })),
   setProfileName: (profileName) => set({ profileName, profileNameDraft: null }),
   setProfileNameDraft: (profileNameDraft) => set({ profileNameDraft }),
+  setAliasDraft: (aliasDraft) => set({ aliasDraft }),
   beginJob: (job) => {
     // Retention law: the PREVIOUS job's output dies exactly here.
     set({ job, jobStatus: null, liveTail: null, finalLog: null });
@@ -276,6 +291,7 @@ export const useWizardStore = create<WizardState>((set) => ({
     target: 'klipper',
     profileName: null,
     profileNameDraft: null,
+    aliasDraft: '',
     panels: {
       klipper: createEmptyWizardPanel('klipper'),
       katapult: createEmptyWizardPanel('katapult'),

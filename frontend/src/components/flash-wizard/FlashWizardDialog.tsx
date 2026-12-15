@@ -75,7 +75,6 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   const [paramsError, setParamsError] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [startBusy, setStartBusy] = useState(false);
-  const aliasDraftRef = useRef('');
 
   useEffect(() => {
     panelsRef.current = store.panels;
@@ -560,15 +559,16 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   const handleDeviceNext = useCallback(async () => {
     const state = useWizardStore.getState();
     const device = state.device.trim();
-    const draft = aliasDraftRef.current.trim();
-    aliasDraftRef.current = '';
+    const draft = state.aliasDraft.trim();
     if (device && draft) {
-      // The prompt only appears when NO stored alias exists, and the
-      // keystroke handler already mirrored the draft into the store —
-      // re-asking the store here (the old `!aliasForDevice(...)` guard)
-      // saw the just-typed value and skipped the PUT forever. A typed
-      // draft IS the intent to persist.
+      // The draft lives in the store and typing NEVER touches the
+      // committed alias map — the prompt's visibility keys only on the
+      // stored alias, so it stays open while the name is typed (the
+      // eager-mirror bug committed the first keystroke and unmounted
+      // the prompt). A typed draft IS the intent to persist: commit,
+      // then clear (the resolve-by-save law).
       state.rememberDeviceAlias(device, draft);
+      state.setAliasDraft('');
       try {
         await api.setNativeFlashDeviceAlias(device, draft);
       } catch {
@@ -659,9 +659,9 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     // Device/method picks live in the panel too — a late loadState would
     // otherwise resolve the method back over the user's pick.
     beginTargetMutation(store.target);
-    // A draft alias belongs to the device it was typed for; changing the
-    // device without pressing Next must not carry it onto the next board.
-    aliasDraftRef.current = '';
+    // setDevice drops the alias draft — it belongs to the board it was
+    // typed for, so changing the device without pressing Next must not
+    // carry it onto the next board (the store's law; nothing to clear here).
     const target = store.target;
     store.setDevice(value);
     updatePanel(target, (current) => {
@@ -709,16 +709,12 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
           <StepDevice
             device={store.device}
             aliasStore={store.aliasStore}
+            aliasDraft={store.aliasDraft}
             panels={store.panels}
             hasProfileForDevice={Boolean(store.profileName)}
             devicesScanning={store.panels.klipper.devicesScanning || store.panels.katapult.devicesScanning}
             onDeviceChange={handleDeviceChange}
-            onAliasChange={(alias) => {
-              aliasDraftRef.current = alias;
-              if (store.device.trim()) {
-                store.rememberDeviceAlias(store.device, alias);
-              }
-            }}
+            onAliasChange={(alias) => store.setAliasDraft(alias)}
             onScan={() => {
               TARGETS.forEach((target) => void job.scanDevices(target, true));
             }}

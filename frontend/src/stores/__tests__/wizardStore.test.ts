@@ -147,4 +147,34 @@ describe('wizardStore laws', () => {
     expect(useWizardStore.getState().profileNameDraft).toBeNull();
     expect(useWizardStore.getState().profileName).toBeNull();
   });
+
+  it('alias draft: typed on the device step, never commits until saved', () => {
+    const store = useWizardStore.getState();
+    // The prompt's input edits the DRAFT — typing must NOT touch the
+    // committed alias store (the eager-mirror bug: one keystroke made
+    // the prompt's own visibility condition flip and unmounted it).
+    store.setAliasDraft('toolhead');
+    expect(useWizardStore.getState().aliasDraft).toBe('toolhead');
+    expect(useWizardStore.getState().aliasStore).toEqual({});
+    // Step navigation PRESERVES the draft (typed values live in the
+    // store so a step remount cannot eat them).
+    store.setStep(2);
+    expect(useWizardStore.getState().aliasDraft).toBe('toolhead');
+    // A device change drops it — the draft belongs to the board it was
+    // typed for (the law the profileNameDraft test cites).
+    store.setDevice('/dev/ttyUSB0');
+    expect(useWizardStore.getState().aliasDraft).toBe('');
+    // A target switch PRESERVES it — aliases are device-scoped, not
+    // per-target (the contrast with profileNameDraft above).
+    store.setAliasDraft('toolhead');
+    store.setTarget('katapult');
+    expect(useWizardStore.getState().aliasDraft).toBe('toolhead');
+    // Committing (resolve-by-save) clears the draft.
+    store.setAliasDraft('');
+    expect(useWizardStore.getState().aliasDraft).toBe('');
+    // resetWizard clears it.
+    store.setAliasDraft('Stale');
+    useWizardStore.getState().resetWizard();
+    expect(useWizardStore.getState().aliasDraft).toBe('');
+  });
 });
