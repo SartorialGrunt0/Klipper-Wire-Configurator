@@ -29,6 +29,8 @@ export default function StepParams({
   onFieldChange,
   onFieldBlur,
   onEditDevice,
+  onClearProfile,
+  clearingProfile,
   onMethodChange,
   error,
   engine,
@@ -46,6 +48,10 @@ export default function StepParams({
   onFieldBlur: () => void;
   /** Jumps to step 1 — the step that OWNS the device value. */
   onEditDevice: () => void;
+  /** Deletes the device's saved profile and resets the fields to the
+   *  checkout's own state (the clear-profile button beside the name). */
+  onClearProfile: () => void;
+  clearingProfile: boolean;
   onMethodChange: (method: string) => void;
   error: string | null;
   engine: WizardEngine;
@@ -106,6 +112,23 @@ export default function StepParams({
             maxLength={120}
             className="min-w-0 flex-1 rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-3 py-2 text-xs text-[var(--color-text-primary)]"
           />
+          {/* Clear-profile: trash glyph (the SettingsPanel "Delete link"
+              path), grey at rest and danger on hover — the destructive
+              read rides the hover tone, the resting row stays quiet.
+              Same 34px box build as the old refresh button (p-2 + 16px
+              svg + 1px border) so the row heights stay flush. */}
+          <button
+            type="button"
+            onClick={onClearProfile}
+            disabled={clearingProfile}
+            title="Clear the saved profile and reset the fields to the checkout defaults"
+            aria-label="Clear profile"
+            className="shrink-0 rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] p-2 text-[var(--color-text-secondary)] transition-colors hover:border-[var(--color-danger)]/40 hover:text-[var(--color-danger-text)] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+              <path d="M3 6h10M6.5 6V4h3v2M5 6l.5 7h5L11 6" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
         </div>
         <div className="flex items-center gap-2">
           <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--color-text-secondary)]">Method</span>

@@ -6,9 +6,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { roadmapStates } from '../../components/flash-wizard/StepRoadmap';
 import { cancellableFromRows, rowSublabel } from '../../components/flash-wizard/StepProgress';
-import { useWizardStore } from '../../stores/wizardStore';
+import { createEmptyWizardPanel, useWizardStore, wizardLoadedPanel } from '../../stores/wizardStore';
 import { aliasForDevice } from '../../utils/flashWizard';
 import type { WizardStep } from '../../utils/flashWizard';
+import type { NativeFlashField, NativeFlashState } from '../../services/api';
 
 const STEPS: WizardStep[] = [
   { id: 'device', label: 'Device', skipped: false },
@@ -201,5 +202,76 @@ describe('wizardStore laws', () => {
     // entry (mount race: setAliasStore can land after an adoption).
     useWizardStore.getState().setAliasStore({});
     expect(aliasForDevice(useWizardStore.getState().aliasStore, 'can0:aabbccddeeff')).toBe('Trident');
+  });
+});
+
+describe('clear-profile law (the params trash button)', () => {
+  const makeState = (overrides: Partial<NativeFlashState> = {}): NativeFlashState => ({
+    target: 'klipper',
+    display_name: 'Klipper',
+    available: true,
+    error: null,
+    checkout_path: '/home/pi/klipper',
+    config_path: '/home/pi/klipper/.config',
+    out_path: '/home/pi/klipper/out',
+    config_exists: true,
+    fields: [],
+    artifacts: [],
+    primary_artifact: null,
+    flash_supported: true,
+    flash_reason: null,
+    flash_device_required: false,
+    flash_device_placeholder: '',
+    default_flash_device: '',
+    flash_device_candidates: [],
+    flash_method_candidates: [],
+    default_flash_method: 'make_flash',
+    flash_help: '',
+    ...overrides,
+  });
+
+  it('wizardLoadedPanel resets a profile-dirty panel to the checkout state', () => {
+    const field: NativeFlashField = {
+      id: 'CONFIG_MACH_STM32', kind: 'bool', symbol: 'MACH_STM32', prompt: 'STM32',
+      value: 'y', help: '', menu_path: [], assignable: ['y', 'n'],
+    };
+    const dirty = {
+      ...createEmptyWizardPanel('klipper'),
+      loaded: true,
+      isDirty: true,
+      flashMethod: 'flashtool',
+      // What a loaded profile leaves behind: sticky assignments + edited values.
+      stickyAssignments: [{ symbol: 'SOME_STICKY', value: 'y' }],
+      assignmentValues: { CONFIG_MACH_STM32: 'n' },
+      knownFields: { CONFIG_MACH_STM32: { ...field, value: 'n' } },
+    };
+    const cleared = wizardLoadedPanel(dirty, makeState({ fields: [field] }), {
+      message: 'Loaded', messageTone: 'info',
+    });
+    expect(cleared.stickyAssignments).toEqual([]);
+    expect(cleared.assignmentValues).toEqual({ CONFIG_MACH_STM32: 'y' });
+    expect(cleared.knownFields.CONFIG_MACH_STM32.value).toBe('y');
+    expect(cleared.isDirty).toBe(false);
+    // The flash METHOD is not a build parameter — it survives the reset.
+    expect(cleared.flashMethod).toBe('flashtool');
+  });
+
+  it('clearing drops the matched profile and blanks the name draft', () => {
+    const store = useWizardStore.getState();
+    store.setProfilesForTarget([{
+      name: 'Trident', target: 'klipper', checkout_path: '', flash_device: 'can0:aabbccddeeff',
+      flash_method: 'katapult_can', assignment_count: 3, created: 0, modified: 0,
+    }]);
+    store.setDevice('can0:aabbccddeeff');
+    expect(useWizardStore.getState().profileName).toBe('Trident');
+    // The trash button's store-side half: the cached list loses the
+    // deleted entry (profileName re-derives to null) and the name draft
+    // goes blank — resolveProfileSaveName resolves PAST a blank draft,
+    // so the next auto-save re-derives the name (pinned in
+    // flashWizard.test.ts).
+    useWizardStore.getState().setProfilesForTarget([]);
+    expect(useWizardStore.getState().profileName).toBeNull();
+    useWizardStore.getState().setProfileNameDraft('');
+    expect(useWizardStore.getState().profileNameDraft).toBe('');
   });
 });

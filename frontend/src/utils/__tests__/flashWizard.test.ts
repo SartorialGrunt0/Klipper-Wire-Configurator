@@ -191,6 +191,14 @@ describe('resolveProfileSaveName — editable profile name over the dedupe law',
     expect(resolveProfileSaveName({
       existingNames: [], matchedName: null, baseName: 'Trident', draftName: null,
     })).toBe('Trident');
+    // The clear-profile flow blanks the draft to '' — it must resolve
+    // exactly like an untouched field (matched name first, then base).
+    expect(resolveProfileSaveName({
+      existingNames: [], matchedName: 'Trident', baseName: 'base', draftName: '',
+    })).toBe('Trident');
+    expect(resolveProfileSaveName({
+      existingNames: [], matchedName: null, baseName: 'Trident', draftName: '',
+    })).toBe('Trident');
   });
 
   it('trims the draft (mirrors the backend strip)', () => {

@@ -76,6 +76,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   const [paramsError, setParamsError] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [startBusy, setStartBusy] = useState(false);
+  const [clearingProfile, setClearingProfile] = useState(false);
 
   useEffect(() => {
     panelsRef.current = store.panels;
@@ -380,6 +381,43 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       return { error: error instanceof Error ? error.message : 'Failed to store the flash profile.' };
     }
   }, []);
+
+  // CLEAR-PROFILE (Cliff, 2026-12-15): the trash button beside the params
+  // name blanks the profile and puts every field back to the checkout's
+  // own state. The DELETE goes first and aborts the whole clear on
+  // failure — a profile that survives a "cleared" session would simply
+  // auto-load again on the next open, so a half-clear is worse than none.
+  const handleClearProfile = useCallback(async () => {
+    const state = useWizardStore.getState();
+    const target = state.target;
+    const device = state.device.trim();
+    setClearingProfile(true);
+    // A clear IS a panel mutation: a slow mount GET or in-flight preview
+    // must not land afterwards and re-apply the profile's values.
+    beginTargetMutation(target);
+    try {
+      const existing = await api.listNativeFlashProfiles(target);
+      const matched = findProfileForDevice(existing, device);
+      if (matched) {
+        await api.deleteNativeFlashProfile(target, matched.name);
+      }
+      // The cached list loses the deleted entry, which re-derives
+      // profileName to null (nothing matches any more).
+      state.setProfilesForTarget(existing.filter((profile) => profile.name !== matched?.name));
+      // Blank the name: the empty-string draft renders the field blank
+      // (the placeholder states the auto-name rule), resolveProfileSaveName
+      // resolves PAST a blank draft on the next auto-save, and that save's
+      // setProfileName lifts the blank back to the derived name.
+      state.setProfileNameDraft('');
+      // Fields back to the checkout: loadState's wizardLoadedPanel resets
+      // sticky assignments, field values, and isDirty in one pass.
+      await loadState(target);
+    } catch (error) {
+      setParamsError(error instanceof Error ? error.message : 'Failed to clear the saved profile.');
+    } finally {
+      setClearingProfile(false);
+    }
+  }, [loadState]);
 
   const applyProfileToPanel = useCallback(async (target: FlashTargetKey, name: string): Promise<NativeFlashProfile | { error: string }> => {
     // Applying a profile IS a panel mutation: anything already in flight for
@@ -769,6 +807,8 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             onFieldChange={handleFieldChange}
             onFieldBlur={handleFieldBlur}
             onEditDevice={() => setStep(0)}
+            onClearProfile={() => void handleClearProfile()}
+            clearingProfile={clearingProfile}
             onMethodChange={handleMethodChange}
             error={paramsError}
             engine={engine}
