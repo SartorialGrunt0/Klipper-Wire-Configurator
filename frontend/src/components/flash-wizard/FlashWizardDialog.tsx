@@ -761,13 +761,14 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
           <StepParams
             target={store.target}
             panel={panel}
+            device={store.device}
             aliasStore={store.aliasStore}
             profileName={paramsProfileName}
             previewPending={previewPending}
             onProfileNameChange={(name) => store.setProfileNameDraft(name)}
             onFieldChange={handleFieldChange}
             onFieldBlur={handleFieldBlur}
-            onDeviceChange={handleDeviceChange}
+            onEditDevice={() => setStep(0)}
             onMethodChange={handleMethodChange}
             error={paramsError}
             engine={engine}
