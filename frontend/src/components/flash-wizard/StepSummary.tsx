@@ -40,7 +40,6 @@ export default function StepSummary({
   aliasStore,
   panel,
   profileName,
-  assignmentCount,
   onEditParams,
   onStart,
   busy,
@@ -52,7 +51,6 @@ export default function StepSummary({
   aliasStore: Record<string, string>;
   panel: WizardPanelState;
   profileName: string | null;
-  assignmentCount: number;
   onEditParams: () => void;
   onStart: (kind: 'build' | 'flash') => void;
   busy: boolean;
@@ -107,11 +105,10 @@ export default function StepSummary({
               {methodState?.label || 'No supported method'}
               {methodState && <HelpPopover text={methodState.description} />}
             </span>
-            {methodState && <p className="mt-1 text-[11px] text-[var(--color-text-secondary)]">{methodState.description}</p>}
           </Row>
           <Row label="Profile">
             <span className="inline-flex items-center justify-end gap-2">
-              {profileName ? `${profileName} (${assignmentCount} assignment${assignmentCount === 1 ? '' : 's'})` : 'Not saved yet'}
+              {profileName || 'Not saved yet'}
               {/* Same law as the checkout row's `change`: the button is
                   the row's EDIT affordance — here it jumps back to the
                   params step (the profile's fields live THERE). */}

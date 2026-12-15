@@ -822,7 +822,6 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             aliasStore={store.aliasStore}
             panel={panel}
             profileName={store.profileName}
-            assignmentCount={Object.keys(panel.assignmentValues).length}
             onEditParams={() => setStep(2)}
             onStart={(kind) => void handleStart(kind)}
             busy={startBusy || anyPanelBusy}
