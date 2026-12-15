@@ -20,7 +20,7 @@ import {
   formatBytes,
   mergeDeviceCandidates,
 } from '../../utils/flashPanel';
-import { aliasForDevice, formatDeviceLabel } from '../../utils/flashWizard';
+import { aliasForDevice, downloadableArtifacts, formatDeviceLabel } from '../../utils/flashWizard';
 import HelpPopover from '../firmware/HelpPopover';
 import type { WizardEngine } from './wizardEngine';
 import type { WizardPanelState } from '../../stores/wizardStore';
@@ -74,7 +74,11 @@ export default function StepSummary({
   const printGuardNotice = flashPrintGuardNotice(panel.flashState?.print_guard);
   const katapultNotice = flashNeedsKatapultNotice(candidate, device.trim());
   const artifacts = panel.commandResult?.artifacts || panel.flashState?.artifacts || [];
-  const primary = panel.commandResult?.primary_artifact || panel.flashState?.primary_artifact || null;
+  const downloads = downloadableArtifacts(artifacts);
+  // The leading file is the NEWEST flashable image, not the backend's
+  // name-ranked primary (which on a non-RP checkout can be a stale
+  // cross-family .uf2) — same law StepProgress lists by.
+  const primary = downloads[0] || null;
   const displayName = target === 'klipper' ? 'Klipper' : 'Katapult';
   const flashDisabled = busy
     || !panel.flashState?.available
@@ -175,7 +179,10 @@ export default function StepSummary({
           </div>
           <Row label="Artifact">
             {primary ? (
-              <span className="font-mono text-[11px]">{primary.name} ({formatBytes(primary.size)})</span>
+              <span className="font-mono text-[11px]">
+                {primary.name} ({formatBytes(primary.size)})
+                {downloads.length > 1 ? ` +${downloads.length - 1} more` : ''}
+              </span>
             ) : artifacts.length > 0 ? (
               <span className="font-mono text-[11px]">{artifacts.length} file(s) in out/</span>
             ) : (

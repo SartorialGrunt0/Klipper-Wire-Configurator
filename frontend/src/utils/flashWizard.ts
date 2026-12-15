@@ -11,6 +11,7 @@
 import { buildPanelAssignments } from './flashPanel';
 import type {
   FlashTargetKey,
+  NativeFlashArtifact,
   NativeFlashField,
   NativeFlashJobStatus,
   NativeFlashJobStep,
@@ -273,6 +274,49 @@ export function commandLogView(sources: {
     return tail;
   }
   return sources.result?.log || tail;
+}
+
+/**
+ * Downloadable firmware for the post-build space (Cliff 2026-12-15: "show
+ * both the .uf2 and the .bin file to download"). ONE law, two consumers
+ * (StepProgress list + the build toast), so the message and the list can
+ * never disagree about which file leads.
+ *
+ * WHY the list replaces the old single `primary_artifact` button: the
+ * backend's primary is picked by a NAME-PRIORITY table
+ * (`_TARGET_ARTIFACT_PRIORITY` — `klipper.uf2` outranks `klipper.bin`) and
+ * `out/` is never cleaned, so a stale cross-family leftover — a `.uf2` from
+ * an RP2040 build months ago sitting in an STM32 checkout — wins the slot and
+ * the UI names/offers a file this build never produced (only
+ * `src/rp2040/Makefile` emits a `.uf2` in either tree). Instead of guessing
+ * one file, offer every flashable image and let the mtimes decide the order:
+ *
+ *   • keep `.bin` / `.uf2` / `.hex` (suffix check, case-insensitive —
+ *     `klipper.elf.hex` is flashable, `klipper.elf` is not);
+ *   • drop `.elf` — debug binaries, never flashed, ~1 MB of noise;
+ *   • NEWEST `modified` first, so the firmware THIS build wrote leads and an
+ *     older cross-family leftover follows it (still downloadable);
+ *   • equal mtimes break by name ascending — a build emits its formats within
+ *     the same second, and the order must not depend on `iterdir`.
+ */
+export function downloadableArtifacts(artifacts: NativeFlashArtifact[] | null | undefined): NativeFlashArtifact[] {
+  return (artifacts || [])
+    .filter((artifact) => {
+      const suffix = String(artifact.name).toLowerCase().split('.').pop() || '';
+      return suffix === 'bin' || suffix === 'uf2' || suffix === 'hex';
+    })
+    .sort((left, right) => (right.modified - left.modified) || (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+}
+
+/** The ONE file the build-complete message names — the leading
+ * downloadable (newest flashable image), never the name-ranked primary: a
+ * stale cross-family `.uf2` must not headline a build that wrote a `.bin`.
+ * Falls back to the primary when nothing carries a flashable suffix. */
+export function builtArtifactName(result: {
+  artifacts?: NativeFlashArtifact[] | null;
+  primary_artifact?: NativeFlashArtifact | null;
+} | null | undefined): string | null {
+  return downloadableArtifacts(result?.artifacts)[0]?.name ?? result?.primary_artifact?.name ?? null;
 }
 
 /** Profile payload for the wizard's silent auto-save (D3) — the SAME

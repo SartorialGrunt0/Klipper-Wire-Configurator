@@ -10,7 +10,9 @@ import {
   adoptProfileAlias,
   aliasForDevice,
   buildWizardProfilePayload,
+  builtArtifactName,
   commandLogView,
+  downloadableArtifacts,
   findProfileForDevice,
   formatDeviceLabel,
   normalizeDeviceKey,
@@ -21,7 +23,7 @@ import {
   resolveProfileSaveName,
   stepRowsFromStatus,
 } from '@/utils/flashWizard';
-import type { NativeFlashField, NativeFlashJobStatus, NativeFlashProfileSummary } from '@/services/api';
+import type { NativeFlashArtifact, NativeFlashField, NativeFlashJobStatus, NativeFlashProfileSummary } from '@/services/api';
 
 function makeStatus(overrides: Partial<NativeFlashJobStatus>): NativeFlashJobStatus {
   return {
@@ -314,6 +316,106 @@ describe('commandLogView — D6 log-source precedence (pins FirmwareDialog liveL
     // The one-poll race between running=false and result arriving — the
     // tail keeps the output on screen instead of flashing the empty state.
     expect(commandLogView({ running: false, liveTail: ['$ make'], result: null })).toBe('$ make');
+  });
+});
+
+describe('downloadableArtifacts — the post-build download list (Cliff 2026-12-15)', () => {
+  function makeArtifact(overrides: Partial<NativeFlashArtifact>): NativeFlashArtifact {
+    return {
+      name: 'klipper.bin',
+      path: `/home/pi/klipper/out/${overrides.name ?? 'klipper.bin'}`,
+      size: 44508,
+      modified: 1797332177,
+      ...overrides,
+    };
+  }
+
+  it('lists BOTH flashable formats — no single "primary" guess', () => {
+    const list = downloadableArtifacts([
+      makeArtifact({ name: 'klipper.bin' }),
+      makeArtifact({ name: 'klipper.uf2', size: 88064, modified: 1797332178 }),
+    ]);
+    expect(list.map((a) => a.name)).toEqual(['klipper.uf2', 'klipper.bin']);
+  });
+
+  it('never offers a debug ELF — it is not flashable firmware', () => {
+    const list = downloadableArtifacts([
+      makeArtifact({ name: 'klipper.elf', size: 1435444 }),
+      makeArtifact({ name: 'klipper.bin' }),
+    ]);
+    expect(list.map((a) => a.name)).toEqual(['klipper.bin']);
+  });
+
+  it('THE STALE-FAMILY CASE: a months-old .uf2 cannot lead the list ahead of the file this build produced', () => {
+    // ~/klipper/out reality on an STM32F446 checkout: klipper.uf2 from the
+    // Aug-16 Pico test, klipper.bin from today's build. Newest first puts the
+    // current firmware in front and leaves the stale one downloadable below.
+    const list = downloadableArtifacts([
+      makeArtifact({ name: 'klipper.uf2', modified: 1786907983 }),
+      makeArtifact({ name: 'klipper.bin', modified: 1797332177 }),
+      makeArtifact({ name: 'klipper.elf', size: 1435444, modified: 1797332177 }),
+    ]);
+    expect(list.map((a) => a.name)).toEqual(['klipper.bin', 'klipper.uf2']);
+  });
+
+  it('THE SAME TRAP ON KATAPULT: rebuilding the F042 after a Pico build lists all images, fresh ones first', () => {
+    // ~/katapult/out after Katapult is built for an RP2040 part and then
+    // rebuilt for stm32f042x6 without cleaning — the backend table crowns
+    // katapult.uf2 (priority 0) over katapult.bin (priority 2), exactly the
+    // klipper case. The ELF is noise; both .bin images are real choices.
+    const list = downloadableArtifacts([
+      makeArtifact({ name: 'katapult.uf2', modified: 1786907983 }),
+      makeArtifact({ name: 'katapult.withclear.uf2', modified: 1786907983 }),
+      makeArtifact({ name: 'katapult.bin', modified: 1797332177 }),
+      makeArtifact({ name: 'canboot.bin', modified: 1797332177 }),
+      makeArtifact({ name: 'katapult.elf', size: 617872, modified: 1797332177 }),
+    ]);
+    expect(list.map((a) => a.name)).toEqual(['canboot.bin', 'katapult.bin', 'katapult.uf2', 'katapult.withclear.uf2']);
+    expect(builtArtifactName({ artifacts: list, primary_artifact: { name: 'katapult.uf2', path: '/o/katapult.uf2', size: 1, modified: 1786907983 } })).toBe('canboot.bin');
+  });
+
+  it('keeps every flashable format Klipper emits (.bin / .uf2 / .hex)', () => {
+    const list = downloadableArtifacts([
+      makeArtifact({ name: 'klipper.elf.hex', modified: 100 }),
+      makeArtifact({ name: 'ar100.bin', modified: 100 }),
+      makeArtifact({ name: 'pru0.elf', size: 999, modified: 100 }),
+    ]);
+    expect(list.map((a) => a.name)).toEqual(['ar100.bin', 'klipper.elf.hex']);
+  });
+
+  it('is deterministic on equal mtimes (name ascending, never list order)', () => {
+    const list = downloadableArtifacts([
+      makeArtifact({ name: 'katapult.withclear.uf2', modified: 500 }),
+      makeArtifact({ name: 'canboot.bin', modified: 500 }),
+      makeArtifact({ name: 'katapult.bin', modified: 500 }),
+    ]);
+    expect(list.map((a) => a.name)).toEqual(['canboot.bin', 'katapult.bin', 'katapult.withclear.uf2']);
+  });
+
+  it('empty / missing input is an empty list, never an error', () => {
+    expect(downloadableArtifacts([])).toEqual([]);
+    expect(downloadableArtifacts(undefined as unknown as NativeFlashArtifact[])).toEqual([]);
+  });
+});
+
+describe('builtArtifactName — what the build-complete message names (same law as the list)', () => {
+  const bin: NativeFlashArtifact = { name: 'klipper.bin', path: '/o/klipper.bin', size: 44508, modified: 1797332177 };
+  const staleUf2: NativeFlashArtifact = { name: 'klipper.uf2', path: '/o/klipper.uf2', size: 88064, modified: 1786907983 };
+
+  it('names the file THIS build wrote, not the stale cross-family .uf2 the priority table crowns', () => {
+    expect(builtArtifactName({ artifacts: [staleUf2, bin], primary_artifact: staleUf2 })).toBe('klipper.bin');
+  });
+
+  it('falls back to the primary only when nothing carries a flashable suffix', () => {
+    const elf: NativeFlashArtifact = { name: 'klipper.elf', path: '/o/klipper.elf', size: 1435444, modified: 1797332177 };
+    expect(builtArtifactName({ artifacts: [elf], primary_artifact: elf })).toBe('klipper.elf');
+    expect(builtArtifactName({ artifacts: [], primary_artifact: staleUf2 })).toBe('klipper.uf2');
+  });
+
+  it('empty / missing result is null (the message says "Build completed in …")', () => {
+    expect(builtArtifactName({ artifacts: [], primary_artifact: null })).toBeNull();
+    expect(builtArtifactName(null)).toBeNull();
+    expect(builtArtifactName(undefined)).toBeNull();
   });
 });
 

@@ -14,9 +14,10 @@
  * terminal (cleanup always completes; a Cancel there would 409).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { NativeFlashJobStatus } from '../../services/api';
+import type { NativeFlashArtifact, NativeFlashJobStatus } from '../../services/api';
 import { downloadNativeFlashArtifact } from '../../services/api';
-import { commandLogView, stepRowsFromStatus, type WizardStepRow } from '../../utils/flashWizard';
+import { formatBytes, formatModified } from '../../utils/flashPanel';
+import { commandLogView, downloadableArtifacts, stepRowsFromStatus, type WizardStepRow } from '../../utils/flashWizard';
 import type { WizardPanelState } from '../../stores/wizardStore';
 
 /** The make_flash plan compiles INSIDE `make flash` (no separate build
@@ -85,7 +86,7 @@ export default function StepProgress({
 }) {
   const [logOpen, setLogOpen] = useState(false);
   const logRef = useRef<HTMLDivElement | null>(null);
-  const [downloadBusy, setDownloadBusy] = useState(false);
+  const [downloadBusy, setDownloadBusy] = useState<string | null>(null);
 
   const running = Boolean(jobStatus?.running);
   const rows = useMemo(() => stepRowsFromStatus(jobStatus), [jobStatus]);
@@ -106,23 +107,31 @@ export default function StepProgress({
   const primary = result?.primary_artifact || panel.commandResult?.primary_artifact || panel.flashState?.primary_artifact || null;
   const canCancel = cancellableFromRows(rows, running);
 
-  async function download() {
-    if (!primary) {
-      return;
-    }
-    setDownloadBusy(true);
+  /** BOTH firmware formats, newest first — never a single "primary" guess.
+   * The backend primary ranks by FILENAME (`klipper.uf2` beats `klipper.bin`)
+   * and `out/` is never cleaned, so on a non-RP checkout it can be a stale
+   * cross-family leftover; the list + mtimes let the user pick. Law lives in
+   * `downloadableArtifacts`. The primary-only fallback keeps the affordance
+   * alive in the degenerate case where nothing matches a flashable suffix. */
+  const downloads = downloadableArtifacts(
+    result?.artifacts || panel.commandResult?.artifacts || panel.flashState?.artifacts,
+  );
+  const downloadList: NativeFlashArtifact[] = downloads.length > 0 ? downloads : primary ? [primary] : [];
+
+  async function download(artifact: NativeFlashArtifact) {
+    setDownloadBusy(artifact.name);
     try {
-      const blob = await downloadNativeFlashArtifact(target, primary.name, panel.checkoutPath.trim() || undefined);
+      const blob = await downloadNativeFlashArtifact(target, artifact.name, panel.checkoutPath.trim() || undefined);
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = primary.name;
+      link.download = artifact.name;
       document.body.appendChild(link);
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
     } finally {
-      setDownloadBusy(false);
+      setDownloadBusy(null);
     }
   }
 
@@ -178,19 +187,35 @@ export default function StepProgress({
         )}
       </section>
 
-      {kind === 'build' && succeeded && primary && (
-        <div className="flex justify-center rounded-xl border border-[var(--color-success-strong)]/40 bg-[var(--color-success-strong)]/5 p-4">
-          <button
-            type="button"
-            onClick={() => void download()}
-            disabled={downloadBusy}
-            className="flex items-center gap-2 rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] disabled:opacity-50"
-          >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-              <path d="M2 10v3a1 1 0 001 1h10a1 1 0 001-1v-3M8 11V2M5 5l3-3 3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            {downloadBusy ? 'Downloading…' : `Download ${primary.name}`}
-          </button>
+      {kind === 'build' && succeeded && downloadList.length > 0 && (
+        <div className="rounded-xl border border-[var(--color-success-strong)]/40 bg-[var(--color-success-strong)]/5 p-4">
+          <h3 className="mb-2 text-sm font-semibold text-[var(--color-text-primary)]">Download firmware</h3>
+          <div className="space-y-2">
+            {downloadList.map((artifact) => (
+              <div
+                key={artifact.name}
+                className="flex items-center justify-between gap-3 rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)]/50 px-3 py-2"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-[var(--color-text-primary)]">{artifact.name}</p>
+                  <p className="mt-1 text-[11px] text-[var(--color-text-secondary)]">
+                    {formatBytes(artifact.size)} • {formatModified(artifact.modified)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void download(artifact)}
+                  disabled={downloadBusy !== null}
+                  className="flex shrink-0 items-center gap-1.5 rounded-md bg-[var(--color-bg-tertiary)] px-3 py-1.5 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] disabled:opacity-50"
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                    <path d="M2 10v3a1 1 0 001 1h10a1 1 0 001-1v-3M8 11V2M5 5l3-3 3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  {downloadBusy === artifact.name ? 'Downloading…' : 'Download'}
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import * as api from '../services/api';
 import type { FlashTargetKey, NativeFlashJobStatus } from '../services/api';
+import { builtArtifactName } from '../utils/flashWizard';
 import { useWizardStore } from '../stores/wizardStore';
 
 const JOB_POLL_MS = 1500;
@@ -88,6 +89,10 @@ export function useFlashJob() {
     }
     const result = status.result;
     const kind = status.kind;
+    // Names the NEWEST flashable image, not the name-ranked primary (see
+    // `builtArtifactName`) — a build that wrote a .bin must not announce the
+    // stale cross-family .uf2 sitting in out/.
+    const builtName = builtArtifactName(result);
     store.updatePanel(target, (current) => ({
       ...current,
       status: 'idle',
@@ -107,8 +112,8 @@ export function useFlashJob() {
         : current.flashState,
       message: result?.success
         ? kind === 'build'
-          ? result.primary_artifact
-            ? `Built ${result.primary_artifact.name} in ${result.out_path}`
+          ? builtName
+            ? `Built ${builtName} in ${result.out_path}`
             : `Build completed in ${result.out_path}`
           : `${result.flash_method || current.flashMethod || 'Flash'} completed${result.flash_device ? ` using ${result.flash_device}` : ''}.`
         : result?.error || (kind === 'build' ? 'Build failed.' : 'Flash failed.'),
