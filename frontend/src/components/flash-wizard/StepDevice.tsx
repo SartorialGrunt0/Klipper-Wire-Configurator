@@ -1,8 +1,18 @@
 /**
- * StepDevice — detected hardware + manual entry (D1) + the alias prompt
- * (D1b): selecting a detected board with no stored alias opens a name
- * input, persisted via PUT /flash/device-aliases on Next. Labels render
- * as `alias — device`. Back from here closes the dialog.
+ * StepDevice — detected hardware as click-to-select cards + an
+ * always-visible manual entry box (D1) + the alias prompt (D1b):
+ * selecting a detected board with no stored alias opens a name input,
+ * persisted via PUT /flash/device-aliases on Next. Labels render as
+ * `alias — device`. Back from here closes the dialog.
+ *
+ * The candidate list is INLINE (2026-12-14, Cliff): a dropdown buried
+ * the options behind a click, so every candidate renders as a card
+ * instead — StepTarget's selected/hover idiom, the same
+ * `flashModeChip`, and the same 256px budget the old portal dropdown
+ * had (max-h-64 + internal scroll, so a port farm doesn't stretch the
+ * step). Clicking a card feeds onDeviceChange exactly like picking
+ * from the dropdown did; selection highlights via normalizeDeviceKey
+ * so a bare CAN UUID ≡ can0:<uuid> still matches the typed value.
  *
  * The prompt's typed value is the STORE's aliasDraft — never the
  * committed aliasStore (visibility keys on the committed alias; a
@@ -11,9 +21,8 @@
  */
 import { useMemo } from 'react';
 import type { FlashTargetKey, NativeFlashDeviceCandidate } from '../../services/api';
-import { mergeDeviceCandidates } from '../../utils/flashPanel';
+import { flashModeChip, mergeDeviceCandidates } from '../../utils/flashPanel';
 import { aliasForDevice, formatDeviceLabel, normalizeDeviceKey } from '../../utils/flashWizard';
-import FlashDeviceField from '../firmware/FlashDeviceField';
 import type { WizardEngine } from './wizardEngine';
 import type { WizardPanelState } from '../../stores/wizardStore';
 
@@ -58,28 +67,15 @@ export default function StepDevice({
     return unique;
   }, [panels]);
 
-  const storedAlias = device.trim() ? aliasForDevice(aliasStore, device) : undefined;
-  const aliasAsked = device.trim() !== '' && !storedAlias;
+  const trimmedDevice = device.trim();
+  const selectedKey = trimmedDevice ? normalizeDeviceKey(trimmedDevice) : '';
+  const storedAlias = trimmedDevice ? aliasForDevice(aliasStore, device) : undefined;
+  const aliasAsked = trimmedDevice !== '' && !storedAlias;
 
   return (
     <div className="space-y-4">
-      <div>
-        <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">Which board are we flashing?</h3>
-        <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-          Pick a detected device or enter one manually (serial path, /dev/…, CAN UUID).
-        </p>
-      </div>
-
-      <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <FlashDeviceField
-            value={device}
-            onChange={onDeviceChange}
-            placeholder="/dev/ttyUSB0, can0:&lt;uuid&gt;, or a USB serial"
-            candidates={candidates}
-            formatValue={(value) => formatDeviceLabel(value, aliasForDevice(aliasStore, value))}
-          />
-        </div>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">Select a device to flash</h3>
         <button
           type="button"
           onClick={onScan}
@@ -95,10 +91,58 @@ export default function StepDevice({
         </button>
       </div>
 
+      <div className={`max-h-64 space-y-2 overflow-y-auto transition-opacity ${devicesScanning ? 'opacity-60' : ''}`}>
+        {candidates.map((candidate) => {
+          const selected = selectedKey !== '' && normalizeDeviceKey(candidate.value) === selectedKey;
+          const chip = flashModeChip(candidate);
+          return (
+            <button
+              key={`${candidate.value}:${candidate.label}`}
+              type="button"
+              onClick={() => onDeviceChange(candidate.value)}
+              className={`block w-full rounded-xl border p-3 text-left transition-colors ${
+                selected
+                  ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5'
+                  : 'border-[var(--color-bg-tertiary)] hover:border-[var(--color-accent)]/50'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <p className="min-w-0 truncate text-xs font-mono text-[var(--color-text-primary)]">
+                  {formatDeviceLabel(candidate.value, aliasForDevice(aliasStore, candidate.value))}
+                </p>
+                {chip && (
+                  <span
+                    className={`shrink-0 rounded-full border border-[var(--color-bg-tertiary)] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] ${chip.tone}`}
+                  >
+                    {chip.label}
+                  </span>
+                )}
+              </div>
+              {candidate.label !== candidate.value && (
+                <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{candidate.label}</p>
+              )}
+            </button>
+          );
+        })}
+        {candidates.length === 0 && (
+          <p className="text-xs text-[var(--color-text-secondary)]">
+            {devicesScanning ? 'Scanning for devices…' : 'No devices detected yet.'}
+          </p>
+        )}
+      </div>
+
+      <input
+        type="text"
+        value={device}
+        onChange={(event) => onDeviceChange(event.target.value)}
+        placeholder="/dev/ttyUSB0, can0:&lt;uuid&gt;, or a USB serial"
+        className="w-full rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-3 py-2 text-xs font-mono text-[var(--color-text-primary)]"
+      />
+
       {aliasAsked && (
         <div className="rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)]/60 p-3">
           <label className="mb-1 block text-xs font-medium text-[var(--color-text-secondary)]">
-            Name this board <span className="font-mono text-[10px]">({device.trim()})</span> so you recognise it next time
+            Name this board <span className="font-mono text-[10px]">({trimmedDevice})</span> so you recognise it next time
           </label>
           <input
             type="text"
@@ -112,7 +156,7 @@ export default function StepDevice({
         </div>
       )}
 
-      {device.trim() && hasProfileForDevice && (
+      {trimmedDevice && hasProfileForDevice && (
         <p className="text-xs text-[var(--color-text-secondary)]">
           A saved config exists for this device — the wizard will load it and skip the Params step.
         </p>
