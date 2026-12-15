@@ -94,6 +94,12 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
 
   const loadState = useCallback(async (target: FlashTargetKey, overridePath?: string) => {
     const requestedPath = overridePath?.trim();
+    // A slow GET may land AFTER the user applied a profile or edited a
+    // field (the Pi-class hosts take seconds). Its response describes the
+    // bare .config, so if any panel mutation started while this fetch was
+    // in flight, the response must be dropped, not merged — otherwise the
+    // freshly applied profile silently reverts to disk state.
+    const capturedEpoch = previewEpochsRef.current[target].current;
     updatePanel(target, (panel) => ({
       ...panel,
       status: 'loading',
@@ -104,6 +110,9 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     try {
       const result = await api.getNativeFlashState(target, requestedPath || undefined);
       updatePanel(target, (panel) => {
+        if (previewEpochsRef.current[target].isStale(capturedEpoch)) {
+          return panel;
+        }
         if (!result.available) {
           return wizardLoadedPanel(panel, result, {
             message: result.error || `${result.display_name} is not available on this SBC.`,
@@ -116,13 +125,18 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
         return wizardLoadedPanel(panel, result, { message, messageTone: 'info' });
       });
     } catch (error) {
-      updatePanel(target, (panel) => ({
-        ...panel,
-        status: 'idle',
-        loaded: true,
-        message: error instanceof Error ? error.message : 'Failed to load the flash target configuration.',
-        messageTone: 'error',
-      }));
+      updatePanel(target, (panel) => {
+        if (previewEpochsRef.current[target].isStale(capturedEpoch)) {
+          return panel;
+        }
+        return {
+          ...panel,
+          status: 'idle',
+          loaded: true,
+          message: error instanceof Error ? error.message : 'Failed to load the flash target configuration.',
+          messageTone: 'error',
+        };
+      });
     }
   }, [updatePanel]);
 
@@ -342,6 +356,10 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   }, []);
 
   const applyProfileToPanel = useCallback(async (target: FlashTargetKey, name: string): Promise<NativeFlashProfile | { error: string }> => {
+    // Applying a profile IS a panel mutation: anything already in flight for
+    // this target (the mount-time GET especially) must not land afterwards
+    // and overwrite the profile's fields with bare .config state.
+    beginTargetMutation(target);
     let loadedProfile: NativeFlashProfile;
     try {
       loadedProfile = await api.loadNativeFlashProfile(target, name);
@@ -606,6 +624,9 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
 
   function handleFieldChange(fieldId: string, value: string, previewImmediately: boolean) {
     const target = store.target;
+    // The edit itself outranks any response still in flight (an earlier
+    // preview, a slow GET); stale responses must not overwrite it.
+    beginTargetMutation(target);
     const panelState = panelsRef.current[target];
     const nextFields = panelState.fields.map((field) => (field.id === fieldId ? { ...field, value } : field));
     const changedField = nextFields.find((field) => field.id === fieldId);
@@ -620,6 +641,9 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       knownFields: nextKnownFields,
       assignmentValues: nextAssignments,
       isDirty: true,
+      // The killed in-flight preview would have been the only thing to
+      // settle 'previewing'; text edits settle it on blur instead.
+      status: previewImmediately ? current.status : 'idle',
     }));
     if (previewImmediately) {
       schedulePreview(target);
@@ -632,6 +656,9 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   }
 
   function handleDeviceChange(value: string) {
+    // Device/method picks live in the panel too — a late loadState would
+    // otherwise resolve the method back over the user's pick.
+    beginTargetMutation(store.target);
     // A draft alias belongs to the device it was typed for; changing the
     // device without pressing Next must not carry it onto the next board.
     aliasDraftRef.current = '';
@@ -647,6 +674,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   }
 
   function handleMethodChange(method: string) {
+    beginTargetMutation(store.target);
     updatePanel(store.target, (current) => {
       const currentMethod = current.flashMethod || current.flashState?.default_flash_method || '';
       const currentMethodState = flashMethodRecord(current.flashState, currentMethod);

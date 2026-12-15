@@ -196,6 +196,75 @@ describe('buildPanelAssignments', () => {
       { symbol: 'FIELD_TWO', value: 'y' },
     ]);
   });
+
+  // A saved profile stores the =y of whichever option of a choice was
+  // selected at save time. If that stale sibling rides along in every
+  // payload, the server re-applies the profile's old option each round and
+  // the panel snaps back to the profile's state — the reported bug: "editing
+  // the params of a previously saved device profile changes it back to the
+  // saved profile". Every option of every visible choice is therefore
+  // stripped from the merged payload; the current selection is re-added by
+  // the field pass.
+  const choice = (id: string, value: string, symbols: string[]): NativeFlashField => makeField({
+    id,
+    kind: 'choice',
+    symbol: null,
+    value,
+    options: symbols.map((symbol) => ({ symbol, prompt: symbol, selected: symbol === value })),
+  });
+  const chipSticky: NativeFlashProfileAssignment[] = [
+    { symbol: 'MACH_STM32', value: 'y' },
+    { symbol: 'MACH_STM32F042', value: 'y' },
+    { symbol: 'WANT_ADC', value: 'y' },
+  ];
+
+  it('drops the profile\'s stale choice selection so only the current one is sent', () => {
+    const fields = {
+      ARCH: choice('ARCH', 'MACH_STM32', ['MACH_AVR', 'MACH_STM32']),
+      PROC: choice('PROC', 'MACH_STM32F103', ['MACH_STM32F042', 'MACH_STM32F103']),
+      ADC: makeField({ id: 'ADC', symbol: 'WANT_ADC', value: 'n' }),
+    };
+    const out = buildPanelAssignments(
+      { ARCH: 'MACH_STM32', PROC: 'MACH_STM32F103', ADC: 'n' },
+      fields,
+      chipSticky,
+    );
+    expect(out).not.toContainEqual({ symbol: 'MACH_STM32F042', value: 'y' });
+    expect(out).toContainEqual({ symbol: 'MACH_STM32F103', value: 'y' });
+    expect(out).toContainEqual({ symbol: 'MACH_STM32', value: 'y' });
+    expect(out).toContainEqual({ symbol: 'WANT_ADC', value: 'n' });
+  });
+
+  it('an untouched profile-loaded choice still selects exactly one option', () => {
+    const fields = {
+      PROC: choice('PROC', 'MACH_STM32F042', ['MACH_STM32F042', 'MACH_STM32F103']),
+    };
+    const out = buildPanelAssignments({ PROC: 'MACH_STM32F042' }, fields, chipSticky);
+    expect(out.filter((a) => a.symbol === 'MACH_STM32F042')).toEqual([{ symbol: 'MACH_STM32F042', value: 'y' }]);
+    expect(out).not.toContainEqual({ symbol: 'MACH_STM32F103', value: 'y' });
+  });
+
+  it('a choice with no current selection goes silent — stale siblings are never re-applied', () => {
+    const fields = {
+      PROC: choice('PROC', '', ['MACH_STM32F042', 'MACH_STM32F103']),
+    };
+    const out = buildPanelAssignments({ PROC: '' }, fields, chipSticky);
+    expect(out).not.toContainEqual({ symbol: 'MACH_STM32F042', value: 'y' });
+    expect(out).not.toContainEqual({ symbol: 'MACH_STM32F103', value: 'y' });
+    expect(out).toContainEqual({ symbol: 'MACH_STM32', value: 'y' });
+    expect(out).toContainEqual({ symbol: 'WANT_ADC', value: 'y' });
+  });
+
+  it('choice selections land after the sticky profile bools they depend on', () => {
+    const fields = {
+      PROC: choice('PROC', 'MACH_STM32F103', ['MACH_STM32F042', 'MACH_STM32F103']),
+      ADC: makeField({ id: 'ADC', symbol: 'WANT_ADC', value: 'y' }),
+    };
+    const out = buildPanelAssignments({ PROC: 'MACH_STM32F103', ADC: 'y' }, fields, chipSticky);
+    const indexOf = (symbol: string) => out.findIndex((a) => a.symbol === symbol);
+    expect(indexOf('WANT_ADC')).toBeGreaterThanOrEqual(0);
+    expect(indexOf('WANT_ADC')).toBeLessThan(indexOf('MACH_STM32F103'));
+  });
 });
 
 describe('flashMethodRecord / resolveMethodDefaultDevice', () => {
