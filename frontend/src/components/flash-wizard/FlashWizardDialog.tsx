@@ -29,9 +29,9 @@ import {
   buildWizardProfilePayload,
   findProfileForDevice,
   planAliasSync,
+  planProfileSave,
   planWizardSteps,
   profileNameForDevice,
-  resolveProfileSaveName,
 } from '../../utils/flashWizard';
 import {
   useWizardStore,
@@ -279,16 +279,17 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     } catch (error) {
       return { error: error instanceof Error ? error.message : 'Failed to read saved profiles.' };
     }
-    const matched = findProfileForDevice(existing, device);
-    // Editable-name law: the params header's draft wins, then the
-    // matched profile's name, then the device/alias base — collisions
-    // with OTHER profiles dedupe (never a silent overwrite-by-name).
-    const name = resolveProfileSaveName({
-      existingNames: existing.map((profile) => profile.name),
-      matchedName: matched?.name ?? null,
-      baseName: (alias || device || 'flash').trim(),
+    // W2 save-path fork: device saves re-dedupe by device and delete the
+    // old name on rename (D3); device-less saves overwrite BY NAME (never
+    // a " (2)"). planProfileSave encodes both laws + the re-key rule.
+    const plan = planProfileSave({
+      existing,
+      device,
+      selectedDevicelessName: state.selectedDevicelessName,
       draftName: state.profileNameDraft,
+      baseName: (alias || device || 'flash').trim(),
     });
+    const name = plan.name;
     const payload = buildWizardProfilePayload({
       name,
       target,
@@ -327,14 +328,15 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
         flashDevice: payload.flash_device || undefined,
         flashMethod: payload.flash_method || undefined,
         assignments: payload.assignments,
-        overwrite: Boolean(matched),
+        overwrite: plan.overwrite,
       });
-      // Rename law: a device gets ONE profile (D3) — when the saved name
-      // replaced a matched profile's name, the OLD-named file goes too.
-      // Best-effort: a failed delete only leaves a stale extra (device
-      // matching lists by modified-desc, so the fresh copy wins).
-      if (matched && matched.name !== name) {
-        await api.deleteNativeFlashProfile(target, matched.name).catch(() => undefined);
+      // Rename law: a device gets ONE profile (D3), a device-less profile
+      // is keyed by NAME — when the saved name moved off the old one, the
+      // OLD-named file goes too. Best-effort: a failed delete only leaves
+      // a stale extra (device matching lists by modified-desc, so the
+      // fresh copy wins).
+      if (plan.deleteName) {
+        await api.deleteNativeFlashProfile(target, plan.deleteName).catch(() => undefined);
       }
       state.setProfileName(name);
       // Unification: the alias follows the saved name BEFORE the list
@@ -344,7 +346,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       // The fresh summary replaces BOTH name slots so the device can
       // never match a stale old-named entry.
       state.setProfilesForTarget([
-        ...existing.filter((profile) => profile.name !== name && profile.name !== matched?.name),
+        ...existing.filter((profile) => profile.name !== name && profile.name !== plan.deleteName),
         {
           name,
           target,
