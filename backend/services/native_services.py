@@ -11,6 +11,7 @@ import stat
 import platform
 import socket
 import subprocess
+import uuid
 import httpx
 from pathlib import Path
 from typing import Any, TypedDict
@@ -685,11 +686,18 @@ def set_flash_device_alias(device: str, alias: str) -> dict[str, str]:
     aliases = flash_device_aliases()
     aliases[normalized_device] = normalized_alias
     alias_file = _flash_device_aliases_file()
-    # Pid-suffixed temp name, matching save_settings (:457): a fixed ".tmp"
-    # name lets two concurrent writers collide on the same temp path — one's
-    # replace() can then raise FileNotFoundError (500) or clobber the other's
-    # entry. Cleanup on failure keeps a crashed write from leaving residue.
-    temp_path = alias_file.with_name(f"{alias_file.name}.tmp.{os.getpid()}")
+    # Uniquely-suffixed temp name. A fixed ".tmp" name lets concurrent
+    # writers collide on the same temp path — one's replace() can then
+    # raise FileNotFoundError (500) or clobber the other's entry. The pid
+    # segment follows save_settings (:457) for cross-process isolation,
+    # but the route is a plain def (threadpool law), so concurrent PUTs
+    # share ONE process — the uuid segment is what makes each writer's
+    # temp unique INTRA-process too (round-2 C-1), and the failure-path
+    # unlink can then never touch a sibling writer's temp. Cleanup covers
+    # FAILED writes; a hard crash (SIGKILL/power loss) can still leave the
+    # suffixed temp behind — same residue save_settings has, and it is
+    # never read (only the alias path is).
+    temp_path = alias_file.with_name(f"{alias_file.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}")
     try:
         temp_path.write_text(json.dumps(aliases, indent=2), encoding="utf-8")
         temp_path.replace(alias_file)
