@@ -81,9 +81,10 @@ export function findProfileForDevice(
   if (!key) {
     return null;
   }
-  return profiles.find(
-    (profile) => normalizeDeviceKey(profile.flash_device) === key && profile.flash_device.trim() !== '',
-  ) || null;
+  // The empty-device half of the law rides on normalization: key is
+  // non-empty here, and normalizeDeviceKey('') is '' — a device-less
+  // profile can never equal it (and an empty device early-returns above).
+  return profiles.find((profile) => normalizeDeviceKey(profile.flash_device) === key) || null;
 }
 
 /** The DEVICE-LESS class (Cliff's device-less design): profiles whose

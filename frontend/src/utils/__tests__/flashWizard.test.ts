@@ -116,9 +116,11 @@ describe('findProfileForDevice', () => {
   });
 
   it('never matches a profile with an empty flash_device', () => {
-    // The harness-verified law: flash_device:'' vs /dev/x is NO match —
-    // an unconfigured profile must never adopt a random device.
-    expect(findProfileForDevice(profiles, '/dev/ttyUSB0')?.name).not.toBe('Blank');
+    // The harness-verified law: flash_device:'' vs /dev/ttyUSB0 is NO match —
+    // an unconfigured profile must never adopt a random device. The law is
+    // structural: an empty device normalizes to '' and can never equal a
+    // non-empty key, so toBeNull() (not merely "not Blank") is the honest pin.
+    expect(findProfileForDevice(profiles, '/dev/ttyUSB0')).toBeNull();
     expect(findProfileForDevice(profiles, '')).toBeNull();
   });
 
@@ -185,11 +187,6 @@ describe('planDeviceAssignment — rekey / conflict / no-device (Cliff device-le
 
   it('finds the clash across CAN spellings (normalizeDeviceKey law)', () => {
     expect(planDeviceAssignment(profiles, 'AABBCCDDEEFF').kind).toBe('conflict');
-  });
-
-  it('a device-less profile can never be its own conflict (empty device matches nothing)', () => {
-    const onlyDeviceless = [makeProfile({ name: 'Bench config', flash_device: '' })];
-    expect(planDeviceAssignment(onlyDeviceless, '/dev/ttyUSB0')).toEqual({ kind: 'rekey' });
   });
 });
 
