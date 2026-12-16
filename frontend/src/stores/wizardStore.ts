@@ -176,6 +176,11 @@ interface WizardState {
    *  (device/target switch, a save/apply resolving it into profileName,
    *  resetWizard); step navigation PRESERVES it. */
   profileNameDraft: string | null;
+  /** The device-less profile being edited, keyed by NAME (its flash_device
+   *  is empty — Cliff's device-less design). Set by selectDevicelessProfile;
+   *  a detected-card pick drops it (last selection wins), manual device
+   *  entry KEEPS it (re-key intent), target switch / resetWizard drop it. */
+  selectedDevicelessName: string | null;
   /** Name typed in the device step's alias prompt — the prompt's DRAFT,
    *  never the committed aliasStore (the prompt's visibility keys on the
    *  committed alias, so a keystroke that committed would unmount the
@@ -192,7 +197,9 @@ interface WizardState {
   finalLog: string | null;
 
   setStep: (index: number) => void;
-  setDevice: (device: string) => void;
+  setDevice: (device: string, opts?: { fromCard?: boolean }) => void;
+  /** Select a device-less profile for editing (keyed by NAME). */
+  selectDevicelessProfile: (name: string) => void;
   setTarget: (target: FlashTargetKey) => void;
   setAliasStore: (store: Record<string, string>) => void;
   rememberDeviceAlias: (device: string, alias: string) => void;
@@ -230,6 +237,7 @@ export const useWizardStore = create<WizardState>((set) => ({
   profilesForTarget: [],
   profileName: null,
   profileNameDraft: null,
+  selectedDevicelessName: null,
   aliasDraft: '',
   job: null,
   jobStatus: null,
@@ -240,7 +248,7 @@ export const useWizardStore = create<WizardState>((set) => ({
     stepIndex: index,
     maxVisited: Math.max(state.maxVisited, index),
   })),
-  setDevice: (device) => set((state) => {
+  setDevice: (device, opts) => set((state) => {
     const profileName = matchProfileName(state.profilesForTarget, device);
     return {
       device,
@@ -252,7 +260,22 @@ export const useWizardStore = create<WizardState>((set) => ({
       // Unification (display): a matched profile's name adopts into
       // the alias map when the board has no alias of its own.
       aliasStore: adoptProfileAlias(state.aliasStore, device, profileName),
+      // Device-less selection (Cliff): a DETECTED-CARD pick is an explicit
+      // board selection — it exits device-less editing (last selection
+      // wins). Manual entry KEEPS the selection: typing a device onto a
+      // device-less profile is the re-key intent, not a switch away.
+      selectedDevicelessName: opts?.fromCard ? null : state.selectedDevicelessName,
     };
+  }),
+  selectDevicelessProfile: (name) => set({
+    // Keyed by NAME (its flash_device is empty): clear the device + both
+    // drafts and hold the profile name as the selection. The dialog loads
+    // the profile body separately (applyProfileToPanel).
+    device: '',
+    profileName: null,
+    profileNameDraft: null,
+    aliasDraft: '',
+    selectedDevicelessName: name,
   }),
   setTarget: (target) => set((state) => {
     const profileName = matchProfileName(state.profilesForTarget, state.device);
@@ -262,6 +285,8 @@ export const useWizardStore = create<WizardState>((set) => ({
       // Profiles are per-target — the old target's draft is meaningless.
       // aliasDraft deliberately SURVIVES: aliases are device-scoped.
       profileNameDraft: null,
+      // A device-less profile is per-target too — the selection dies here.
+      selectedDevicelessName: null,
       aliasStore: adoptProfileAlias(state.aliasStore, state.device, profileName),
     };
   }),
@@ -312,6 +337,7 @@ export const useWizardStore = create<WizardState>((set) => ({
     target: 'klipper',
     profileName: null,
     profileNameDraft: null,
+    selectedDevicelessName: null,
     aliasDraft: '',
     panels: {
       klipper: createEmptyWizardPanel('klipper'),

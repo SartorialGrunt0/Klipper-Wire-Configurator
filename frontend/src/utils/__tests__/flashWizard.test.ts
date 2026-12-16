@@ -13,10 +13,14 @@ import {
   builtArtifactName,
   commandLogView,
   downloadableArtifacts,
+  devicelessProfileLabel,
+  devicelessProfiles,
   findProfileForDevice,
   formatDeviceLabel,
   normalizeDeviceKey,
   planAliasSync,
+  planDeviceAssignment,
+  planProfileSave,
   planWizardSteps,
   profileNameForDevice,
   rememberAlias,
@@ -123,6 +127,72 @@ describe('findProfileForDevice', () => {
   });
 });
 
+describe('devicelessProfiles — the name-keyed class (Cliff device-less design)', () => {
+  const profiles = [
+    makeProfile({ name: 'Trident', flash_device: 'can0:aabbccddeeff' }),
+    makeProfile({ name: 'Bench config', flash_device: '' }),
+    makeProfile({ name: 'Spare', flash_device: '   ' }),
+  ];
+
+  it('keeps only profiles whose flash_device is empty or whitespace', () => {
+    expect(devicelessProfiles(profiles).map((p) => p.name)).toEqual(['Bench config', 'Spare']);
+  });
+
+  it('never treats a device-keyed profile as device-less', () => {
+    expect(devicelessProfiles(profiles).some((p) => p.name === 'Trident')).toBe(false);
+  });
+
+  it('empty input is an empty list', () => {
+    expect(devicelessProfiles([])).toEqual([]);
+  });
+});
+
+describe('devicelessProfileLabel — "<name> — Unknown" (Cliff: "Profile - Unknown")', () => {
+  it('labels a device-less profile with the Unknown device half', () => {
+    expect(devicelessProfileLabel('Bench config')).toBe('Bench config — Unknown');
+  });
+
+  it('trims the name', () => {
+    expect(devicelessProfileLabel('  Bench  ')).toBe('Bench — Unknown');
+  });
+
+  it('degrades to a bare Unknown for a blank name (the name gate owns naming)', () => {
+    expect(devicelessProfileLabel('')).toBe('Unknown');
+    expect(devicelessProfileLabel('   ')).toBe('Unknown');
+  });
+});
+
+describe('planDeviceAssignment — rekey / conflict / no-device (Cliff device-less design)', () => {
+  const profiles = [
+    makeProfile({ name: 'Trident', flash_device: 'can0:aabbccddeeff' }),
+    makeProfile({ name: 'Bench config', flash_device: '' }),
+  ];
+
+  it('nothing typed → stay device-less (the Params name gate owns the save)', () => {
+    expect(planDeviceAssignment(profiles, '')).toEqual({ kind: 'no-device' });
+    expect(planDeviceAssignment(profiles, '   ')).toEqual({ kind: 'no-device' });
+  });
+
+  it('a device no profile claims → rekey (write it into flash_device)', () => {
+    expect(planDeviceAssignment(profiles, '/dev/ttyUSB0')).toEqual({ kind: 'rekey' });
+  });
+
+  it('a device an existing profile claims → conflict naming the clash', () => {
+    const result = planDeviceAssignment(profiles, 'can0:AABBCCDDEEFF');
+    expect(result.kind).toBe('conflict');
+    expect(result.kind === 'conflict' && result.conflict.name).toBe('Trident');
+  });
+
+  it('finds the clash across CAN spellings (normalizeDeviceKey law)', () => {
+    expect(planDeviceAssignment(profiles, 'AABBCCDDEEFF').kind).toBe('conflict');
+  });
+
+  it('a device-less profile can never be its own conflict (empty device matches nothing)', () => {
+    const onlyDeviceless = [makeProfile({ name: 'Bench config', flash_device: '' })];
+    expect(planDeviceAssignment(onlyDeviceless, '/dev/ttyUSB0')).toEqual({ kind: 'rekey' });
+  });
+});
+
 describe('device aliases', () => {
   it('formats the label as alias — device', () => {
     expect(formatDeviceLabel('/dev/ttyUSB0', 'Toolhead')).toBe('Toolhead — /dev/ttyUSB0');
@@ -147,6 +217,114 @@ describe('profileNameForDevice — 1:1 profiles per device (dedupe law)', () => 
     expect(profileNameForDevice(['Trident', 'Trident (2)'], 'Trident')).toBe('Trident (3)');
     // An unrelated profile never blocks the plain name.
     expect(profileNameForDevice(['Other board'], 'Trident')).toBe('Trident');
+  });
+});
+
+describe('planProfileSave — the W2 save-path branch (device re-dedupe vs device-less overwrite-by-name)', () => {
+  it('device save, no existing profile → create (no overwrite, no delete)', () => {
+    const plan = planProfileSave({
+      existing: [],
+      device: '/dev/ttyUSB0',
+      selectedDevicelessName: null,
+      draftName: null,
+      baseName: '/dev/ttyUSB0',
+    });
+    expect(plan).toEqual({ mode: 'device', name: '/dev/ttyUSB0', overwrite: false, deleteName: null });
+  });
+
+  it('device save re-matching its own profile → overwrite, nothing deleted', () => {
+    const plan = planProfileSave({
+      existing: [makeProfile({ name: '/dev/ttyUSB0', flash_device: '/dev/ttyUSB0' })],
+      device: '/dev/ttyUSB0',
+      selectedDevicelessName: null,
+      draftName: null,
+      baseName: '/dev/ttyUSB0',
+    });
+    expect(plan.mode).toBe('device');
+    expect(plan.name).toBe('/dev/ttyUSB0');
+    expect(plan.overwrite).toBe(true);
+    expect(plan.deleteName).toBeNull();
+  });
+
+  it('device save RENAMED → deleteName is the old-named profile (D3 rename law)', () => {
+    const plan = planProfileSave({
+      existing: [makeProfile({ name: 'old', flash_device: '/dev/ttyUSB0' })],
+      device: '/dev/ttyUSB0',
+      selectedDevicelessName: null,
+      draftName: 'new',
+      baseName: '/dev/ttyUSB0',
+    });
+    expect(plan.mode).toBe('device');
+    expect(plan.name).toBe('new');
+    expect(plan.overwrite).toBe(true);
+    expect(plan.deleteName).toBe('old');
+  });
+
+  it('device-less save (no device) → keyed by the typed draft, overwrite BY NAME', () => {
+    const plan = planProfileSave({
+      existing: [makeProfile({ name: 'bench', flash_device: '' })],
+      device: '',
+      selectedDevicelessName: null,
+      draftName: 'bench',
+      baseName: 'flash',
+    });
+    expect(plan).toEqual({ mode: 'deviceless', name: 'bench', overwrite: true, deleteName: null });
+  });
+
+  it('device-less save NEVER dedupes — a same-name save overwrites, not " (2)"', () => {
+    const plan = planProfileSave({
+      existing: [
+        makeProfile({ name: 'bench', flash_device: '' }),
+        makeProfile({ name: 'bench (2)', flash_device: '' }),
+      ],
+      device: '',
+      selectedDevicelessName: 'bench',
+      draftName: null,
+      baseName: 'flash',
+    });
+    expect(plan.name).toBe('bench');
+    expect(plan.overwrite).toBe(true);
+  });
+
+  it('editing a selected device-less profile → overwrite its own name, no rename', () => {
+    const plan = planProfileSave({
+      existing: [makeProfile({ name: 'bench', flash_device: '' })],
+      device: '',
+      selectedDevicelessName: 'bench',
+      draftName: null,
+      baseName: 'flash',
+    });
+    expect(plan.mode).toBe('deviceless');
+    expect(plan.name).toBe('bench');
+    expect(plan.overwrite).toBe(true);
+    expect(plan.deleteName).toBeNull();
+  });
+
+  it('renaming a device-less profile → deleteName is the OLD name', () => {
+    const plan = planProfileSave({
+      existing: [makeProfile({ name: 'bench', flash_device: '' })],
+      device: '',
+      selectedDevicelessName: 'bench',
+      draftName: 'workbench',
+      baseName: 'flash',
+    });
+    expect(plan.name).toBe('workbench');
+    expect(plan.overwrite).toBe(false);
+    expect(plan.deleteName).toBe('bench');
+  });
+
+  it('re-key (device-less profile + typed device) → STILL device-less branch, overwrite by name', () => {
+    const plan = planProfileSave({
+      existing: [makeProfile({ name: 'bench', flash_device: '' })],
+      device: '/dev/ttyUSB0',
+      selectedDevicelessName: 'bench',
+      draftName: null,
+      baseName: '/dev/ttyUSB0',
+    });
+    expect(plan.mode).toBe('deviceless');
+    expect(plan.name).toBe('bench');
+    expect(plan.overwrite).toBe(true);
+    expect(plan.deleteName).toBeNull();
   });
 });
 

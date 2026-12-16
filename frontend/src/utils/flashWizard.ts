@@ -86,6 +86,47 @@ export function findProfileForDevice(
   ) || null;
 }
 
+/** The DEVICE-LESS class (Cliff's device-less design): profiles whose
+ *  flash_device is empty. Keyed by NAME, never auto-loaded by a device
+ *  (findProfileForDevice excludes them by law), and surfaced in StepDevice
+ *  as `<name> — Unknown` cards carrying the shared TrashIcon delete. */
+export function devicelessProfiles(
+  profiles: NativeFlashProfileSummary[],
+): NativeFlashProfileSummary[] {
+  return profiles.filter((profile) => profile.flash_device.trim() === '');
+}
+
+/** StepDevice card label for a device-less profile: `<name> — Unknown`.
+ *  The device half reads Unknown because there IS no device — the
+ *  profile's identity is its name alone. The em-dash matches
+ *  formatDeviceLabel's `alias — device`. A blank name degrades to a bare
+ *  Unknown; the Params name gate is what guarantees a real one. */
+export function devicelessProfileLabel(name: string): string {
+  const trimmed = name.trim();
+  return trimmed ? `${trimmed} — Unknown` : 'Unknown';
+}
+
+/** What typing a device onto a device-less profile means:
+ *    • nothing typed → 'no-device' (stay device-less; the Params name
+ *      gate owns the save)
+ *    • an existing profile already claims it → 'conflict' (two profiles
+ *      would key ONE device — the popup lets Cliff pick the keeper and
+ *      deletes the unpicked from disk)
+ *    • otherwise → 'rekey' (write the device into the profile's
+ *      flash_device; it auto-loads on the next detection)
+ *  The profile being edited is device-less, so findProfileForDevice can
+ *  never return it — any match is a genuine clash with ANOTHER profile. */
+export function planDeviceAssignment(
+  profiles: NativeFlashProfileSummary[],
+  typedDevice: string,
+): { kind: 'no-device' } | { kind: 'rekey' } | { kind: 'conflict'; conflict: NativeFlashProfileSummary } {
+  if (!normalizeDeviceKey(typedDevice)) {
+    return { kind: 'no-device' };
+  }
+  const conflict = findProfileForDevice(profiles, typedDevice);
+  return conflict ? { kind: 'conflict', conflict } : { kind: 'rekey' };
+}
+
 export function formatDeviceLabel(device: string, alias?: string): string {
   const trimmedAlias = alias?.trim();
   return trimmedAlias ? `${trimmedAlias} — ${device}` : device;
@@ -188,6 +229,58 @@ export function resolveProfileSaveName(params: {
   const draft = params.draftName?.trim();
   const base = (draft || params.matchedName || params.baseName).trim() || 'flash';
   return profileNameForDevice(taken, base);
+}
+
+/** The flash wizard's save-path decision (W2 — two save laws, one fork).
+ *
+ *  DEVICE save: the profile is keyed by its DEVICE. Re-dedupe against the
+ *  existing device profiles (resolveProfileSaveName), and when the name
+ *  moves, the old-named file is deleted (D3 rename law).
+ *
+ *  DEVICE-LESS save (no device typed, or the user is editing a selected
+ *  device-less profile — Cliff's device-less design): the profile is keyed
+ *  by NAME. There is NO dedupe — saving onto the same name OVERWRITES it,
+ *  it never grows a " (2)". A rename deletes the old-named file.
+ *
+ *  Re-key law: a typed device does NOT flip the branch while a device-less
+ *  profile is selected — the device-less branch wins, so the save writes
+ *  flash_device ONTO that profile (typing a device is the re-key intent).
+ */
+export function planProfileSave(params: {
+  /** Existing profiles for the current target. */
+  existing: NativeFlashProfileSummary[];
+  /** The device string, typed or detected (empty = no device). */
+  device: string;
+  /** The device-less profile being edited, keyed by name (null = none). */
+  selectedDevicelessName: string | null;
+  /** The Params-step name draft, if the user edited it (null = untouched). */
+  draftName: string | null;
+  /** Fallback base name for the device branch (typically the device). */
+  baseName: string;
+}): { mode: 'device' | 'deviceless'; name: string; overwrite: boolean; deleteName: string | null } {
+  const { existing, device, selectedDevicelessName, draftName, baseName } = params;
+  const deviceless = !device.trim() || selectedDevicelessName !== null;
+
+  if (deviceless) {
+    // Keyed by name: overwrite-on-same-name, never the device dedupe.
+    const name = (draftName?.trim() || selectedDevicelessName || baseName).trim() || 'flash';
+    const overwrite = existing.some((profile) => profile.name === name);
+    const deleteName =
+      selectedDevicelessName && name !== selectedDevicelessName ? selectedDevicelessName : null;
+    return { mode: 'deviceless', name, overwrite, deleteName };
+  }
+
+  // Device branch: the existing law, verbatim.
+  const matched = findProfileForDevice(existing, device);
+  const name = resolveProfileSaveName({
+    existingNames: existing.map((profile) => profile.name),
+    matchedName: matched?.name ?? null,
+    baseName,
+    draftName,
+  });
+  const overwrite = Boolean(matched);
+  const deleteName = matched && matched.name !== name ? matched.name : null;
+  return { mode: 'device', name, overwrite, deleteName };
 }
 
 export type StepRowState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'skipped' | 'attention';

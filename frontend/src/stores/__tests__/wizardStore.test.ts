@@ -227,6 +227,47 @@ describe('wizardStore laws', () => {
   });
 });
 
+describe('device-less selection (Cliff device-less design)', () => {
+  it('selectDevicelessProfile keys by name: device + both drafts clear', () => {
+    useWizardStore.setState({ device: '/dev/ttyUSB0', profileName: 'Trident', profileNameDraft: 'x', aliasDraft: 'y' });
+    useWizardStore.getState().selectDevicelessProfile('bench');
+    const s = useWizardStore.getState();
+    expect(s.selectedDevicelessName).toBe('bench');
+    expect(s.device).toBe('');
+    expect(s.profileName).toBeNull();
+    expect(s.profileNameDraft).toBeNull();
+    expect(s.aliasDraft).toBe('');
+  });
+
+  it('a detected-card pick (fromCard) drops the selection — last selection wins', () => {
+    useWizardStore.getState().selectDevicelessProfile('bench');
+    useWizardStore.getState().setDevice('/dev/ttyUSB0', { fromCard: true });
+    const s = useWizardStore.getState();
+    expect(s.selectedDevicelessName).toBeNull();
+    expect(s.device).toBe('/dev/ttyUSB0');
+  });
+
+  it('manual device entry KEEPS the selection — typing a device is the re-key intent', () => {
+    useWizardStore.getState().selectDevicelessProfile('bench');
+    useWizardStore.getState().setDevice('/dev/ttyUSB0');
+    const s = useWizardStore.getState();
+    expect(s.selectedDevicelessName).toBe('bench');
+    expect(s.device).toBe('/dev/ttyUSB0');
+  });
+
+  it('a target switch drops the selection (profiles are per-target)', () => {
+    useWizardStore.getState().selectDevicelessProfile('bench');
+    useWizardStore.getState().setTarget('katapult');
+    expect(useWizardStore.getState().selectedDevicelessName).toBeNull();
+  });
+
+  it('resetWizard drops the selection', () => {
+    useWizardStore.getState().selectDevicelessProfile('bench');
+    useWizardStore.getState().resetWizard();
+    expect(useWizardStore.getState().selectedDevicelessName).toBeNull();
+  });
+});
+
 describe('clear-profile law (the params trash button)', () => {
   const makeState = (overrides: Partial<NativeFlashState> = {}): NativeFlashState => ({
     target: 'klipper',
