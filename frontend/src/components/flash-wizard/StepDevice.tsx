@@ -50,7 +50,7 @@ export default function StepDevice({
   selectedDevicelessName: string | null;
   hasProfileForDevice: boolean;
   devicesScanning: boolean;
-  onDeviceChange: (device: string) => void;
+  onDeviceChange: (device: string, fromCard?: boolean) => void;
   onAliasChange: (alias: string) => void;
   onSelectDeviceless: (name: string) => void;
   onDeleteDeviceless: (name: string) => void;
@@ -113,7 +113,7 @@ export default function StepDevice({
             <button
               key={`${candidate.value}:${candidate.label}`}
               type="button"
-              onClick={() => onDeviceChange(candidate.value)}
+              onClick={() => onDeviceChange(candidate.value, true)}
               className={`block w-full rounded-xl border p-3 text-left transition-colors ${
                 selected
                   ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5'

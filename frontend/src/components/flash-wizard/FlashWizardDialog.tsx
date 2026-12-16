@@ -808,7 +808,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     void previewNow(store.target);
   }
 
-  function handleDeviceChange(value: string) {
+  function handleDeviceChange(value: string, fromCard?: boolean) {
     // Device/method picks live in the panel too — a late loadState would
     // otherwise resolve the method back over the user's pick.
     beginTargetMutation(store.target);
@@ -816,7 +816,12 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     // typed for, so changing the device without pressing Next must not
     // carry it onto the next board (the store's law; nothing to clear here).
     const target = store.target;
-    store.setDevice(value);
+    // fromCard (a detected-card pick) is a device intent: it drops the
+    // device-less selection — last selection wins. Manual entry leaves
+    // the flag unset, keeping the selection as the re-key intent (the
+    // store's law). With no device-less selection either way, this is a
+    // no-op on the selection.
+    store.setDevice(value, { fromCard });
     updatePanel(target, (current) => {
       const inferredMethod = inferFlashMethodForDevice(value, current.flashState);
       const fallbackMethod = !value.trim()
