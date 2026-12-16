@@ -74,6 +74,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     katapult: new PreviewEpoch(),
   });
   const [paramsError, setParamsError] = useState<string | null>(null);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [startBusy, setStartBusy] = useState(false);
   const [clearingProfile, setClearingProfile] = useState(false);
@@ -435,6 +436,14 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       if (matched) {
         await api.deleteNativeFlashProfile(target, matched.name);
       }
+      // B-5 (round-2 review): a device-less selection can never match by
+      // device (findProfileForDevice excludes empty flash_device), so
+      // "clear" would be a silent half-clear — the selection survived and
+      // the next save resurrected the config by name. Drop the selection;
+      // the card list's TrashIcon owns deleting the file itself.
+      if (state.selectedDevicelessName) {
+        state.clearDevicelessSelection();
+      }
       // The cached list loses the deleted entry, which re-derives
       // profileName to null (nothing matches any more).
       state.setProfilesForTarget(existing.filter((profile) => profile.name !== matched?.name));
@@ -669,6 +678,19 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   const handleDeviceNext = useCallback(async () => {
     const state = useWizardStore.getState();
     const device = state.device.trim();
+    // Re-key conflict (D3) is checked BEFORE the alias draft commits
+    // (B-6, round-2 review): [Cancel] must not leave an alias committed
+    // for the device the user just abandoned. Keep moves this config onto
+    // the device and deletes the old owner; Cancel aborts and leaves the
+    // config device-less.
+    if (state.selectedDevicelessName && device) {
+      const decision = planDeviceAssignment(state.profilesForTarget, device);
+      if (decision.kind === 'conflict') {
+        setRekeyError(null);
+        setRekeyConflict(decision.conflict);
+        return;
+      }
+    }
     const draft = state.aliasDraft.trim();
     if (device && draft) {
       // The draft lives in the store and typing NEVER touches the
@@ -684,18 +706,6 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       } catch {
         // The store keeps the alias for THIS session regardless — a lost
         // PUT must not re-prompt the user mid-flow.
-      }
-    }
-    // Re-key conflict (D3): re-keying a device-less profile onto a
-    // device ANOTHER profile already owns needs an explicit resolve —
-    // Keep moves this config onto the device and deletes the old owner;
-    // Cancel aborts and leaves the config device-less.
-    if (state.selectedDevicelessName && device) {
-      const decision = planDeviceAssignment(state.profilesForTarget, device);
-      if (decision.kind === 'conflict') {
-        setRekeyError(null);
-        setRekeyConflict(decision.conflict);
-        return;
       }
     }
     const nextSkipped = steps[1]?.skipped;
@@ -775,9 +785,11 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       setParamsError('Name this config before continuing — a device-less profile is saved under its name.');
       return;
     }
-    // D3 guard (interim until the re-key conflict popup): re-keying a
-    // device-less profile onto a device ANOTHER profile owns would put two
-    // profiles on one board — refuse rather than corrupt the one-device law.
+    // D3 guard (save-time backstop — the Device-step conflict popup is
+    // the primary resolve; a roadmap jump can still land here with a
+    // typed device): re-keying a device-less profile onto a device
+    // ANOTHER profile owns would put two profiles on one board — refuse
+    // rather than corrupt the one-device law.
     if (state.selectedDevicelessName && device) {
       const owner = findProfileForDevice(state.profilesForTarget, device);
       if (owner && owner.name !== state.selectedDevicelessName) {
@@ -835,6 +847,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   }
 
   function handleDeviceChange(value: string, fromCard?: boolean) {
+    setDeviceError(null);
     // Device/method picks live in the panel too — a late loadState would
     // otherwise resolve the method back over the user's pick.
     beginTargetMutation(store.target);
@@ -859,12 +872,19 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
 
   function handleSelectDeviceless(name: string) {
     const state = useWizardStore.getState();
+    setDeviceError(null);
     state.selectDevicelessProfile(name);
     // Load the config's fields so Params can edit them. A load failure
-    // surfaces on Params (paramsError) rather than blocking the pick —
-    // the selection itself is a store fact, independent of the load.
+    // drops the selection AND surfaces on the Device step (B-2, round-2
+    // review): paramsError only renders on Params, and keeping the
+    // selection would let the next Params Next overwrite the config with
+    // whatever stale fields the panel happens to hold.
     void applyProfileToPanel(state.target, name).then((applied) => {
-      if ('error' in applied) setParamsError(applied.error);
+      if ('error' in applied) {
+        const fresh = useWizardStore.getState();
+        if (fresh.selectedDevicelessName === name) fresh.clearDevicelessSelection();
+        setDeviceError(applied.error);
+      }
     });
   }
 
@@ -872,6 +892,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     const state = useWizardStore.getState();
     const target = state.target;
     beginTargetMutation(target);
+    setDeviceError(null);
     void (async () => {
       try {
         await api.deleteNativeFlashProfile(target, name);
@@ -882,7 +903,9 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
         // — otherwise the next save would silently resurrect it.
         if (fresh.selectedDevicelessName === name) fresh.clearDevicelessSelection();
       } catch (error) {
-        setParamsError(error instanceof Error ? error.message : 'Failed to delete the saved config.');
+        // B-2 (round-2 review): the error renders on the Device step,
+        // where the delete was attempted — paramsError is invisible here.
+        setDeviceError(error instanceof Error ? error.message : 'Failed to delete the saved config.');
       }
     })();
   }
@@ -933,6 +956,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             onAliasChange={(alias) => store.setAliasDraft(alias)}
             onSelectDeviceless={handleSelectDeviceless}
             onDeleteDeviceless={handleDeleteDeviceless}
+            error={deviceError}
             onScan={() => {
               TARGETS.forEach((target) => void job.scanDevices(target, true));
             }}

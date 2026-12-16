@@ -41,6 +41,7 @@ export default function StepDevice({
   onSelectDeviceless,
   onDeleteDeviceless,
   onScan,
+  error,
 }: {
   device: string;
   aliasStore: Record<string, string>;
@@ -55,6 +56,9 @@ export default function StepDevice({
   onSelectDeviceless: (name: string) => void;
   onDeleteDeviceless: (name: string) => void;
   onScan: () => void;
+  /** Device-step action error (select/delete) — renders HERE because
+   *  paramsError is invisible on this step (B-2, round-2 review). */
+  error?: string | null;
   engine: WizardEngine;
 }) {
   // Candidates are hardware facts, not per-target fiction — merge both
@@ -144,6 +148,12 @@ export default function StepDevice({
           </p>
         )}
       </div>
+
+      {error && (
+        <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 p-3 text-xs text-[var(--color-danger-text-faint)]">
+          {error}
+        </div>
+      )}
 
       {deviceless.length > 0 && (
         <div className="space-y-2">
