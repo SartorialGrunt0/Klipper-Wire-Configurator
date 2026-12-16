@@ -12,7 +12,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../../services/api';
-import type { FlashTargetKey, NativeFlashProfile, NativeFlashState } from '../../services/api';
+import type { FlashTargetKey, NativeFlashProfile, NativeFlashProfileSummary, NativeFlashState } from '../../services/api';
 import { useFlashJob, type JobStartOutcome } from '../../hooks/useFlashJob';
 import {
   buildPanelAssignments,
@@ -29,6 +29,7 @@ import {
   buildWizardProfilePayload,
   findProfileForDevice,
   planAliasSync,
+  planDeviceAssignment,
   planProfileSave,
   planWizardSteps,
   profileNameForDevice,
@@ -76,6 +77,17 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   const [startError, setStartError] = useState<string | null>(null);
   const [startBusy, setStartBusy] = useState(false);
   const [clearingProfile, setClearingProfile] = useState(false);
+  // Re-key conflict (D3): a device-less profile being re-keyed onto a
+  // device another profile already owns. Non-null = the resolve popup is
+  // open; Keep moves this config onto the device and deletes the old
+  // owner, Cancel aborts and leaves the config device-less.
+  const [rekeyConflict, setRekeyConflict] = useState<NativeFlashProfileSummary | null>(null);
+  // Error inside the conflict popup: a failed [Keep] delete keeps the
+  // popup OPEN and surfaces here — paramsError only renders on the Params
+  // step, and the user is still on Device when the delete is attempted.
+  const [rekeyError, setRekeyError] = useState<string | null>(null);
+  // In-flight guard so a double-clicked [Keep] can't fire two deletes.
+  const rekeyBusyRef = useRef(false);
 
   useEffect(() => {
     panelsRef.current = store.panels;
@@ -648,9 +660,59 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
         // PUT must not re-prompt the user mid-flow.
       }
     }
+    // Re-key conflict (D3): re-keying a device-less profile onto a
+    // device ANOTHER profile already owns needs an explicit resolve —
+    // Keep moves this config onto the device and deletes the old owner;
+    // Cancel aborts and leaves the config device-less.
+    if (state.selectedDevicelessName && device) {
+      const decision = planDeviceAssignment(state.profilesForTarget, device);
+      if (decision.kind === 'conflict') {
+        setRekeyError(null);
+        setRekeyConflict(decision.conflict);
+        return;
+      }
+    }
     const nextSkipped = steps[1]?.skipped;
     setStep(nextSkipped ? 2 : 1);
   }, [steps, setStep]);
+
+  const handleRekeyKeep = useCallback(async () => {
+    if (!rekeyConflict || rekeyBusyRef.current) return;
+    const state = useWizardStore.getState();
+    const target = state.target;
+    const conflictName = rekeyConflict.name;
+    rekeyBusyRef.current = true;
+    setRekeyError(null);
+    beginTargetMutation(target);
+    try {
+      // [Keep] moves the device-less config onto this device: the
+      // existing owner (the unpicked one) is deleted so exactly one
+      // profile maps to the board. The re-key itself saves on Params
+      // Next (planProfileSave re-keys by name).
+      await api.deleteNativeFlashProfile(target, conflictName);
+      const profiles = await api.listNativeFlashProfiles(target);
+      useWizardStore.getState().setProfilesForTarget(profiles);
+      // Success closes the popup and advances.
+      setRekeyConflict(null);
+      const nextSkipped = steps[1]?.skipped;
+      setStep(nextSkipped ? 2 : 1);
+    } catch (error) {
+      // Failure keeps the popup OPEN with the error inline — closing it
+      // would strand the message on a step that can't show paramsError.
+      setRekeyError(error instanceof Error ? error.message : 'Failed to delete the existing profile.');
+    } finally {
+      rekeyBusyRef.current = false;
+    }
+  }, [rekeyConflict, steps, setStep]);
+
+  const handleRekeyCancel = useCallback(() => {
+    // [Cancel] aborts the re-key — the device-less config stays
+    // device-less. Clear the typed device; the selection survives
+    // (a manual setDevice keeps it), so the user is back where they were.
+    useWizardStore.getState().setDevice('');
+    setRekeyError(null);
+    setRekeyConflict(null);
+  }, []);
 
   const handleTargetNext = useCallback(async () => {
     const state = useWizardStore.getState();
@@ -977,6 +1039,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   })();
 
   return (
+    <>
     <Modal
       motion={motion}
       onClose={onClose}
@@ -1028,5 +1091,46 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
         </div>
       )}
     </Modal>
+
+    {rekeyConflict && (
+      <Modal
+        motion={motion}
+        onClose={handleRekeyCancel}
+        label="Device conflict"
+        panelClassName="w-[460px] max-w-[92vw] rounded-2xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] p-5 shadow-2xl"
+      >
+        <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">
+          This device already has a profile
+        </h3>
+        <p className="mt-2 text-xs leading-relaxed text-[var(--color-text-secondary)]">
+          <span className="font-mono text-[var(--color-text-primary)]">{store.device.trim()}</span> is
+          already saved as{' '}
+          <span className="font-mono text-[var(--color-text-primary)]">{rekeyConflict.name}</span>.
+          Keeping the config you selected here moves it onto this device and deletes{' '}
+          <span className="font-mono text-[var(--color-text-primary)]">{rekeyConflict.name}</span> —
+          one device maps to one profile.
+        </p>
+        {rekeyError && (
+          <p className="mt-2 text-xs text-[var(--color-danger-text)]">{rekeyError}</p>
+        )}
+        <div className="mt-4 flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={handleRekeyCancel}
+            className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-primary)]"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleRekeyKeep()}
+            className="rounded-md bg-[var(--color-danger)] px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+          >
+            Keep this config, delete {rekeyConflict.name}
+          </button>
+        </div>
+      </Modal>
+    )}
+    </>
   );
 }
