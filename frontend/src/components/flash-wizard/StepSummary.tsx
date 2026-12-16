@@ -82,9 +82,14 @@ export default function StepSummary({
     || !panel.flashState?.available
     || !panel.flashState?.flash_supported
     || !methodState
-    // Summary Flash-gating (Cliff): no device, no flash. A device-less
-    // profile can't flash until it's re-keyed onto a device.
-    || !device.trim();
+    // Methods that REQUIRE a device cannot flash without one — a
+    // device-less profile can't flash until re-keyed onto a device
+    // (Cliff). Methods that need no device (Katapult RP2040
+    // `make flash`) flash device-less by design: the backend's own
+    // gate (`device_required and not resolved_device`) is the same
+    // law. The blanket no-device gate (round-2 finding C-2) over-
+    // blocked those methods against StepParams' own contract.
+    || (methodState.device_required && !device.trim());
 
   async function saveCheckout() {
     const error = await engine.applyCheckoutPath(target, checkoutDraft.trim());
