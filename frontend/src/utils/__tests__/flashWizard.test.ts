@@ -229,7 +229,7 @@ describe('planProfileSave — the W2 save-path branch (device re-dedupe vs devic
       draftName: null,
       baseName: '/dev/ttyUSB0',
     });
-    expect(plan).toEqual({ mode: 'device', name: '/dev/ttyUSB0', overwrite: false, deleteName: null });
+    expect(plan).toEqual({ mode: 'device', name: '/dev/ttyUSB0', overwrite: false, deleteName: null, blockedByDevice: null, clearsSelection: false });
   });
 
   it('device save re-matching its own profile → overwrite, nothing deleted', () => {
@@ -268,7 +268,7 @@ describe('planProfileSave — the W2 save-path branch (device re-dedupe vs devic
       draftName: 'bench',
       baseName: 'flash',
     });
-    expect(plan).toEqual({ mode: 'deviceless', name: 'bench', overwrite: true, deleteName: null });
+    expect(plan).toEqual({ mode: 'deviceless', name: 'bench', overwrite: true, deleteName: null, blockedByDevice: null, clearsSelection: false });
   });
 
   it('device-less save NEVER dedupes — a same-name save overwrites, not " (2)"', () => {
@@ -298,6 +298,9 @@ describe('planProfileSave — the W2 save-path branch (device re-dedupe vs devic
     expect(plan.name).toBe('bench');
     expect(plan.overwrite).toBe(true);
     expect(plan.deleteName).toBeNull();
+    // No device typed → the profile STAYS device-less; the selection
+    // stands (the card list keeps it selected for the next edit).
+    expect(plan.clearsSelection).toBe(false);
   });
 
   it('renaming a device-less profile → deleteName is the OLD name', () => {
@@ -325,6 +328,66 @@ describe('planProfileSave — the W2 save-path branch (device re-dedupe vs devic
     expect(plan.name).toBe('bench');
     expect(plan.overwrite).toBe(true);
     expect(plan.deleteName).toBeNull();
+    // Re-key law: after this save the profile OWNS a device — the
+    // device-less selection is stale and the caller must drop it (A-2,
+    // round-2 review: a stale selection makes the next Device-Next
+    // treat the edited profile as its OWN re-key conflict, and [Keep]
+    // would delete the config in hand).
+    expect(plan.clearsSelection).toBe(true);
+  });
+
+  it('device-less save named after a DEVICE-keyed profile → REFUSED (never clobber the board profile)', () => {
+    // A-1 (round-2 review, HIGH): the by-name overwrite law is for
+    // device-less profiles. A name OWNED by a device-keyed profile is
+    // not this branch to overwrite — saving would blank that board's
+    // flash_device (D3). Refuse; the caller surfaces a rename prompt.
+    const plan = planProfileSave({
+      existing: [makeProfile({ name: 'Trident', flash_device: 'can0:aabbccddeeff' })],
+      device: '',
+      selectedDevicelessName: null,
+      draftName: 'Trident',
+      baseName: 'flash',
+    });
+    expect(plan.blockedByDevice?.name).toBe('Trident');
+    expect(plan.overwrite).toBe(false);
+    expect(plan.deleteName).toBeNull();
+  });
+
+  it('renaming a device-less profile ONTO a device-profile name → REFUSED, old name survives', () => {
+    // The refusal must also withhold the rename-delete: a refused save
+    // writes and deletes NOTHING.
+    const plan = planProfileSave({
+      existing: [
+        makeProfile({ name: 'bench', flash_device: '' }),
+        makeProfile({ name: 'pi', flash_device: '/dev/ttyUSB0' }),
+      ],
+      device: '',
+      selectedDevicelessName: 'bench',
+      draftName: 'pi',
+      baseName: 'flash',
+    });
+    expect(plan.blockedByDevice?.name).toBe('pi');
+    expect(plan.overwrite).toBe(false);
+    expect(plan.deleteName).toBeNull();
+  });
+
+  it('a device-less save whose name is free → not blocked (the by-name overwrite stands)', () => {
+    // Guards against over-blocking: the refusal is for device-KEYED
+    // owners only — a free name saves as usual, rename-delete included.
+    const plan = planProfileSave({
+      existing: [
+        makeProfile({ name: 'bench', flash_device: '' }),
+        makeProfile({ name: 'pi', flash_device: '/dev/ttyUSB0' }),
+      ],
+      device: '',
+      selectedDevicelessName: 'bench',
+      draftName: 'workbench',
+      baseName: 'flash',
+    });
+    expect(plan.blockedByDevice).toBeNull();
+    expect(plan.name).toBe('workbench');
+    expect(plan.overwrite).toBe(false);
+    expect(plan.deleteName).toBe('bench');
   });
 });
 

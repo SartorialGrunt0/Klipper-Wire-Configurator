@@ -301,6 +301,15 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       draftName: state.profileNameDraft,
       baseName: (alias || device || 'flash').trim(),
     });
+    // A-1 (round-2 review): a device-less save whose name a DEVICE-keyed
+    // profile owns is REFUSED — overwriting it would blank the board's
+    // flash_device (D3). Nothing is written or deleted; the error surfaces
+    // on Params (the only step that can render it, and the only caller).
+    if (plan.blockedByDevice) {
+      return {
+        error: `A profile named "${plan.name}" already owns ${plan.blockedByDevice.flash_device.trim()} — pick a different name for this device-less config.`,
+      };
+    }
     const name = plan.name;
     const payload = buildWizardProfilePayload({
       name,
@@ -351,6 +360,13 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
         await api.deleteNativeFlashProfile(target, plan.deleteName).catch(() => undefined);
       }
       state.setProfileName(name);
+      // A-2 (round-2 review): a re-key save makes the profile device-KEYED
+      // — the device-less selection is stale. Drop it here, or the next
+      // Device-Next would treat the edited profile as its OWN conflict
+      // and [Keep] would delete the config in hand.
+      if (plan.clearsSelection) {
+        state.clearDevicelessSelection();
+      }
       // Unification: the alias follows the saved name BEFORE the list
       // update — the adoption inside setProfilesForTarget then sees the
       // committed alias, and the PUT persists it.
@@ -385,6 +401,11 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             overwrite: true,
           });
           state.setProfileName(name);
+          // A-2: the re-key succeeded on the retry path too — the
+          // device-less selection is stale (same law as the main path).
+          if (plan.clearsSelection) {
+            state.clearDevicelessSelection();
+          }
           await syncBoardAlias();
           return { name };
         } catch (retryError) {

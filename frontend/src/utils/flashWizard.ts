@@ -245,6 +245,16 @@ export function resolveProfileSaveName(params: {
  *  Re-key law: a typed device does NOT flip the branch while a device-less
  *  profile is selected — the device-less branch wins, so the save writes
  *  flash_device ONTO that profile (typing a device is the re-key intent).
+ *
+ *  Two round-2-review laws guard the device-less branch:
+ *    • A-1: a name OWNED by a device-keyed profile is not this branch to
+ *      overwrite — saving would blank that board's flash_device (D3).
+ *      The plan is REFUSED (blockedByDevice) and nothing is written or
+ *      deleted; the caller surfaces a rename prompt.
+ *    • A-2: a re-key save (device typed) makes the profile device-KEYED —
+ *      clearsSelection tells the caller to drop the device-less selection,
+ *      or the next Device-Next would treat the edited profile as its OWN
+ *      conflict and [Keep] would delete the config in hand.
  */
 export function planProfileSave(params: {
   /** Existing profiles for the current target. */
@@ -257,17 +267,38 @@ export function planProfileSave(params: {
   draftName: string | null;
   /** Fallback base name for the device branch (typically the device). */
   baseName: string;
-}): { mode: 'device' | 'deviceless'; name: string; overwrite: boolean; deleteName: string | null } {
+}): {
+  mode: 'device' | 'deviceless';
+  name: string;
+  overwrite: boolean;
+  deleteName: string | null;
+  /** The device-keyed profile owning this name when the save is REFUSED
+   *  (device-less branch only — A-1); null when the save proceeds. */
+  blockedByDevice: NativeFlashProfileSummary | null;
+  /** True when the save RE-KEYS a device-less profile onto a device: the
+   *  selection is stale afterwards and the caller must drop it (A-2). */
+  clearsSelection: boolean;
+} {
   const { existing, device, selectedDevicelessName, draftName, baseName } = params;
   const deviceless = !device.trim() || selectedDevicelessName !== null;
 
   if (deviceless) {
     // Keyed by name: overwrite-on-same-name, never the device dedupe.
     const name = (draftName?.trim() || selectedDevicelessName || baseName).trim() || 'flash';
+    // A-1 (round-2 review): the name may be OWNED by a device-keyed
+    // profile — that is not this branch to overwrite. Refuse rather than
+    // blank the board's flash_device (D3); a refused save deletes nothing.
+    const blockedByDevice =
+      existing.find((profile) => profile.name === name && profile.flash_device.trim() !== '') || null;
+    if (blockedByDevice) {
+      return { mode: 'deviceless', name, overwrite: false, deleteName: null, blockedByDevice, clearsSelection: false };
+    }
     const overwrite = existing.some((profile) => profile.name === name);
     const deleteName =
       selectedDevicelessName && name !== selectedDevicelessName ? selectedDevicelessName : null;
-    return { mode: 'deviceless', name, overwrite, deleteName };
+    // A-2: a typed device means this save RE-KEYS — the profile stops
+    // being device-less, so the selection must be dropped afterwards.
+    return { mode: 'deviceless', name, overwrite, deleteName, blockedByDevice: null, clearsSelection: Boolean(device.trim()) };
   }
 
   // Device branch: the existing law, verbatim.
@@ -280,7 +311,7 @@ export function planProfileSave(params: {
   });
   const overwrite = Boolean(matched);
   const deleteName = matched && matched.name !== name ? matched.name : null;
-  return { mode: 'device', name, overwrite, deleteName };
+  return { mode: 'device', name, overwrite, deleteName, blockedByDevice: null, clearsSelection: false };
 }
 
 export type StepRowState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'skipped' | 'attention';
