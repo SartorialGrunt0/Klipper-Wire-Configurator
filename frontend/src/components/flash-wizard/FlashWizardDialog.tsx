@@ -367,6 +367,15 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       // and [Keep] would delete the config in hand.
       if (plan.clearsSelection) {
         state.clearDevicelessSelection();
+      } else if (plan.mode === 'deviceless') {
+        // Device-less identity is NAME (Cliff, trident dogfood): the save
+        // made this config exactly the profile it just wrote, so the
+        // selection FOLLOWS the resolved name (a rename included). Without
+        // this the name-only identity has no slot the labels can read —
+        // setProfilesForTarget below re-derives profileName from DEVICE
+        // matching (null here), which rendered Review as "Not saved yet"
+        // for a save that had already hit disk.
+        state.selectDevicelessProfile(name);
       }
       // Unification: the alias follows the saved name BEFORE the list
       // update — the adoption inside setProfilesForTarget then sees the
@@ -406,6 +415,11 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
           // device-less selection is stale (same law as the main path).
           if (plan.clearsSelection) {
             state.clearDevicelessSelection();
+          } else if (plan.mode === 'deviceless') {
+            // Name identity follows the saved name (same law as the
+            // main path) — the retry must not leave the Review row
+            // "Not saved yet" on a profile this call just wrote.
+            state.selectDevicelessProfile(name);
           }
           await syncBoardAlias();
           return { name };
@@ -660,7 +674,12 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   const panel = store.panels[store.target];
   // What the params header shows: the typed draft, else the matched/
   // saved name, else the name the auto-save WOULD derive (draft-free
-  // preview of resolveProfileSaveName's fallback).
+  // preview of resolveProfileSaveName's fallback). The derived preview
+  // needs a REAL name to derive FROM: with no device and no alias the
+  // field renders blank (Cliff, trident dogfood — a 'flash' preview
+  // beside the Params Next "name this config" gate reads like the
+  // profile WILL be named flash; blank matches what the gate demands).
+  const derivedNameBase = (aliasForDevice(store.aliasStore, store.device) || store.device).trim();
   const paramsProfileName = store.profileNameDraft
     ?? store.profileName
     // Device-less identity is NAME (Cliff): before the panel load settles
@@ -668,10 +687,9 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     // name — never the device-derived 'flash' preview, which would
     // mislabel the config the user just picked.
     ?? store.selectedDevicelessName
-    ?? profileNameForDevice(
-      store.profilesForTarget.map((profile) => profile.name),
-      (aliasForDevice(store.aliasStore, store.device) || store.device || 'flash').trim(),
-    );
+    ?? (derivedNameBase
+      ? profileNameForDevice(store.profilesForTarget.map((profile) => profile.name), derivedNameBase)
+      : '');
   const anyPanelBusy = TARGETS.some((target) => store.panels[target].status !== 'idle');
   const previewPending = panel.status === 'previewing';
   const jobFailed = Boolean(store.jobStatus && !store.jobStatus.running && store.jobStatus.result && !store.jobStatus.result.success);
@@ -891,7 +909,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     });
   }
 
-  function handleDeleteDeviceless(name: string) {
+  function handleDeleteProfile(name: string) {
     const state = useWizardStore.getState();
     const target = state.target;
     beginTargetMutation(target);
@@ -902,8 +920,15 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
         const profiles = await api.listNativeFlashProfiles(target);
         const fresh = useWizardStore.getState();
         fresh.setProfilesForTarget(profiles);
-        // Deleting the config that was being edited drops the selection too
-        // — otherwise the next save would silently resurrect it.
+        // Every card that owns a profile — detected, not-detected, or
+        // device-less — routes here (Cliff: all saved profiles are
+        // deletable from the Device step). Deleting the config that was
+        // being edited drops the selection too — otherwise the next save
+        // would silently resurrect it. For a DEVICE-keyed deletion the
+        // device string STAYS selected (it is the board's identity, and
+        // an unplugged board may come back); setProfilesForTarget re-
+        // derives profileName to null, so the profile — not the board —
+        // is what the delete removed.
         if (fresh.selectedDevicelessName === name) fresh.clearDevicelessSelection();
       } catch (error) {
         // B-2 (round-2 review): the error renders on the Device step,
@@ -958,7 +983,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             onDeviceChange={handleDeviceChange}
             onAliasChange={(alias) => store.setAliasDraft(alias)}
             onSelectDeviceless={handleSelectDeviceless}
-            onDeleteDeviceless={handleDeleteDeviceless}
+            onDeleteProfile={handleDeleteProfile}
             error={deviceError}
             onScan={() => {
               TARGETS.forEach((target) => void job.scanDevices(target, true));
@@ -1002,6 +1027,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             aliasStore={store.aliasStore}
             panel={panel}
             profileName={store.profileName}
+            selectedDevicelessName={store.selectedDevicelessName}
             onEditParams={() => setStep(2)}
             onStart={(kind) => void handleStart(kind)}
             busy={startBusy || anyPanelBusy}

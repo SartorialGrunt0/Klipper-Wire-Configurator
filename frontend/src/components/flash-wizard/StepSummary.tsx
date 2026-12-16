@@ -40,6 +40,7 @@ export default function StepSummary({
   aliasStore,
   panel,
   profileName,
+  selectedDevicelessName,
   onEditParams,
   onStart,
   busy,
@@ -51,6 +52,9 @@ export default function StepSummary({
   aliasStore: Record<string, string>;
   panel: WizardPanelState;
   profileName: string | null;
+  /** A saved device-less profile's identity is its NAME (it never
+   *  device-matches into profileName) — the row reads both slots. */
+  selectedDevicelessName: string | null;
   onEditParams: () => void;
   onStart: (kind: 'build' | 'flash') => void;
   busy: boolean;
@@ -115,7 +119,7 @@ export default function StepSummary({
           </Row>
           <Row label="Profile">
             <span className="inline-flex items-center justify-end gap-2">
-              {profileName || 'Not saved yet'}
+              {profileName || selectedDevicelessName || 'Not saved yet'}
               {/* Same law as the checkout row's `change`: the button is
                   the row's EDIT affordance — here it jumps back to the
                   params step (the profile's fields live THERE). */}

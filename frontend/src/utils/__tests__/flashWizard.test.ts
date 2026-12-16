@@ -27,6 +27,7 @@ import {
   rememberAlias,
   resolveProfileSaveName,
   stepRowsFromStatus,
+  undetectedSavedProfiles,
 } from '@/utils/flashWizard';
 import type { NativeFlashArtifact, NativeFlashField, NativeFlashJobStatus, NativeFlashProfileSummary } from '@/services/api';
 
@@ -162,6 +163,42 @@ describe('devicelessProfileLabel — "<name> — Unknown" (Cliff: "Profile - Unk
   it('degrades to a bare Unknown for a blank name (the name gate owns naming)', () => {
     expect(devicelessProfileLabel('')).toBe('Unknown');
     expect(devicelessProfileLabel('   ')).toBe('Unknown');
+  });
+});
+
+describe('undetectedSavedProfiles — the saved-but-undetected class (Cliff trident dogfood)', () => {
+  const profiles = [
+    makeProfile({ name: 'Trident', flash_device: 'can0:aabbccddeeff', modified: 30 }),
+    makeProfile({ name: 'Bench config', flash_device: '', modified: 25 }),
+    makeProfile({ name: 'Spiders', flash_device: '/dev/serial/by-id/usb-Klipper_stm32f446_if00', modified: 20 }),
+  ];
+
+  it('lists device-keyed profiles whose device the scan does not list', () => {
+    expect(undetectedSavedProfiles(profiles, new Set()).map((p) => p.name)).toEqual(['Trident', 'Spiders']);
+  });
+
+  it('drops profiles whose device IS detected — either CAN spelling (key law)', () => {
+    // The candidate value is a bare UUID; the profile stores can0:<uuid>.
+    // The helper normalizes BOTH sides (the device-key law), so caller
+    // spellings can never double-list one board as detected AND not.
+    expect(undetectedSavedProfiles(profiles, ['can0:aabbccddeeff']).map((p) => p.name)).toEqual(['Spiders']);
+    expect(undetectedSavedProfiles(profiles, ['aabbccddeeff']).map((p) => p.name)).toEqual(['Spiders']);
+  });
+
+  it('excludes the device-less class (they are NAME-keyed, own section)', () => {
+    expect(undetectedSavedProfiles(profiles, new Set()).some((p) => p.name === 'Bench config')).toBe(false);
+  });
+
+  it('keeps ONE entry per device — the first (newest, list is modified-desc)', () => {
+    const doubled = [
+      makeProfile({ name: 'Trident newer', flash_device: 'can0:aabbccddeeff', modified: 30 }),
+      makeProfile({ name: 'Trident older', flash_device: 'aabbccddeeff', modified: 10 }),
+    ];
+    expect(undetectedSavedProfiles(doubled, new Set()).map((p) => p.name)).toEqual(['Trident newer']);
+  });
+
+  it('empty input is an empty list', () => {
+    expect(undetectedSavedProfiles([], new Set(['can0:aabbccddeeff']))).toEqual([]);
   });
 });
 

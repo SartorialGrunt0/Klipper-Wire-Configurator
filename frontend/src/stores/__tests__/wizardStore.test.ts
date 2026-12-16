@@ -272,6 +272,33 @@ describe('device-less selection (Cliff device-less design)', () => {
     useWizardStore.getState().clearDevicelessSelection();
     expect(useWizardStore.getState().selectedDevicelessName).toBeNull();
   });
+
+  it('the selection SURVIVES setProfilesForTarget — the Review row reads it (trident dogfood)', () => {
+    // The "Not saved yet" bug: autoSaveProfile called setProfileName(name)
+    // and then setProfilesForTarget, whose device re-derivation nulled the
+    // name for a device-less save. The save-side fix routes the identity
+    // through the selection — which the profile-list setter never touches.
+    useWizardStore.getState().selectDevicelessProfile('bench');
+    useWizardStore.getState().setProfilesForTarget([{
+      name: 'bench', target: 'klipper', checkout_path: '', flash_device: '',
+      flash_method: 'make_flash', assignment_count: 3, created: 0, modified: 0,
+    }]);
+    const s = useWizardStore.getState();
+    // Honestly null (no device to match)…
+    expect(s.profileName).toBeNull();
+    // …while the NAME identity holds the line the Review row reads.
+    expect(s.selectedDevicelessName).toBe('bench');
+  });
+
+  it('a rename moves the selection — identity follows the saved name', () => {
+    // planProfileSave's rename law at store level: after the file is
+    // written under the new name, the selection must not stay pinned to
+    // the deleted old name (or the next Device-Next would treat the
+    // edited profile as its OWN conflict).
+    useWizardStore.getState().selectDevicelessProfile('Old name');
+    useWizardStore.getState().selectDevicelessProfile('New name');
+    expect(useWizardStore.getState().selectedDevicelessName).toBe('New name');
+  });
 });
 
 describe('clear-profile law (the params trash button)', () => {

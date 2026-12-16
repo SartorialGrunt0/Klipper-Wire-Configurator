@@ -14,6 +14,13 @@
  * from the dropdown did; selection highlights via normalizeDeviceKey
  * so a bare CAN UUID ≡ can0:<uuid> still matches the typed value.
  *
+ * Below the hardware, two SAVED-PROFILE lists (Cliff, trident dogfood):
+ * "Saved Profiles — Device Not Detected" (profiles keyed to a board the
+ * scan doesn't list — selectable cards, so a re-keyed profile never
+ * vanishes with its board) and "Saved Profiles — No Device Assigned"
+ * (the name-keyed device-less class). Every card that owns a profile —
+ * detected or not — carries the shared TrashIcon delete.
+ *
  * The prompt's typed value is the STORE's aliasDraft — never the
  * committed aliasStore (visibility keys on the committed alias; a
  * keystroke that committed would unmount the prompt mid-typing) and
@@ -22,10 +29,64 @@
 import { useMemo, useState } from 'react';
 import type { FlashTargetKey, NativeFlashDeviceCandidate, NativeFlashProfileSummary } from '../../services/api';
 import { flashModeChip, mergeDeviceCandidates } from '../../utils/flashPanel';
-import { aliasForDevice, devicelessProfileLabel, devicelessProfiles, displayAliasForDevice, formatDeviceLabel, normalizeDeviceKey } from '../../utils/flashWizard';
+import { aliasForDevice, devicelessProfileLabel, devicelessProfiles, displayAliasForDevice, findProfileForDevice, formatDeviceLabel, normalizeDeviceKey, undetectedSavedProfiles } from '../../utils/flashWizard';
 import { TrashIcon } from '../icons';
 import type { WizardEngine } from './wizardEngine';
 import type { WizardPanelState } from '../../stores/wizardStore';
+
+/** The per-card delete affordance (Cliff: EVERY saved profile must be
+ *  reachable AND deletable from the Device step, however its device
+ *  resolves — detected, undetected, or device-less). Shared glyph law:
+ *  the TrashIcon from icons.tsx, grey at rest / danger on hover, with
+ *  the inline Delete/Cancel confirm the device-less rows introduced. */
+function DeleteControls({
+  profileName,
+  confirming,
+  onAsk,
+  onCancel,
+  onConfirm,
+}: {
+  profileName: string;
+  confirming: boolean;
+  /** Trash clicked — enter the confirm state. */
+  onAsk: () => void;
+  /** Cancel clicked — leave the confirm state. */
+  onCancel: () => void;
+  /** Delete clicked — leave the confirm state AND delete. */
+  onConfirm: () => void;
+}) {
+  if (confirming) {
+    return (
+      <span className="flex shrink-0 items-center gap-1">
+        <button
+          type="button"
+          onClick={onConfirm}
+          className="rounded-md bg-[var(--color-danger)] px-2 py-1 text-[10px] font-semibold text-white"
+        >
+          Delete
+        </button>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="rounded-md bg-[var(--color-bg-tertiary)] px-2 py-1 text-[10px] text-[var(--color-text-primary)]"
+        >
+          Cancel
+        </button>
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={onAsk}
+      title={`Delete the "${profileName}" profile`}
+      aria-label={`Delete the ${profileName} profile`}
+      className="shrink-0 self-center rounded-md p-1.5 text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-danger)]/10 hover:text-[var(--color-danger-text)]"
+    >
+      <TrashIcon size={14} />
+    </button>
+  );
+}
 
 export default function StepDevice({
   device,
@@ -39,7 +100,7 @@ export default function StepDevice({
   onDeviceChange,
   onAliasChange,
   onSelectDeviceless,
-  onDeleteDeviceless,
+  onDeleteProfile,
   onScan,
   error,
 }: {
@@ -54,7 +115,9 @@ export default function StepDevice({
   onDeviceChange: (device: string, fromCard?: boolean) => void;
   onAliasChange: (alias: string) => void;
   onSelectDeviceless: (name: string) => void;
-  onDeleteDeviceless: (name: string) => void;
+  /** Deletes a saved profile BY NAME — the device-less, detected-with-
+   *  profile, and not-detected card lists all route here. */
+  onDeleteProfile: (name: string) => void;
   onScan: () => void;
   /** Device-step action error (select/delete) — renders HERE because
    *  paramsError is invisible on this step (B-2, round-2 review). */
@@ -81,9 +144,18 @@ export default function StepDevice({
   }, [panels]);
 
   const trimmedDevice = device.trim();
+  // The SAVED-BUT-UNDETECTED class: profiles keyed to a device this scan
+  // doesn't list — between the candidate list and the device-less cards,
+  // so a re-keyed profile never vanishes with the board (Cliff).
+  const detectedKeys = useMemo(
+    () => new Set(candidates.map((candidate) => normalizeDeviceKey(candidate.value))),
+    [candidates],
+  );
+  const savedUndetected = useMemo(() => undetectedSavedProfiles(profiles, detectedKeys), [profiles, detectedKeys]);
   // Device-less profiles (Cliff): saved configs whose flash_device is
-  // empty — keyed by NAME. They render as their own card list below the
-  // detected hardware, each with the shared TrashIcon delete.
+  // empty — keyed by NAME. They render under "Saved Profiles — No Device
+  // Assigned" as their own card list below the detected hardware, each
+  // with the shared TrashIcon delete.
   const deviceless = useMemo(() => devicelessProfiles(profiles), [profiles]);
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const selectedKey = trimmedDevice ? normalizeDeviceKey(trimmedDevice) : '';
@@ -113,33 +185,56 @@ export default function StepDevice({
         {candidates.map((candidate) => {
           const selected = selectedKey !== '' && normalizeDeviceKey(candidate.value) === selectedKey;
           const chip = flashModeChip(candidate);
+          // The card's profile (if any) owns the trash — detected boards
+          // are as deletable as the sections below (Cliff, trident
+          // dogfood: every saved profile must be reachable AND deletable
+          // from this step). div+inner button, never button-in-button.
+          const matched = findProfileForDevice(profiles, candidate.value);
           return (
-            <button
+            <div
               key={`${candidate.value}:${candidate.label}`}
-              type="button"
-              onClick={() => onDeviceChange(candidate.value, true)}
-              className={`block w-full rounded-xl border p-3 text-left transition-colors ${
+              className={`rounded-xl border transition-colors ${
                 selected
                   ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5'
                   : 'border-[var(--color-bg-tertiary)] hover:border-[var(--color-accent)]/50'
               }`}
             >
-              <div className="flex items-start justify-between gap-2">
-                <p className="min-w-0 truncate text-xs font-mono text-[var(--color-text-primary)]">
-                  {formatDeviceLabel(candidate.value, displayAliasForDevice(aliasStore, profiles, candidate.value))}
-                </p>
-                {chip && (
-                  <span
-                    className={`shrink-0 rounded-full border border-[var(--color-bg-tertiary)] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] ${chip.tone}`}
-                  >
-                    {chip.label}
-                  </span>
+              <div className="flex items-start gap-2 p-3">
+                <button
+                  type="button"
+                  onClick={() => onDeviceChange(candidate.value, true)}
+                  className="min-w-0 flex-1 text-left"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="min-w-0 truncate text-xs font-mono text-[var(--color-text-primary)]">
+                      {formatDeviceLabel(candidate.value, displayAliasForDevice(aliasStore, profiles, candidate.value))}
+                    </p>
+                    {chip && (
+                      <span
+                        className={`shrink-0 rounded-full border border-[var(--color-bg-tertiary)] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] ${chip.tone}`}
+                      >
+                        {chip.label}
+                      </span>
+                    )}
+                  </div>
+                  {candidate.label !== candidate.value && (
+                    <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{candidate.label}</p>
+                  )}
+                </button>
+                {matched && (
+                  <DeleteControls
+                    profileName={matched.name}
+                    confirming={confirmingDelete === matched.name}
+                    onAsk={() => setConfirmingDelete(matched.name)}
+                    onCancel={() => setConfirmingDelete(null)}
+                    onConfirm={() => {
+                      setConfirmingDelete(null);
+                      onDeleteProfile(matched.name);
+                    }}
+                  />
                 )}
               </div>
-              {candidate.label !== candidate.value && (
-                <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">{candidate.label}</p>
-              )}
-            </button>
+            </div>
           );
         })}
         {candidates.length === 0 && (
@@ -155,14 +250,62 @@ export default function StepDevice({
         </div>
       )}
 
+      {savedUndetected.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--color-text-secondary)]">
+            Saved Profiles — Device Not Detected
+          </p>
+          {savedUndetected.map((profile) => {
+            // The profile's own device string is the identity — clicking
+            // selects it exactly like a detected card (fromCard law), so
+            // the Params skip, Review, and the run all read the saved
+            // board. The backend accepts a device string as given; the
+            // run will honestly fail if the board never comes back.
+            const deviceValue = profile.flash_device.trim();
+            const selected = selectedKey !== '' && normalizeDeviceKey(deviceValue) === selectedKey;
+            return (
+              <div
+                key={profile.name}
+                className={`rounded-xl border transition-colors ${
+                  selected
+                    ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5'
+                    : 'border-[var(--color-bg-tertiary)] hover:border-[var(--color-accent)]/50'
+                }`}
+              >
+                <div className="flex items-center gap-2 p-3">
+                  <button
+                    type="button"
+                    onClick={() => onDeviceChange(deviceValue, true)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <p className="truncate text-xs font-mono text-[var(--color-text-primary)]">
+                      {formatDeviceLabel(deviceValue, displayAliasForDevice(aliasStore, profiles, deviceValue))}
+                    </p>
+                  </button>
+                  <DeleteControls
+                    profileName={profile.name}
+                    confirming={confirmingDelete === profile.name}
+                    onAsk={() => setConfirmingDelete(profile.name)}
+                    onCancel={() => setConfirmingDelete(null)}
+                    onConfirm={() => {
+                      setConfirmingDelete(null);
+                      onDeleteProfile(profile.name);
+                    }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {deviceless.length > 0 && (
         <div className="space-y-2">
           <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--color-text-secondary)]">
-            Saved configs — no device yet
+            Saved Profiles — No Device Assigned
           </p>
           {deviceless.map((profile) => {
             const selected = selectedDevicelessName === profile.name;
-            const confirming = confirmingDelete === profile.name;
             return (
               <div
                 key={profile.name}
@@ -181,37 +324,16 @@ export default function StepDevice({
                     {devicelessProfileLabel(profile.name)}
                   </p>
                 </button>
-                {confirming ? (
-                  <span className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmingDelete(null);
-                        onDeleteDeviceless(profile.name);
-                      }}
-                      className="rounded-md bg-[var(--color-danger)] px-2 py-1 text-[10px] font-semibold text-white"
-                    >
-                      Delete
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmingDelete(null)}
-                      className="rounded-md bg-[var(--color-bg-tertiary)] px-2 py-1 text-[10px] text-[var(--color-text-primary)]"
-                    >
-                      Cancel
-                    </button>
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmingDelete(profile.name)}
-                    title={`Delete the "${profile.name}" config`}
-                    aria-label={`Delete the ${profile.name} config`}
-                    className="shrink-0 rounded-md p-1.5 text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-danger)]/10 hover:text-[var(--color-danger-text)]"
-                  >
-                    <TrashIcon size={14} />
-                  </button>
-                )}
+                <DeleteControls
+                  profileName={profile.name}
+                  confirming={confirmingDelete === profile.name}
+                  onAsk={() => setConfirmingDelete(profile.name)}
+                  onCancel={() => setConfirmingDelete(null)}
+                  onConfirm={() => {
+                    setConfirmingDelete(null);
+                    onDeleteProfile(profile.name);
+                  }}
+                />
               </div>
             );
           })}

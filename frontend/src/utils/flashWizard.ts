@@ -107,6 +107,45 @@ export function devicelessProfileLabel(name: string): string {
   return trimmed ? `${trimmed} — Unknown` : 'Unknown';
 }
 
+/** The SAVED-BUT-UNDETECTED class (Cliff, trident dogfood): profiles
+ *  keyed to a real device that the current scan does not list — an
+ *  unplugged or powered-off board. Without this the profile is invisible
+ *  AND undeletable on the Device step (detected cards come from the scan,
+ *  the device-less list excludes a non-empty flash_device), which read to
+ *  the user as "the profile disappeared" after a re-key. One entry per
+ *  device key (the same first-match law findProfileForDevice applies —
+ *  the server list is modified-desc, so the first is the newest), keys
+ *  compared through normalizeDeviceKey so a bare CAN UUID ≡ can0:<uuid>.
+ *  Device-less profiles are excluded — they are the NAME-keyed class. */
+export function undetectedSavedProfiles(
+  profiles: NativeFlashProfileSummary[],
+  detectedKeys: Iterable<string>,
+): NativeFlashProfileSummary[] {
+  // Normalize the DETECTED side too: callers pass candidate values
+  // whatever spelling the scan produced (a bare CAN UUID ≡ can0:<uuid>);
+  // requiring them to pre-normalize is exactly how one board gets
+  // double-listed as detected AND not-detected.
+  const detected = new Set<string>();
+  for (const value of detectedKeys) {
+    detected.add(normalizeDeviceKey(value));
+  }
+  const seen = new Set<string>();
+  const unique: NativeFlashProfileSummary[] = [];
+  for (const profile of profiles) {
+    const device = profile.flash_device.trim();
+    if (!device) {
+      continue;
+    }
+    const key = normalizeDeviceKey(device);
+    if (detected.has(key) || seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    unique.push(profile);
+  }
+  return unique;
+}
+
 /** What typing a device onto a device-less profile means:
  *    • nothing typed → 'no-device' (stay device-less; the Params name
  *      gate owns the save)
