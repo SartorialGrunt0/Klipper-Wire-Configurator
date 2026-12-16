@@ -15,6 +15,7 @@ import { flashMethodRecord } from '../../utils/flashPanel';
 import { aliasForDevice, formatDeviceLabel } from '../../utils/flashWizard';
 import FlashFieldEditor from '../firmware/FlashFieldEditor';
 import HelpPopover from '../firmware/HelpPopover';
+import { TrashIcon } from '../icons';
 import type { WizardEngine } from './wizardEngine';
 import type { WizardPanelState } from '../../stores/wizardStore';
 
@@ -125,9 +126,7 @@ export default function StepParams({
             aria-label="Clear profile"
             className="shrink-0 rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] p-2 text-[var(--color-text-secondary)] transition-colors hover:border-[var(--color-danger)]/40 hover:text-[var(--color-danger-text)] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M3 6h10M6.5 6V4h3v2M5 6l.5 7h5L11 6" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
+            <TrashIcon size={16} />
           </button>
         </div>
         <div className="flex items-center gap-2">

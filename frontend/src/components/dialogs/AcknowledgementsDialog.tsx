@@ -3,6 +3,7 @@ import * as api from '../../services/api';
 import type { AcknowledgementKind, AcknowledgementList } from '../../services/api';
 import { useConfigStore } from '../../stores/configStore';
 import Modal from '../Modal';
+import { TrashIcon } from '../icons';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface AcknowledgementsDialogProps {
@@ -192,10 +193,7 @@ export default function AcknowledgementsDialog({ onClose, motion }: Acknowledgem
                 aria-label={`Remove acknowledgement ${row.label}`}
                 className="p-1.5 rounded-md text-[var(--color-text-secondary)] hover:text-[var(--color-danger-text)] hover:bg-[var(--color-danger)]/10 opacity-0 group-hover:opacity-100 transition-all shrink-0"
               >
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                  <path d="M2.5 4h11M5.5 4V2.5h5V4M6.5 7v4.5M9.5 7v4.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-                  <path d="M3.75 4l.8 9.25a.75.75 0 00.75.7h5.4a.75.75 0 00.75-.7L12.25 4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
+                <TrashIcon size={14} />
               </button>
             </div>
           ))}
