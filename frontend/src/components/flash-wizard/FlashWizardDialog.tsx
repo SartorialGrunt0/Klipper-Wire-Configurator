@@ -420,8 +420,10 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   // CLEAR-PROFILE (Cliff, 2026-12-15): the trash button beside the params
   // name blanks the profile and puts every field back to the checkout's
   // own state. The DELETE goes first and aborts the whole clear on
-  // failure — a profile that survives a "cleared" session would simply
-  // auto-load again on the next open, so a half-clear is worse than none.
+  // failure — a surviving profile would auto-load on the next open
+  // (device-keyed branch) or be resurrected by the next name-keyed save
+  // (device-less branch — the selection drop below IS that branch's
+  // delete), so a half-clear is worse than none.
   const handleClearProfile = useCallback(async () => {
     const state = useWizardStore.getState();
     const target = state.target;
@@ -786,10 +788,11 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       return;
     }
     // D3 guard (save-time backstop — the Device-step conflict popup is
-    // the primary resolve; a roadmap jump can still land here with a
-    // typed device): re-keying a device-less profile onto a device
-    // ANOTHER profile owns would put two profiles on one board — refuse
-    // rather than corrupt the one-device law.
+    // the primary resolve; this fires only when the profile list changed
+    // between that check and this save, e.g. another tab created a
+    // profile): re-keying a device-less profile onto a device ANOTHER
+    // profile owns would put two profiles on one board — refuse rather
+    // than corrupt the one-device law.
     if (state.selectedDevicelessName && device) {
       const owner = findProfileForDevice(state.profilesForTarget, device);
       if (owner && owner.name !== state.selectedDevicelessName) {

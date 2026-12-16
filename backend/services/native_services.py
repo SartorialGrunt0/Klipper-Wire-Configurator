@@ -689,7 +689,7 @@ def set_flash_device_alias(device: str, alias: str) -> dict[str, str]:
     # Uniquely-suffixed temp name. A fixed ".tmp" name lets concurrent
     # writers collide on the same temp path — one's replace() can then
     # raise FileNotFoundError (500) or clobber the other's entry. The pid
-    # segment follows save_settings (:457) for cross-process isolation,
+    # segment follows save_settings (:458) for cross-process isolation,
     # but the route is a plain def (threadpool law), so concurrent PUTs
     # share ONE process — the uuid segment is what makes each writer's
     # temp unique INTRA-process too (round-2 C-1), and the failure-path
