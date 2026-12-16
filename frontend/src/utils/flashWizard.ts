@@ -252,6 +252,25 @@ export function stepRowsFromStatus(status: NativeFlashJobStatus | null): WizardS
   } else {
     rows.splice(insertAt, 0, mirror);
   }
+
+  // Downstream cascade (Cliff 2026-12-16): once a row STOPS the plan
+  // (failed/cancelled), the rows that never got to run must not render as
+  // empty circles "next in line" — they get the grey – (cancelled) icon.
+  // The red × stays on the row that actually stopped the plan. Runs after
+  // the mirror insert so the start-phase rows are covered too; a running
+  // job never cascades its mirror (the finalized result isn't in yet).
+  const stopped = rows.findIndex((row) => row.state === 'failed' || row.state === 'cancelled');
+  if (stopped !== -1) {
+    rows.forEach((row, position) => {
+      if (
+        position > stopped &&
+        row.state === 'pending' &&
+        !(status?.running && row.id === 'flash_successful')
+      ) {
+        row.state = 'cancelled';
+      }
+    });
+  }
   return rows;
 }
 

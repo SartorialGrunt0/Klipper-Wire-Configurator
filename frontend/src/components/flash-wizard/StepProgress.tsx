@@ -38,28 +38,56 @@ export function cancellableFromRows(rows: WizardStepRow[], running: boolean): bo
   return commandRows.some((row) => row.state === 'pending' || row.state === 'running');
 }
 
+/** Roadmap language (Cliff 2026-12-16): the checklist circles are the
+ * StepRoadmap bubbles' design system — h-6 w-6 bordered circle, state as
+ * border/bg/text tokens, glyphs as 12px SVGs in a 16-unit viewBox with
+ * stroke 2 and round caps (never text glyphs, which render thin next to
+ * the timeline). */
 function RowIcon({ state }: { state: WizardStepRow['state'] }) {
+  const base = 'flex h-6 w-6 items-center justify-center rounded-full border text-[11px] font-semibold transition-colors';
   switch (state) {
     case 'done':
       return (
-        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--color-success-strong)]/15 text-[var(--color-success-text)]">
+        <span className={`${base} border-[var(--color-success-strong)] bg-[var(--color-success-strong)]/10 text-[var(--color-success-text)]`}>
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
             <path d="M3 8.5l3 3 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </span>
       );
     case 'running':
-      return <span className="h-5 w-5 animate-spin rounded-full border-2 border-[var(--color-accent)] border-t-transparent" aria-hidden />;
+      return <span className="h-6 w-6 animate-spin rounded-full border-2 border-[var(--color-accent)] border-t-transparent" aria-hidden />;
     case 'failed':
-      return <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--color-danger)]/15 text-xs font-bold text-[var(--color-danger-text)]">×</span>;
+      return (
+        <span className={`${base} border-[var(--color-danger)] bg-[var(--color-danger)]/10 text-[var(--color-danger-text)]`}>
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+            {/* Same 9-unit × as the roadmap's failed bubble. */}
+            <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </span>
+      );
     case 'cancelled':
-      return <span className="flex h-5 w-5 items-center justify-center rounded-full border border-[var(--color-bg-tertiary)] text-[10px] text-[var(--color-text-secondary)]">–</span>;
+      return (
+        <span className={`${base} border-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]`}>
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+            {/* Didn't run — the dash in the same SVG language as ✓/×. */}
+            <path d="M4 8h8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+        </span>
+      );
     case 'skipped':
-      return <span className="flex h-5 w-5 items-center justify-center rounded-full border border-[var(--color-bg-tertiary)] text-[10px] text-[var(--color-text-secondary)]/60">⤼</span>;
+      return (
+        <span className={`${base} border-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]/60`}>
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" className="opacity-50">
+            <path d="M3 8.5l3 3 7-7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </span>
+      );
     case 'attention':
-      return <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[var(--color-warning)]/15 text-xs font-bold text-[var(--color-warning-text)]">!</span>;
+      return (
+        <span className={`${base} border-[var(--color-warning)] bg-[var(--color-warning)]/15 text-[var(--color-warning-text)]`}>!</span>
+      );
     default:
-      return <span className="h-5 w-5 rounded-full border border-[var(--color-bg-tertiary)]" aria-hidden />;
+      return <span className="h-6 w-6 rounded-full border border-[var(--color-bg-tertiary)]" aria-hidden />;
   }
 }
 
@@ -148,7 +176,7 @@ export default function StepProgress({
               <div key={row.id} className="flex items-center gap-3 px-4 py-2.5">
                 <RowIcon state={row.state} />
                 <div className="min-w-0">
-                  <p className={`text-sm ${row.state === 'pending' ? 'text-[var(--color-text-secondary)]/70' : 'text-[var(--color-text-primary)]'}`}>
+                  <p className={`text-sm ${['pending', 'cancelled', 'skipped'].includes(row.state) ? 'text-[var(--color-text-secondary)]/70' : 'text-[var(--color-text-primary)]'}`}>
                     {row.label}
                   </p>
                   {sublabel && <p className="text-[11px] text-[var(--color-text-secondary)]">{sublabel}</p>}

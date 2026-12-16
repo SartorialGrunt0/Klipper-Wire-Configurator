@@ -290,6 +290,60 @@ describe('stepRowsFromStatus', () => {
     expect(stepRowsFromStatus(null)).toEqual([]);
     expect(stepRowsFromStatus(makeStatus({ steps: undefined }))).toEqual([]);
   });
+
+  it('cascades a failed row downstream — later pending rows render grey – (cancelled), not empty circles', () => {
+    // Cliff 2026-12-16: with "Entering bootloader" failed, "Flashing board"
+    // sat as an empty circle as if it were next in line. It never got to
+    // run — that is the grey – treatment; the red × stays on the row that
+    // actually stopped the plan.
+    const failure = makeStatus({
+      running: false,
+      result: { success: false } as NativeFlashJobStatus['result'],
+      steps: [
+        { id: 'building_firmware', label: 'Building firmware', state: 'done' },
+        { id: 'entering_bootloader', label: 'Entering bootloader', state: 'failed' },
+        { id: 'flashing_board', label: 'Flashing board', state: 'pending' },
+        { id: 'starting_klipper', label: 'Starting Klipper', state: 'pending' },
+        { id: 'klipper_running', label: 'Klipper running', state: 'pending' },
+      ],
+    });
+    const rows = stepRowsFromStatus(failure);
+    expect(rows.find((row) => row.id === 'building_firmware')?.state).toBe('done');
+    expect(rows.find((row) => row.id === 'entering_bootloader')?.state).toBe('failed');
+    expect(rows.find((row) => row.id === 'flashing_board')?.state).toBe('cancelled');
+    expect(rows.find((row) => row.id === 'flash_successful')?.state).toBe('failed');
+    expect(rows.find((row) => row.id === 'starting_klipper')?.state).toBe('cancelled');
+    expect(rows.find((row) => row.id === 'klipper_running')?.state).toBe('cancelled');
+  });
+
+  it('a cancelled row cascades the same way (cleanup rows that still ran keep their own state)', () => {
+    const status = makeStatus({
+      running: false,
+      result: { success: false } as NativeFlashJobStatus['result'],
+      steps: [
+        { id: 'flashing_board', label: 'Flashing board', state: 'cancelled' },
+        { id: 'starting_klipper', label: 'Starting Klipper', state: 'done' },
+        { id: 'klipper_running', label: 'Klipper running', state: 'pending' },
+      ],
+    });
+    const rows = stepRowsFromStatus(status);
+    expect(rows.find((row) => row.id === 'starting_klipper')?.state).toBe('done');
+    expect(rows.find((row) => row.id === 'klipper_running')?.state).toBe('cancelled');
+  });
+
+  it('never cascades a running job — downstream pending rows stay honest empty circles', () => {
+    const status = makeStatus({
+      running: true,
+      steps: [
+        { id: 'building_firmware', label: 'Building firmware', state: 'done' },
+        { id: 'flashing_board', label: 'Flashing board', state: 'running' },
+        { id: 'starting_klipper', label: 'Starting Klipper', state: 'pending' },
+      ],
+    });
+    const rows = stepRowsFromStatus(status);
+    expect(rows.find((row) => row.id === 'starting_klipper')?.state).toBe('pending');
+    expect(rows.find((row) => row.id === 'flash_successful')?.state).toBe('pending');
+  });
 });
 
 describe('commandLogView — D6 log-source precedence (pins FirmwareDialog liveLog ?? commandResult?.log)', () => {
