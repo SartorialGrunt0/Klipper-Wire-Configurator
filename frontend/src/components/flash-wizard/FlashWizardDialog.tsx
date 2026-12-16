@@ -631,6 +631,11 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   // preview of resolveProfileSaveName's fallback).
   const paramsProfileName = store.profileNameDraft
     ?? store.profileName
+    // Device-less identity is NAME (Cliff): before the panel load settles
+    // (or if it fails), fall back to the selected device-less profile's
+    // name — never the device-derived 'flash' preview, which would
+    // mislabel the config the user just picked.
+    ?? store.selectedDevicelessName
     ?? profileNameForDevice(
       store.profilesForTarget.map((profile) => profile.name),
       (aliasForDevice(store.aliasStore, store.device) || store.device || 'flash').trim(),
