@@ -206,7 +206,7 @@ export default function StepSummary({
       )}
       <div className="rounded-xl border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 p-3">
         <p className="text-xs text-[var(--color-warning-text)]">
-          Klipper will be stopped during the flash and restarted afterward (when the service is running).
+          Klipper will be stopped during the flash and restarted afterward.
         </p>
       </div>
 
