@@ -121,6 +121,14 @@ export default function StepProgress({
   const [downloadBusy, setDownloadBusy] = useState<string | null>(null);
 
   const running = Boolean(jobStatus?.running);
+  // B-1 (round-2 review): W1's dead-job clear leaves jobStatus null with
+  // an idle panel carrying a message — but the empty-rows state used to
+  // read "Starting the job…" with NO buttons, stranding the user against
+  // a dead job. The notice shows only in the cleared state: a fresh start
+  // has panel.status 'flashing'/'building' + an activeJobId (adopt), and
+  // a live/finalized job has a non-null jobStatus — neither may show it.
+  const jobEndedNotice =
+    !running && !jobStatus && panel.status === 'idle' && !panel.activeJobId && Boolean(panel.message);
   const rows = useMemo(() => stepRowsFromStatus(jobStatus), [jobStatus]);
   const result = !running && jobStatus?.result ? jobStatus.result : null;
   const failed = Boolean(result && !result.success);
@@ -172,7 +180,9 @@ export default function StepProgress({
       <section className="overflow-hidden rounded-xl border border-[var(--color-bg-tertiary)]">
         <div className="divide-y divide-[var(--color-bg-tertiary)]">
           {rows.length === 0 && (
-            <p className="px-4 py-3 text-xs text-[var(--color-text-secondary)]">Starting the job…</p>
+            <p className="px-4 py-3 text-xs text-[var(--color-text-secondary)]">
+              {jobEndedNotice ? panel.message : 'Starting the job…'}
+            </p>
           )}
           {rows.map((row) => {
             const sublabel = rowSublabel(row, makeFlash);
@@ -277,6 +287,16 @@ export default function StepProgress({
             Done
           </button>
         ) : failed ? (
+          <button
+            type="button"
+            onClick={onBack}
+            className="rounded-md bg-[var(--color-bg-tertiary)] px-4 py-2 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-bg-primary)]"
+          >
+            Back to summary
+          </button>
+        ) : jobEndedNotice ? (
+          // B-1: the cleared-job state gets an exit — the notice above is
+          // the only feedback, and without a button the user is stranded.
           <button
             type="button"
             onClick={onBack}
