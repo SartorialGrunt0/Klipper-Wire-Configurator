@@ -174,6 +174,36 @@ export function adoptProfileAlias(
   return { ...store, [key]: name };
 }
 
+/** Card-list half of the unification law: the Device step renders every
+ *  DETECTED candidate, including boards the user never selects — so the
+ *  setter-side adoptProfileAlias (which only ever sees the current
+ *  selection) can never name them. Label a candidate directly from the
+ *  live lists: the stored alias first (a typed name is never clobbered),
+ *  then a matched profile's name, then nothing. Display-only — it writes
+ *  no alias and touches no store. Same two guards as adoptProfileAlias:
+ *  an empty device resolves to nothing (a device-less profile can never
+ *  lend its name — the findProfileForDevice law), and a profile named
+ *  with the raw device string is skipped so the label can't read "X — X". */
+export function displayAliasForDevice(
+  store: Record<string, string>,
+  profiles: NativeFlashProfileSummary[],
+  device: string,
+): string | undefined {
+  const key = normalizeDeviceKey(device);
+  if (!key) {
+    return undefined;
+  }
+  const alias = aliasForDevice(store, device)?.trim();
+  if (alias) {
+    return alias;
+  }
+  const name = findProfileForDevice(profiles, device)?.name?.trim();
+  if (!name || name === device.trim()) {
+    return undefined;
+  }
+  return name;
+}
+
 /** On-save half of the unification law: after the auto-save resolves
  *  the profile name, the alias follows it (so the device dropdown, the
  *  summary row, and the params header all show ONE name) unless the

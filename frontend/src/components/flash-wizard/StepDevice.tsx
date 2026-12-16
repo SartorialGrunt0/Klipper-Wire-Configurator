@@ -22,7 +22,7 @@
 import { useMemo, useState } from 'react';
 import type { FlashTargetKey, NativeFlashDeviceCandidate, NativeFlashProfileSummary } from '../../services/api';
 import { flashModeChip, mergeDeviceCandidates } from '../../utils/flashPanel';
-import { aliasForDevice, devicelessProfileLabel, devicelessProfiles, formatDeviceLabel, normalizeDeviceKey } from '../../utils/flashWizard';
+import { aliasForDevice, devicelessProfileLabel, devicelessProfiles, displayAliasForDevice, formatDeviceLabel, normalizeDeviceKey } from '../../utils/flashWizard';
 import { TrashIcon } from '../icons';
 import type { WizardEngine } from './wizardEngine';
 import type { WizardPanelState } from '../../stores/wizardStore';
@@ -126,7 +126,7 @@ export default function StepDevice({
             >
               <div className="flex items-start justify-between gap-2">
                 <p className="min-w-0 truncate text-xs font-mono text-[var(--color-text-primary)]">
-                  {formatDeviceLabel(candidate.value, aliasForDevice(aliasStore, candidate.value))}
+                  {formatDeviceLabel(candidate.value, displayAliasForDevice(aliasStore, profiles, candidate.value))}
                 </p>
                 {chip && (
                   <span

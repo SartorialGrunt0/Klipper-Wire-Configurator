@@ -15,6 +15,7 @@ import {
   downloadableArtifacts,
   devicelessProfileLabel,
   devicelessProfiles,
+  displayAliasForDevice,
   findProfileForDevice,
   formatDeviceLabel,
   normalizeDeviceKey,
@@ -792,6 +793,46 @@ describe('adoptProfileAlias — board-name unification (display half)', () => {
   it('keys through normalizeDeviceKey (one spelling)', () => {
     const next = adoptProfileAlias({}, 'can0:AABBCCDDEEFF', 'Trident');
     expect(Object.keys(next)).toEqual(['can0:aabbccddeeff']);
+  });
+});
+
+describe('displayAliasForDevice — board-name unification (card-list half)', () => {
+  // The StepDevice card list renders devices that were NEVER selected, so
+  // the setter-side adoptProfileAlias (one device, the current selection)
+  // cannot reach them. This is the law's list half: label every candidate
+  // from the lists themselves, display-only, no writes.
+  const profiles = [
+    makeProfile({ name: 'Trident', flash_device: 'can0:aabbccddeeff' }),
+    makeProfile({ name: 'Bench', flash_device: '/dev/ttyS0' }),
+    makeProfile({ name: 'No-device', flash_device: '' }),
+    makeProfile({ name: '/dev/ttyUSB9', flash_device: '/dev/ttyUSB9' }),
+  ];
+
+  it('a matched profile names its card with NO selection (the mount state)', () => {
+    expect(displayAliasForDevice({}, profiles, 'aabbccddeeff')).toBe('Trident');
+    expect(displayAliasForDevice({}, profiles, '/dev/ttyS0')).toBe('Bench');
+  });
+
+  it('resolves across CAN spellings (one-key law)', () => {
+    expect(displayAliasForDevice({}, profiles, 'can0:AABBCCDDEEFF')).toBe('Trident');
+  });
+
+  it('a stored alias wins over a matched profile name', () => {
+    const store = rememberAlias({}, 'aabbccddeeff', 'Toolhead');
+    expect(displayAliasForDevice(store, profiles, 'can0:aabbccddeeff')).toBe('Toolhead');
+  });
+
+  it('falls to undefined when neither store nor profile names the device', () => {
+    expect(displayAliasForDevice({}, profiles, '/dev/serial/by-id/usb-new_board-if00')).toBeUndefined();
+  });
+
+  it('a device-less profile never lends its name to any card', () => {
+    expect(displayAliasForDevice({}, profiles, '')).toBeUndefined();
+    expect(displayAliasForDevice({}, profiles, '   ')).toBeUndefined();
+  });
+
+  it('skips a profile name equal to the device string (no "X — X")', () => {
+    expect(displayAliasForDevice({}, profiles, '/dev/ttyUSB9')).toBeUndefined();
   });
 });
 
