@@ -20,7 +20,6 @@ import {
   cloneField,
   flashMethodRecord,
   inferFlashMethodForDevice,
-  isBusyStatus,
   normalizeProfileAssignments,
   PreviewEpoch,
   resolveMethodDefaultDevice,
@@ -600,11 +599,14 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   }, []);
 
   const steps = useMemo(() => planWizardSteps({
-    // Until Katapult's state has LOADED, show the step (an unavailable
-    // claim needs evidence — the roadmap must not lie pre-load).
-    katapultAvailable: store.panels.katapult.loaded ? Boolean(store.panels.katapult.flashState?.available) : true,
+    // An "unavailable" claim needs EVIDENCE: a loaded flashState whose
+    // available === false. A load ERROR is not evidence — the error path
+    // sets loaded:true but leaves flashState null, so keying on flashState
+    // (not loaded) keeps the Target step visible instead of auto-skipping
+    // it on a config-load blip.
+    katapultAvailable: store.panels.katapult.flashState ? Boolean(store.panels.katapult.flashState.available) : true,
     hasProfileForDevice: Boolean(store.profileName),
-  }), [store.panels.katapult.loaded, store.panels.katapult.flashState?.available, store.profileName]);
+  }), [store.panels.katapult.flashState, store.profileName]);
 
   const panel = store.panels[store.target];
   // What the params header shows: the typed draft, else the matched/
@@ -617,7 +619,6 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       (aliasForDevice(store.aliasStore, store.device) || store.device || 'flash').trim(),
     );
   const anyPanelBusy = TARGETS.some((target) => store.panels[target].status !== 'idle');
-  const actionBusy = isBusyStatus(panel.status);
   const previewPending = panel.status === 'previewing';
   const jobFailed = Boolean(store.jobStatus && !store.jobStatus.running && store.jobStatus.result && !store.jobStatus.result.success);
   const jobSucceeded = Boolean(store.jobStatus && !store.jobStatus.running && store.jobStatus.result?.success);

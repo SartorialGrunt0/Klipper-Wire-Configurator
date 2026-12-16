@@ -61,8 +61,27 @@ export function useFlashJob() {
         status = await api.getNativeFlashJobStatus(target, jobId);
       } catch {
         // A vanished/unknown job must not strand the UI in Progress —
-        // re-attach (idle → clear, live → adopt) instead of lying.
-        void reattachRef.current?.(target);
+        // re-attach (live → adopt, idle → clear) instead of lying. The
+        // "idle → clear" half used to be a bare `return false`, which
+        // stranded the panel in Progress against a dead job (Cancel would
+        // then 409). Clear only when THIS job is still the tracked one —
+        // a newer job may have started during the await.
+        const adopted = await reattachRef.current?.(target);
+        if (!mountedRef.current || epochRef.current !== epoch) {
+          return;
+        }
+        const store = useWizardStore.getState();
+        if (!adopted && store.panels[target].activeJobId === jobId) {
+          store.clearJob();
+          store.setJobStatus(null);
+          store.updatePanel(target, (current) => ({
+            ...current,
+            status: 'idle',
+            activeJobId: null,
+            message: 'The flash job ended or is no longer running.',
+            messageTone: 'info',
+          }));
+        }
         return;
       }
       if (!mountedRef.current || epochRef.current !== epoch) {
@@ -82,11 +101,14 @@ export function useFlashJob() {
 
   const finalize = useCallback((target: FlashTargetKey, jobId: string, status: NativeFlashJobStatus) => {
     const store = useWizardStore.getState();
-    store.finalizeJob(status);
     const panel = store.panels[target];
+    // Ownership guard FIRST: finalizeJob writes the shared jobStatus/finalLog
+    // slice, so a superseded/cross-target job must be rejected BEFORE that
+    // write — otherwise a late finalize stamps the wrong owner's result.
     if (!panel.activeJobId || panel.activeJobId !== jobId) {
       return;
     }
+    store.finalizeJob(status);
     const result = status.result;
     const kind = status.kind;
     // Names the NEWEST flashable image, not the name-ranked primary (see

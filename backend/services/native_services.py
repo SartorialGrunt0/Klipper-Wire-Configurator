@@ -685,9 +685,20 @@ def set_flash_device_alias(device: str, alias: str) -> dict[str, str]:
     aliases = flash_device_aliases()
     aliases[normalized_device] = normalized_alias
     alias_file = _flash_device_aliases_file()
-    temp_path = alias_file.with_name(f"{alias_file.name}.tmp")
-    temp_path.write_text(json.dumps(aliases, indent=2), encoding="utf-8")
-    temp_path.replace(alias_file)
+    # Pid-suffixed temp name, matching save_settings (:457): a fixed ".tmp"
+    # name lets two concurrent writers collide on the same temp path — one's
+    # replace() can then raise FileNotFoundError (500) or clobber the other's
+    # entry. Cleanup on failure keeps a crashed write from leaving residue.
+    temp_path = alias_file.with_name(f"{alias_file.name}.tmp.{os.getpid()}")
+    try:
+        temp_path.write_text(json.dumps(aliases, indent=2), encoding="utf-8")
+        temp_path.replace(alias_file)
+    except BaseException:
+        try:
+            temp_path.unlink()
+        except OSError:
+            pass
+        raise
     return aliases
 
 

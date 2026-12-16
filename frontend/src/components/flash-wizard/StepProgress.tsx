@@ -29,12 +29,16 @@ export function rowSublabel(row: WizardStepRow, makeFlash: boolean): string | nu
   return null;
 }
 
-/** Cancel is honest only while a command-derived row is still moving. */
+/** Cancel is honest only while a CANCELLABLE command-derived row is still
+ * moving. The cleanup's `starting_klipper` row is excluded alongside the
+ * terminal marker and the probe row: cleanup is non-cancellable by law (a
+ * Cancel there would 409), so a job whose only live row is cleanup must show
+ * Cancel disabled — not enabled against a job with no commands left to stop. */
 export function cancellableFromRows(rows: WizardStepRow[], running: boolean): boolean {
   if (!running) {
     return false;
   }
-  const commandRows = rows.filter((row) => !['flash_successful', 'klipper_running'].includes(row.id));
+  const commandRows = rows.filter((row) => !['flash_successful', 'klipper_running', 'starting_klipper'].includes(row.id));
   return commandRows.some((row) => row.state === 'pending' || row.state === 'running');
 }
 

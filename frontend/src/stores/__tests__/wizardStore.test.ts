@@ -70,6 +70,17 @@ describe('StepProgress pure helpers', () => {
     // All command rows terminal, job still "running" = cleanup/probe →
     // a Cancel there would 409, so the button must be disabled.
     expect(cancellableFromRows([...commandRows, { id: 'klipper_running', label: 'Klipper running', state: 'pending' }], true)).toBe(false);
+    // Cleanup phase: the only live row is the cleanup's starting_klipper,
+    // which is non-cancellable by law — Cancel must stay disabled even though
+    // a row is "running" (the old code counted it and enabled Cancel, which
+    // would 409 against a job with every command already done).
+    expect(cancellableFromRows(
+      [
+        ...commandRows,
+        { id: 'starting_klipper', label: 'Starting Klipper', state: 'running' as const },
+      ],
+      true,
+    )).toBe(false);
     expect(cancellableFromRows(
       [{ id: 'building_firmware', label: 'Building firmware', state: 'running' as const }],
       true,
