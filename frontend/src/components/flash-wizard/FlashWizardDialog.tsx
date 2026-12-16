@@ -607,8 +607,11 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     // (not loaded) keeps the Target step visible instead of auto-skipping
     // it on a config-load blip.
     katapultAvailable: store.panels.katapult.flashState ? Boolean(store.panels.katapult.flashState.available) : true,
-    hasProfileForDevice: Boolean(store.profileName),
-  }), [store.panels.katapult.flashState, store.profileName]);
+    // Device-match law: Params is "skipped" only when a profile matches a
+    // REAL device. A device-less selection (device='') must keep Params
+    // available — its profile is keyed by name, never auto-loaded by device.
+    hasProfileForDevice: Boolean(store.profileName) && Boolean(store.device.trim()),
+  }), [store.panels.katapult.flashState, store.profileName, store.device]);
 
   const panel = store.panels[store.target];
   // What the params header shows: the typed draft, else the matched/
@@ -675,6 +678,25 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
 
   const handleParamsNext = useCallback(async () => {
     setParamsError(null);
+    const state = useWizardStore.getState();
+    const device = state.device.trim();
+    // Name gate (decision #5): a device-less profile is keyed by NAME —
+    // refuse to silently save it as 'flash'. Require a typed name (or an
+    // existing device-less selection to inherit one) when there's no device.
+    if (!device && !state.selectedDevicelessName && !state.profileNameDraft?.trim()) {
+      setParamsError('Name this config before continuing — a device-less profile is saved under its name.');
+      return;
+    }
+    // D3 guard (interim until the re-key conflict popup): re-keying a
+    // device-less profile onto a device ANOTHER profile owns would put two
+    // profiles on one board — refuse rather than corrupt the one-device law.
+    if (state.selectedDevicelessName && device) {
+      const owner = findProfileForDevice(state.profilesForTarget, device);
+      if (owner && owner.name !== state.selectedDevicelessName) {
+        setParamsError(`"${device}" already has a profile ("${owner.name}"). Clear the device to keep this config device-less, or delete the other profile first.`);
+        return;
+      }
+    }
     const outcome = await autoSaveProfile(store.target);
     if ('error' in outcome) {
       setParamsError(outcome.error);
@@ -742,6 +764,36 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     });
   }
 
+  function handleSelectDeviceless(name: string) {
+    const state = useWizardStore.getState();
+    state.selectDevicelessProfile(name);
+    // Load the config's fields so Params can edit them. A load failure
+    // surfaces on Params (paramsError) rather than blocking the pick —
+    // the selection itself is a store fact, independent of the load.
+    void applyProfileToPanel(state.target, name).then((applied) => {
+      if ('error' in applied) setParamsError(applied.error);
+    });
+  }
+
+  function handleDeleteDeviceless(name: string) {
+    const state = useWizardStore.getState();
+    const target = state.target;
+    beginTargetMutation(target);
+    void (async () => {
+      try {
+        await api.deleteNativeFlashProfile(target, name);
+        const profiles = await api.listNativeFlashProfiles(target);
+        const fresh = useWizardStore.getState();
+        fresh.setProfilesForTarget(profiles);
+        // Deleting the config that was being edited drops the selection too
+        // — otherwise the next save would silently resurrect it.
+        if (fresh.selectedDevicelessName === name) fresh.clearDevicelessSelection();
+      } catch (error) {
+        setParamsError(error instanceof Error ? error.message : 'Failed to delete the saved config.');
+      }
+    })();
+  }
+
   function handleMethodChange(method: string) {
     beginTargetMutation(store.target);
     updatePanel(store.target, (current) => {
@@ -780,10 +832,14 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             aliasStore={store.aliasStore}
             aliasDraft={store.aliasDraft}
             panels={store.panels}
+            profiles={store.profilesForTarget}
+            selectedDevicelessName={store.selectedDevicelessName}
             hasProfileForDevice={Boolean(store.profileName)}
             devicesScanning={store.panels.klipper.devicesScanning || store.panels.katapult.devicesScanning}
             onDeviceChange={handleDeviceChange}
             onAliasChange={(alias) => store.setAliasDraft(alias)}
+            onSelectDeviceless={handleSelectDeviceless}
+            onDeleteDeviceless={handleDeleteDeviceless}
             onScan={() => {
               TARGETS.forEach((target) => void job.scanDevices(target, true));
             }}
@@ -889,7 +945,6 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
         <button
           type="button"
           onClick={() => void handleDeviceNext()}
-          disabled={!store.device.trim()}
           className="rounded-md bg-[var(--color-accent)] px-4 py-2 text-xs font-semibold text-[var(--color-on-accent)] transition-colors hover:bg-[var(--color-accent-hover)] disabled:opacity-50"
         >
           Next

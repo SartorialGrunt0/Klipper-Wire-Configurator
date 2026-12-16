@@ -19,10 +19,11 @@
  * keystroke that committed would unmount the prompt mid-typing) and
  * never component state (a step remount would eat it).
  */
-import { useMemo } from 'react';
-import type { FlashTargetKey, NativeFlashDeviceCandidate } from '../../services/api';
+import { useMemo, useState } from 'react';
+import type { FlashTargetKey, NativeFlashDeviceCandidate, NativeFlashProfileSummary } from '../../services/api';
 import { flashModeChip, mergeDeviceCandidates } from '../../utils/flashPanel';
-import { aliasForDevice, formatDeviceLabel, normalizeDeviceKey } from '../../utils/flashWizard';
+import { aliasForDevice, devicelessProfileLabel, devicelessProfiles, formatDeviceLabel, normalizeDeviceKey } from '../../utils/flashWizard';
+import { TrashIcon } from '../icons';
 import type { WizardEngine } from './wizardEngine';
 import type { WizardPanelState } from '../../stores/wizardStore';
 
@@ -31,20 +32,28 @@ export default function StepDevice({
   aliasStore,
   aliasDraft,
   panels,
+  profiles,
+  selectedDevicelessName,
   hasProfileForDevice,
   devicesScanning,
   onDeviceChange,
   onAliasChange,
+  onSelectDeviceless,
+  onDeleteDeviceless,
   onScan,
 }: {
   device: string;
   aliasStore: Record<string, string>;
   aliasDraft: string;
   panels: Record<FlashTargetKey, WizardPanelState>;
+  profiles: NativeFlashProfileSummary[];
+  selectedDevicelessName: string | null;
   hasProfileForDevice: boolean;
   devicesScanning: boolean;
   onDeviceChange: (device: string) => void;
   onAliasChange: (alias: string) => void;
+  onSelectDeviceless: (name: string) => void;
+  onDeleteDeviceless: (name: string) => void;
   onScan: () => void;
   engine: WizardEngine;
 }) {
@@ -68,6 +77,11 @@ export default function StepDevice({
   }, [panels]);
 
   const trimmedDevice = device.trim();
+  // Device-less profiles (Cliff): saved configs whose flash_device is
+  // empty — keyed by NAME. They render as their own card list below the
+  // detected hardware, each with the shared TrashIcon delete.
+  const deviceless = useMemo(() => devicelessProfiles(profiles), [profiles]);
+  const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const selectedKey = trimmedDevice ? normalizeDeviceKey(trimmedDevice) : '';
   const storedAlias = trimmedDevice ? aliasForDevice(aliasStore, device) : undefined;
   const aliasAsked = trimmedDevice !== '' && !storedAlias;
@@ -130,6 +144,69 @@ export default function StepDevice({
           </p>
         )}
       </div>
+
+      {deviceless.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--color-text-secondary)]">
+            Saved configs — no device yet
+          </p>
+          {deviceless.map((profile) => {
+            const selected = selectedDevicelessName === profile.name;
+            const confirming = confirmingDelete === profile.name;
+            return (
+              <div
+                key={profile.name}
+                className={`flex items-center gap-2 rounded-xl border p-2 pl-3 transition-colors ${
+                  selected
+                    ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5'
+                    : 'border-[var(--color-bg-tertiary)]'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectDeviceless(profile.name)}
+                  className="min-w-0 flex-1 text-left"
+                >
+                  <p className="truncate text-xs font-mono text-[var(--color-text-primary)]">
+                    {devicelessProfileLabel(profile.name)}
+                  </p>
+                </button>
+                {confirming ? (
+                  <span className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmingDelete(null);
+                        onDeleteDeviceless(profile.name);
+                      }}
+                      className="rounded-md bg-[var(--color-danger)] px-2 py-1 text-[10px] font-semibold text-white"
+                    >
+                      Delete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingDelete(null)}
+                      className="rounded-md bg-[var(--color-bg-tertiary)] px-2 py-1 text-[10px] text-[var(--color-text-primary)]"
+                    >
+                      Cancel
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingDelete(profile.name)}
+                    title={`Delete the "${profile.name}" config`}
+                    aria-label={`Delete the ${profile.name} config`}
+                    className="shrink-0 rounded-md p-1.5 text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-danger)]/10 hover:text-[var(--color-danger-text)]"
+                  >
+                    <TrashIcon size={14} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       <input
         type="text"

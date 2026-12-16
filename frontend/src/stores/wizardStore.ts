@@ -200,6 +200,8 @@ interface WizardState {
   setDevice: (device: string, opts?: { fromCard?: boolean }) => void;
   /** Select a device-less profile for editing (keyed by NAME). */
   selectDevicelessProfile: (name: string) => void;
+  /** Drop the device-less selection (e.g. the selected profile was deleted). */
+  clearDevicelessSelection: () => void;
   setTarget: (target: FlashTargetKey) => void;
   setAliasStore: (store: Record<string, string>) => void;
   rememberDeviceAlias: (device: string, alias: string) => void;
@@ -277,6 +279,7 @@ export const useWizardStore = create<WizardState>((set) => ({
     aliasDraft: '',
     selectedDevicelessName: name,
   }),
+  clearDevicelessSelection: () => set({ selectedDevicelessName: null }),
   setTarget: (target) => set((state) => {
     const profileName = matchProfileName(state.profilesForTarget, state.device);
     return {

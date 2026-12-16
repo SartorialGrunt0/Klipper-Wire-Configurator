@@ -266,6 +266,12 @@ describe('device-less selection (Cliff device-less design)', () => {
     useWizardStore.getState().resetWizard();
     expect(useWizardStore.getState().selectedDevicelessName).toBeNull();
   });
+
+  it('clearDevicelessSelection drops only the selection', () => {
+    useWizardStore.getState().selectDevicelessProfile('bench');
+    useWizardStore.getState().clearDevicelessSelection();
+    expect(useWizardStore.getState().selectedDevicelessName).toBeNull();
+  });
 });
 
 describe('clear-profile law (the params trash button)', () => {

@@ -82,7 +82,9 @@ export default function StepSummary({
     || !panel.flashState?.available
     || !panel.flashState?.flash_supported
     || !methodState
-    || Boolean(methodState.device_required && !device.trim());
+    // Summary Flash-gating (Cliff): no device, no flash. A device-less
+    // profile can't flash until it's re-keyed onto a device.
+    || !device.trim();
 
   async function saveCheckout() {
     const error = await engine.applyCheckoutPath(target, checkoutDraft.trim());
