@@ -709,7 +709,7 @@ def _parse_can_flash_device(value: str, default_interface: str = "can0") -> tupl
 
 
 def normalize_flash_device_key(device: str) -> str:
-    """One canonical spelling per device, for keying alias/profile lookups.
+    """One canonical spelling per device, for keying profile lookups.
 
     The scanner emits CAN candidates as `can0:<uuid>` while the planner
     also accepts a bare 12-hex UUID (both route through

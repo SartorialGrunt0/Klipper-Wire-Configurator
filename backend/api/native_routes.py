@@ -17,7 +17,6 @@ from services.board_detector import detect_board_from_config
 from services.native_services import (
     delete_flash_profile,
     firmware_restart_klipper,
-    flash_device_aliases,
     get_all_devices,
     get_default_config_path,
     get_klippy_log_excerpt,
@@ -27,7 +26,6 @@ from services.native_services import (
     load_native_project,
     query_canbus_uuids,
     read_config_file,
-    set_flash_device_alias,
     write_config_file,
     save_layout,
     load_layout,
@@ -500,33 +498,6 @@ def set_flash_checkout_path(target: str, data: FlashCheckoutPathUpdate):
     this is the only sanctioned writer (PR #48 round-4)."""
     return set_flash_target_checkout_path(
         _validated_target(target), data.checkout_path)
-
-
-class FlashDeviceAliasRequest(BaseModel):
-    device: str
-    alias: str = Field(min_length=1, max_length=80)
-
-
-# The alias routes are registered BEFORE /flash/{target}: FastAPI matches
-# in declaration order and would otherwise read "device-aliases" as a
-# target name and 404 it. Plain `def` per the threadpool law (file I/O).
-@router.get("/flash/device-aliases")
-def get_flash_device_aliases_api():
-    """Device aliases for the flash wizard's device list (host-wide)."""
-    return {"aliases": flash_device_aliases()}
-
-
-@router.put("/flash/device-aliases")
-def set_flash_device_alias_api(data: FlashDeviceAliasRequest):
-    """Store one device alias; the key goes through the device
-    normalizer so a bare CAN UUID and its can0:<uuid> spelling are one
-    entry (mirrors frontend normalizeDeviceKey)."""
-    device = normalize_flash_device_key(data.device)
-    try:
-        aliases = set_flash_device_alias(device, data.alias)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"aliases": aliases, "device": device}
 
 
 @router.get("/flash/{target}")

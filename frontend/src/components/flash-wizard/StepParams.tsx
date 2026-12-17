@@ -14,7 +14,7 @@
  */
 import type { FlashTargetKey } from '../../services/api';
 import { flashMethodRecord } from '../../utils/flashPanel';
-import { aliasForDevice, formatDeviceLabel } from '../../utils/flashWizard';
+import { formatDeviceLabel } from '../../utils/flashWizard';
 import FlashFieldEditor from '../firmware/FlashFieldEditor';
 import HelpPopover from '../firmware/HelpPopover';
 import { TrashIcon } from '../icons';
@@ -25,7 +25,7 @@ export default function StepParams({
   target,
   panel,
   device,
-  aliasStore,
+  deviceProfileName,
   profileName,
   nameAlert,
   previewPending,
@@ -43,7 +43,9 @@ export default function StepParams({
   panel: WizardPanelState;
   /** The step-1 device (the wizard's device identity) — read-only here. */
   device: string;
-  aliasStore: Record<string, string>;
+  /** The device's SAVED-profile name (board label — the alias sunset:
+   *  labels read the profile list, there is no alias map any more). */
+  deviceProfileName: string;
   /** Name the auto-save will use (draft > matched > derived). */
   profileName: string;
   /** True after a Next was pressed against a blank name (Cliff): the
@@ -70,8 +72,8 @@ export default function StepParams({
   const methodState = flashMethodRecord(panel.flashState, selectedMethod);
   const methodCandidates = panel.flashState?.flash_method_candidates || [];
   // Same unified string as the device dropdown item and the summary
-  // Device row (the board-name unification law) — `alias — device`.
-  const deviceLabel = formatDeviceLabel(device.trim(), aliasForDevice(aliasStore, device));
+  // Device row (the profile-name IS the label law) — `profile — device`.
+  const deviceLabel = formatDeviceLabel(device.trim(), deviceProfileName);
   // The device field is gone, so the "no device needed" note keys on
   // the METHOD alone: a method with no device concept (required,
   // placeholder, or default) makes the top label informational.

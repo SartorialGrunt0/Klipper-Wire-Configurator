@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { roadmapStates } from '../../components/flash-wizard/StepRoadmap';
 import { cancellableFromRows, rowSublabel } from '../../components/flash-wizard/StepProgress';
 import { createEmptyWizardPanel, useWizardStore, wizardLoadedPanel } from '../../stores/wizardStore';
-import { aliasForDevice } from '../../utils/flashWizard';
 import type { WizardStep } from '../../utils/flashWizard';
 import type { NativeFlashField, NativeFlashState } from '../../services/api';
 
@@ -24,7 +23,7 @@ const withSkipped = (index: number): WizardStep[] =>
 
 beforeEach(() => {
   useWizardStore.getState().resetWizard();
-  useWizardStore.setState({ aliasStore: {}, profilesForTarget: [], job: null, jobStatus: null, liveTail: null, finalLog: null });
+  useWizardStore.setState({ profilesForTarget: [], job: null, jobStatus: null, liveTail: null, finalLog: null });
 });
 
 describe('roadmapStates', () => {
@@ -108,18 +107,6 @@ describe('wizardStore laws', () => {
     expect(useWizardStore.getState().liveTail).toBeNull();
   });
 
-  it('alias memory keys through normalizeDeviceKey (store + lookup spellings agree)', () => {
-    const store = useWizardStore.getState();
-    store.rememberDeviceAlias('aabbCCddeeff', 'toolhead');
-    // Store side AND lookup side must land on the SAME key — both
-    // spellings are one entry (the device-key law).
-    expect(Object.keys(useWizardStore.getState().aliasStore)).toEqual(['can0:aabbccddeeff']);
-    expect(aliasForDevice(useWizardStore.getState().aliasStore, 'can0:AABBCCDDEEFF')).toBe('toolhead');
-    // Empty alias never writes.
-    useWizardStore.getState().rememberDeviceAlias('/dev/ttyUSB0', '   ');
-    expect(useWizardStore.getState().aliasStore['/dev/ttyUSB0']).toBeUndefined();
-  });
-
   it('profile matching follows device AND target-scoped profile lists', () => {
     const store = useWizardStore.getState();
     store.setDevice('aabbccddeeff');
@@ -151,7 +138,7 @@ describe('wizardStore laws', () => {
     store.setStep(3);
     expect(useWizardStore.getState().profileNameDraft).toBe('Toolhead');
     // A device change drops it — a draft belongs to the device typed
-    // for (same law as the alias draft).
+    // for (the profileNameDraft law).
     store.setDevice('/dev/ttyUSB0');
     expect(useWizardStore.getState().profileNameDraft).toBeNull();
     store.setProfileNameDraft('Renamed');
@@ -169,31 +156,6 @@ describe('wizardStore laws', () => {
     useWizardStore.getState().resetWizard();
     expect(useWizardStore.getState().profileNameDraft).toBeNull();
     expect(useWizardStore.getState().profileName).toBeNull();
-  });
-
-  it('board-name unification: the matched profile name adopts into the alias display', () => {
-    // Selecting the device adopts a matched profile's name for DISPLAY
-    // (store-side only — persistence rides the explicit saves).
-    useWizardStore.getState().setProfilesForTarget([{
-      name: 'Trident', target: 'klipper', checkout_path: '', flash_device: 'can0:aabbccddeeff',
-      flash_method: 'katapult_can', assignment_count: 3, created: 0, modified: 0,
-    }]);
-    useWizardStore.getState().setDevice('aabbccddeeff');
-    expect(aliasForDevice(useWizardStore.getState().aliasStore, 'can0:AABBCCDDEEFF')).toBe('Trident');
-    // An existing alias is never clobbered by adoption…
-    useWizardStore.getState().rememberDeviceAlias('can0:aabbccddeeff', 'Typed');
-    useWizardStore.getState().setProfilesForTarget([{
-      name: 'Trident', target: 'klipper', checkout_path: '', flash_device: 'can0:aabbccddeeff',
-      flash_method: 'katapult_can', assignment_count: 3, created: 0, modified: 0,
-    }]);
-    expect(aliasForDevice(useWizardStore.getState().aliasStore, 'can0:aabbccddeeff')).toBe('Typed');
-    // …a target switch re-matches without clobbering…
-    useWizardStore.getState().setTarget('katapult');
-    expect(aliasForDevice(useWizardStore.getState().aliasStore, 'can0:aabbccddeeff')).toBe('Typed');
-    // …and a server-alias replacement re-adopts when the map loses the
-    // entry (mount race: setAliasStore can land after an adoption).
-    useWizardStore.getState().setAliasStore({});
-    expect(aliasForDevice(useWizardStore.getState().aliasStore, 'can0:aabbccddeeff')).toBe('Trident');
   });
 });
 

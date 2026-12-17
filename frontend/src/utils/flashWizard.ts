@@ -29,8 +29,9 @@ const CAN_KEY_MIRROR = /^(?:([A-Za-z0-9_-]+):)?([0-9a-fA-F]{12})$/;
 
 /** One canonical spelling per device — mirrors backend
  *  normalize_flash_device_key (a bare CAN UUID ≡ can0:<uuid>, UUID half
- *  lowercased; everything else passes through trimmed). Profiles, alias
- *  lookups and profile matching ALL key through this or one board forks
+ *  lowercased; everything else passes through trimmed). Profiles,
+ *  profile matching and device-card labels ALL key through this or one
+ *  board forks
  *  into two entries. */
 export function normalizeDeviceKey(device: string): string {
   const value = String(device ?? '').trim();
@@ -100,8 +101,8 @@ export function devicelessProfiles(
 /** StepDevice card label for a device-less profile: `<name> — Unknown`.
  *  The device half reads Unknown because there IS no device — the
  *  profile's identity is its name alone. The em-dash matches
- *  formatDeviceLabel's `alias — device`. A blank name degrades to a bare
- *  Unknown; the Params name gate is what guarantees a real one. */
+ *  formatDeviceLabel's `profile — device`. A blank name degrades to a
+ *  bare Unknown; the Params name gate is what guarantees a real one. */
 export function devicelessProfileLabel(name: string): string {
   const trimmed = name.trim();
   return trimmed ? `${trimmed} — Unknown` : 'Unknown';
@@ -167,101 +168,36 @@ export function planDeviceAssignment(
   return conflict ? { kind: 'conflict', conflict } : { kind: 'rekey' };
 }
 
-export function formatDeviceLabel(device: string, alias?: string): string {
-  const trimmedAlias = alias?.trim();
-  return trimmedAlias ? `${trimmedAlias} — ${device}` : device;
+/** `{profile name} — {device}` (Cliff's sunset shape): the name half is
+ *  the board's saved-profile name (profileLabelForDevice), absent = the
+ *  bare device string. */
+export function formatDeviceLabel(device: string, profileName?: string): string {
+  const trimmed = profileName?.trim();
+  return trimmed ? `${trimmed} — ${device}` : device;
 }
 
-/** Alias maps are keyed by normalizeDeviceKey(device) — store and read
- * sides both, so the PUT/GET spellings can never fork an entry. */
-export function rememberAlias(
-  store: Record<string, string>,
-  device: string,
-  alias: string,
-): Record<string, string> {
-  const trimmedAlias = alias.trim();
-  const key = normalizeDeviceKey(device);
-  if (!key || !trimmedAlias) {
-    return store;
-  }
-  return { ...store, [key]: trimmedAlias };
-}
-
-export function aliasForDevice(store: Record<string, string>, device: string): string | undefined {
-  return store[normalizeDeviceKey(device)];
-}
-
-/** BOARD-NAME UNIFICATION (Cliff, 2026-12-14): the device's alias and
- *  its flash-profile name are ONE concept — the params step's name
- *  field is the editor. When a profile matches the device and NO alias
- *  exists yet, the profile's name adopts into the alias map for
- *  DISPLAY (store-side only — persistence rides the explicit saves).
- *  An existing alias is never clobbered here; the on-save sync
- *  (planAliasSync) is what reconciles a renamed profile. A name that
- *  IS the raw device string is skipped — the `alias — device` label
- *  would read "X — X" and add nothing. */
-export function adoptProfileAlias(
-  store: Record<string, string>,
-  device: string,
-  matchedName: string | null,
-): Record<string, string> {
-  const key = normalizeDeviceKey(device);
-  const name = matchedName?.trim();
-  if (!key || !name || store[key] || name === device.trim()) {
-    return store;
-  }
-  return { ...store, [key]: name };
-}
-
-/** Card-list half of the unification law: the Device step renders every
- *  DETECTED candidate, including boards the user never selects — so the
- *  setter-side adoptProfileAlias (which only ever sees the current
- *  selection) can never name them. Label a candidate directly from the
- *  live lists: the stored alias first (a typed name is never clobbered),
- *  then a matched profile's name, then nothing. Display-only — it writes
- *  no alias and touches no store. Same two guards as adoptProfileAlias:
- *  an empty device resolves to nothing (a device-less profile can never
- *  lend its name — the findProfileForDevice law), and a profile named
- *  with the raw device string is skipped so the label can't read "X — X". */
-export function displayAliasForDevice(
-  store: Record<string, string>,
+/** BOARD LABEL LAW (Cliff, 2026-12-17 — the alias sunset): a board's
+ *  friendly name IS its saved profile's name. The parallel alias store
+ *  (D1b) is gone — it was a second identity that outlived the profile
+ *  (delete the profile, the alias resurrected the name on the next
+ *  save) and pre-filled fields behind the blank-until-named gate.
+ *  Labels read the live profile list: the matched profile's name, or
+ *  nothing (the raw device string stands alone). A profile named WITH
+ *  the raw device string is skipped so the label can't read "X — X";
+ *  an empty device matches nothing (a device-less profile is the
+ *  NAME-keyed class — devicelessProfileLabel renders those). */
+export function profileLabelForDevice(
   profiles: NativeFlashProfileSummary[],
   device: string,
 ): string | undefined {
-  const key = normalizeDeviceKey(device);
-  if (!key) {
+  if (!normalizeDeviceKey(device)) {
     return undefined;
-  }
-  const alias = aliasForDevice(store, device)?.trim();
-  if (alias) {
-    return alias;
   }
   const name = findProfileForDevice(profiles, device)?.name?.trim();
   if (!name || name === device.trim()) {
     return undefined;
   }
   return name;
-}
-
-/** On-save half of the unification law: after the auto-save resolves
- *  the profile name, the alias follows it (so the device dropdown, the
- *  summary row, and the params header all show ONE name) unless the
- *  name is just the raw device string or already matches the stored
- *  alias. Returns the commit pair or null. */
-export function planAliasSync(params: {
-  currentAlias: string | undefined;
-  name: string;
-  device: string;
-}): { device: string; alias: string } | null {
-  const name = params.name.trim();
-  const device = params.device.trim();
-  if (!name || !device || name === device) {
-    return null;
-  }
-  if (params.currentAlias?.trim() === name) {
-    return null;
-  }
-  return { device, alias: name };
 }
 
 /** Auto-saved profile names dedupe `name`, `name (2)`, `name (3)`… —

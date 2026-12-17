@@ -835,27 +835,6 @@ export async function cancelNativeFlashJob(
   });
 }
 
-/** Host-wide flash-device aliases (board labels; the profile-save
- * unification law writes a board's name from its profile — the Device
- * step has no naming input of its own since 2026-12-17). Keys are
- * normalized device keys (utils/flashWizard normalizeDeviceKey mirrors
- * the backend normalize_flash_device_key) — never key a lookup on a
- * raw value. */
-export async function getNativeFlashDeviceAliases(): Promise<Record<string, string>> {
-  const result = await request<{ aliases: Record<string, string> }>('/native/flash/device-aliases');
-  return result.aliases;
-}
-
-export async function setNativeFlashDeviceAlias(
-  device: string,
-  alias: string,
-): Promise<{ aliases: Record<string, string>; device: string }> {
-  return request('/native/flash/device-aliases', {
-    method: 'PUT',
-    body: JSON.stringify({ device, alias }),
-  });
-}
-
 /** Live job discovery (wizard reattach after reload/second tab).
  * `{running:false}` when the target is idle. */
 export async function getActiveNativeFlashJob(

@@ -11,7 +11,6 @@ import stat
 import platform
 import socket
 import subprocess
-import uuid
 import httpx
 from pathlib import Path
 from typing import Any, TypedDict
@@ -623,91 +622,6 @@ def delete_flash_profile(target: str, name: str) -> bool:
         return False
     profile_path.unlink()
     return True
-
-
-# ── Flash device alias persistence ────────────────────────────
-#
-# Device aliases (guided flash wizard, D1b) are device-scoped and asked
-# before any target/profile exists, so they cannot ride in the target-
-# scoped profile store. One JSON file next to settings.json; a separate
-# file is collision-safe because nothing enumerates _LAYOUT_DIR.
-# Device-KEY normalization (bare CAN UUID == can0:<uuid>) lives in the
-# API layer via flash_targets.normalize_flash_device_key — importing
-# flash_targets from here would be circular (it imports this module).
-
-_MAX_FLASH_DEVICE_ALIAS_LENGTH = 80
-
-
-def _flash_device_aliases_file() -> Path:
-    _LAYOUT_DIR.mkdir(parents=True, exist_ok=True)
-    return _LAYOUT_DIR / "flash_device_aliases.json"
-
-
-def flash_device_aliases() -> dict[str, str]:
-    """Return the stored {device: alias} map.
-
-    Missing or malformed file yields {} — same defensive shape as
-    load_settings; an alias is a display nicety and must never break a
-    scan render.
-    """
-    alias_file = _flash_device_aliases_file()
-    if not alias_file.exists():
-        return {}
-    try:
-        data = json.loads(alias_file.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    return {
-        str(device): str(alias)
-        for device, alias in data.items()
-        if isinstance(device, str) and isinstance(alias, str)
-    }
-
-
-def set_flash_device_alias(device: str, alias: str) -> dict[str, str]:
-    """Store one device alias (last-write-wins) and return the full map.
-
-    Keys arrive device-normalized from the route; this layer only
-    strips and validates. Atomic write (temp + rename) per the profile
-    store law.
-    """
-    normalized_device = str(device or "").strip()
-    if not normalized_device:
-        raise ValueError("Flash device cannot be empty")
-    normalized_alias = str(alias or "").strip()
-    if not normalized_alias:
-        raise ValueError("Device alias cannot be empty")
-    if len(normalized_alias) > _MAX_FLASH_DEVICE_ALIAS_LENGTH:
-        raise ValueError(
-            f"Device alias must be {_MAX_FLASH_DEVICE_ALIAS_LENGTH} characters or fewer"
-        )
-    aliases = flash_device_aliases()
-    aliases[normalized_device] = normalized_alias
-    alias_file = _flash_device_aliases_file()
-    # Uniquely-suffixed temp name. A fixed ".tmp" name lets concurrent
-    # writers collide on the same temp path — one's replace() can then
-    # raise FileNotFoundError (500) or clobber the other's entry. The pid
-    # segment follows save_settings (:458) for cross-process isolation,
-    # but the route is a plain def (threadpool law), so concurrent PUTs
-    # share ONE process — the uuid segment is what makes each writer's
-    # temp unique INTRA-process too (round-2 C-1), and the failure-path
-    # unlink can then never touch a sibling writer's temp. Cleanup covers
-    # FAILED writes; a hard crash (SIGKILL/power loss) can still leave the
-    # suffixed temp behind — same residue save_settings has, and it is
-    # never read (only the alias path is).
-    temp_path = alias_file.with_name(f"{alias_file.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}")
-    try:
-        temp_path.write_text(json.dumps(aliases, indent=2), encoding="utf-8")
-        temp_path.replace(alias_file)
-    except BaseException:
-        try:
-            temp_path.unlink()
-        except OSError:
-            pass
-        raise
-    return aliases
 
 
 # ── Klipper API helpers ───────────────────────────────────────

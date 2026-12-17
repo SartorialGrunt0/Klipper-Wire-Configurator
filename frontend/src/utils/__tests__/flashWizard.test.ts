@@ -7,24 +7,20 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  adoptProfileAlias,
-  aliasForDevice,
   buildWizardProfilePayload,
   builtArtifactName,
   commandLogView,
   downloadableArtifacts,
   devicelessProfileLabel,
   devicelessProfiles,
-  displayAliasForDevice,
   findProfileForDevice,
   formatDeviceLabel,
   normalizeDeviceKey,
-  planAliasSync,
   planDeviceAssignment,
   planProfileSave,
   planWizardSteps,
+  profileLabelForDevice,
   profileNameForDevice,
-  rememberAlias,
   resolveProfileSaveName,
   stepRowsFromStatus,
   undetectedSavedProfiles,
@@ -228,20 +224,44 @@ describe('planDeviceAssignment — rekey / conflict / no-device (Cliff device-le
   });
 });
 
-describe('device aliases', () => {
-  it('formats the label as alias — device', () => {
+describe('device label — the alias sunset (profile name IS the label)', () => {
+  // The alias map, its store, routes, and unification sync are all gone
+  // (Cliff, 2026-12-17): a deleted profile must not keep naming its
+  // board through a second store. Labels read the LIVE profile list.
+  const profiles = [
+    makeProfile({ name: 'Trident', flash_device: 'can0:aabbccddeeff' }),
+    makeProfile({ name: 'Bench', flash_device: '/dev/ttyS0' }),
+    makeProfile({ name: 'No-device', flash_device: '' }),
+    makeProfile({ name: '/dev/ttyUSB9', flash_device: '/dev/ttyUSB9' }),
+  ];
+
+  it('formats the label as profile — device', () => {
     expect(formatDeviceLabel('/dev/ttyUSB0', 'Toolhead')).toBe('Toolhead — /dev/ttyUSB0');
     expect(formatDeviceLabel('/dev/ttyUSB0', undefined)).toBe('/dev/ttyUSB0');
     expect(formatDeviceLabel('can0:aabbccddeeff', 'Trident')).toBe('Trident — can0:aabbccddeeff');
   });
 
-  it('stores under the canonical key and resolves under either spelling', () => {
-    let store = rememberAlias({}, 'AABBCCDDEEFF', 'Trident');
-    expect(store).toEqual({ 'can0:aabbccddeeff': 'Trident' });
-    expect(aliasForDevice(store, 'can0:aabbccddeeff')).toBe('Trident');
-    store = rememberAlias(store, 'can0:aabbccddeeff', 'Renamed');
-    expect(Object.keys(store)).toEqual(['can0:aabbccddeeff']);
-    expect(aliasForDevice(store, 'aabbccddeeff')).toBe('Renamed');
+  it('a saved profile names its board with NO selection state', () => {
+    expect(profileLabelForDevice(profiles, 'aabbccddeeff')).toBe('Trident');
+    expect(profileLabelForDevice(profiles, '/dev/ttyS0')).toBe('Bench');
+  });
+
+  it('resolves across CAN spellings (one-key law)', () => {
+    expect(profileLabelForDevice(profiles, 'can0:AABBCCDDEEFF')).toBe('Trident');
+  });
+
+  it('falls to undefined when no profile owns the device (deleted or never saved)', () => {
+    expect(profileLabelForDevice(profiles, '/dev/serial/by-id/usb-new_board-if00')).toBeUndefined();
+    expect(profileLabelForDevice([], 'can0:aabbccddeeff')).toBeUndefined();
+  });
+
+  it('a device-less profile never lends its name to a device', () => {
+    expect(profileLabelForDevice(profiles, '')).toBeUndefined();
+    expect(profileLabelForDevice(profiles, '   ')).toBeUndefined();
+  });
+
+  it('skips a profile name equal to the device string (no "X — X")', () => {
+    expect(profileLabelForDevice(profiles, '/dev/ttyUSB9')).toBeUndefined();
   });
 });
 
@@ -803,93 +823,5 @@ describe('buildWizardProfilePayload', () => {
       stickyAssignments: [{ symbol: 'MACH_AVR', value: 'y' }],
     });
     expect(payload.assignments).toEqual([{ symbol: 'MACH_AVR', value: 'n' }]);
-  });
-});
-
-describe('adoptProfileAlias — board-name unification (display half)', () => {
-  it('adopts the matched profile name when no alias exists', () => {
-    const next = adoptProfileAlias({}, 'aabbccddeeff', 'Trident');
-    expect(next['can0:aabbccddeeff']).toBe('Trident');
-  });
-
-  it('never clobbers an existing alias', () => {
-    const store = { 'can0:aabbccddeeff': 'Typed' };
-    expect(adoptProfileAlias(store, 'can0:aabbccddeeff', 'Trident')).toBe(store);
-  });
-
-  it('is a no-op without a match or a device', () => {
-    const store: Record<string, string> = {};
-    expect(adoptProfileAlias(store, 'aabbccddeeff', null)).toBe(store);
-    expect(adoptProfileAlias(store, '   ', 'Trident')).toBe(store);
-  });
-
-  it('skips a name that is just the raw device string (the label would read "X — X")', () => {
-    expect(adoptProfileAlias({}, '/dev/ttyS0', '/dev/ttyS0')).toEqual({});
-  });
-
-  it('keys through normalizeDeviceKey (one spelling)', () => {
-    const next = adoptProfileAlias({}, 'can0:AABBCCDDEEFF', 'Trident');
-    expect(Object.keys(next)).toEqual(['can0:aabbccddeeff']);
-  });
-});
-
-describe('displayAliasForDevice — board-name unification (card-list half)', () => {
-  // The StepDevice card list renders devices that were NEVER selected, so
-  // the setter-side adoptProfileAlias (one device, the current selection)
-  // cannot reach them. This is the law's list half: label every candidate
-  // from the lists themselves, display-only, no writes.
-  const profiles = [
-    makeProfile({ name: 'Trident', flash_device: 'can0:aabbccddeeff' }),
-    makeProfile({ name: 'Bench', flash_device: '/dev/ttyS0' }),
-    makeProfile({ name: 'No-device', flash_device: '' }),
-    makeProfile({ name: '/dev/ttyUSB9', flash_device: '/dev/ttyUSB9' }),
-  ];
-
-  it('a matched profile names its card with NO selection (the mount state)', () => {
-    expect(displayAliasForDevice({}, profiles, 'aabbccddeeff')).toBe('Trident');
-    expect(displayAliasForDevice({}, profiles, '/dev/ttyS0')).toBe('Bench');
-  });
-
-  it('resolves across CAN spellings (one-key law)', () => {
-    expect(displayAliasForDevice({}, profiles, 'can0:AABBCCDDEEFF')).toBe('Trident');
-  });
-
-  it('a stored alias wins over a matched profile name', () => {
-    const store = rememberAlias({}, 'aabbccddeeff', 'Toolhead');
-    expect(displayAliasForDevice(store, profiles, 'can0:aabbccddeeff')).toBe('Toolhead');
-  });
-
-  it('falls to undefined when neither store nor profile names the device', () => {
-    expect(displayAliasForDevice({}, profiles, '/dev/serial/by-id/usb-new_board-if00')).toBeUndefined();
-  });
-
-  it('a device-less profile never lends its name to any card', () => {
-    expect(displayAliasForDevice({}, profiles, '')).toBeUndefined();
-    expect(displayAliasForDevice({}, profiles, '   ')).toBeUndefined();
-  });
-
-  it('skips a profile name equal to the device string (no "X — X")', () => {
-    expect(displayAliasForDevice({}, profiles, '/dev/ttyUSB9')).toBeUndefined();
-  });
-});
-
-describe('planAliasSync — board-name unification (on-save half)', () => {
-  it('plans the sync when the saved name differs from the stored alias', () => {
-    expect(planAliasSync({ currentAlias: 'Old', name: 'New', device: '/dev/ttyS0' }))
-      .toEqual({ device: '/dev/ttyS0', alias: 'New' });
-  });
-
-  it('skips when the name is just the raw device string', () => {
-    expect(planAliasSync({ currentAlias: undefined, name: '/dev/ttyS0', device: '/dev/ttyS0' })).toBeNull();
-  });
-
-  it('skips when already unified', () => {
-    expect(planAliasSync({ currentAlias: 'Trident', name: 'Trident', device: '/dev/ttyS0' })).toBeNull();
-  });
-
-  it('trims both sides', () => {
-    expect(planAliasSync({ currentAlias: '  Trident ', name: ' Trident ', device: '/dev/ttyS0 ' })).toBeNull();
-    expect(planAliasSync({ currentAlias: undefined, name: '  Trident  ', device: '  /dev/ttyS0  ' }))
-      .toEqual({ device: '/dev/ttyS0', alias: 'Trident' });
   });
 });

@@ -36,7 +36,7 @@
 import { useMemo, useState } from 'react';
 import type { FlashTargetKey, NativeFlashDeviceCandidate, NativeFlashProfileSummary } from '../../services/api';
 import { flashModeChip, mergeDeviceCandidates } from '../../utils/flashPanel';
-import { devicelessProfileLabel, devicelessProfiles, displayAliasForDevice, findProfileForDevice, formatDeviceLabel, normalizeDeviceKey, undetectedSavedProfiles } from '../../utils/flashWizard';
+import { devicelessProfileLabel, devicelessProfiles, findProfileForDevice, formatDeviceLabel, normalizeDeviceKey, profileLabelForDevice, undetectedSavedProfiles } from '../../utils/flashWizard';
 import { TrashIcon } from '../icons';
 import type { WizardEngine } from './wizardEngine';
 import type { WizardPanelState } from '../../stores/wizardStore';
@@ -97,7 +97,6 @@ function DeleteControls({
 
 export default function StepDevice({
   device,
-  aliasStore,
   panels,
   profiles,
   selectedDevicelessName,
@@ -111,7 +110,6 @@ export default function StepDevice({
   error,
 }: {
   device: string;
-  aliasStore: Record<string, string>;
   panels: Record<FlashTargetKey, WizardPanelState>;
   profiles: NativeFlashProfileSummary[];
   selectedDevicelessName: string | null;
@@ -227,7 +225,7 @@ export default function StepDevice({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <p className="min-w-0 truncate text-xs font-mono text-[var(--color-text-primary)]">
-                      {formatDeviceLabel(candidate.value, displayAliasForDevice(aliasStore, profiles, candidate.value))}
+                      {formatDeviceLabel(candidate.value, profileLabelForDevice(profiles, candidate.value))}
                     </p>
                     {chip && (
                       <span
@@ -299,7 +297,7 @@ export default function StepDevice({
                     className="min-w-0 flex-1 text-left"
                   >
                     <p className="truncate text-xs font-mono text-[var(--color-text-primary)]">
-                      {formatDeviceLabel(deviceValue, displayAliasForDevice(aliasStore, profiles, deviceValue))}
+                      {formatDeviceLabel(deviceValue, profileLabelForDevice(profiles, deviceValue))}
                     </p>
                   </button>
                   <DeleteControls

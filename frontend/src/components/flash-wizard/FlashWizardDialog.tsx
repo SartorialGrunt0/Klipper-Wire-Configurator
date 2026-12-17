@@ -25,14 +25,11 @@ import {
   resolveMethodDefaultDevice,
 } from '../../utils/flashPanel';
 import {
-  aliasForDevice,
   buildWizardProfilePayload,
   findProfileForDevice,
-  planAliasSync,
   planDeviceAssignment,
   planProfileSave,
   planWizardSteps,
-  profileNameForDevice,
 } from '../../utils/flashWizard';
 import {
   useWizardStore,
@@ -290,7 +287,6 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     const state = useWizardStore.getState();
     const panel = state.panels[target];
     const device = state.device.trim();
-    const alias = aliasForDevice(state.aliasStore, device);
     let existing: api.NativeFlashProfileSummary[];
     try {
       existing = await api.listNativeFlashProfiles(target);
@@ -305,7 +301,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       device,
       selectedDevicelessName: state.selectedDevicelessName,
       draftName: state.profileNameDraft,
-      baseName: (alias || device || 'flash').trim(),
+      baseName: (device || 'flash').trim(),
     });
     // A-1 (round-2 review): a device-less save whose name a DEVICE-keyed
     // profile owns is REFUSED — overwriting it would blank the board's
@@ -316,6 +312,11 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
         error: `A profile named "${plan.name}" already owns ${plan.blockedByDevice.flash_device.trim()} — pick a different name for this device-less config.`,
       };
     }
+    // The alias sunset (Cliff, 2026-12-17): the board's label IS its
+    // saved profile's name — the profile list is the only identity
+    // store, so there is nothing else to sync here. (The old
+    // syncBoardAlias PUT is what let a deleted profile's name survive
+    // in a parallel alias map and resurrect on the next save.)
     const name = plan.name;
     const payload = buildWizardProfilePayload({
       name,
@@ -327,27 +328,6 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       knownFields: panel.knownFields,
       stickyAssignments: panel.stickyAssignments,
     });
-    // Unification law (Cliff): the board's name IS its profile name —
-    // after a successful save the alias follows the resolved name so
-    // the device dropdown, the summary row, and the params header
-    // never disagree. Best-effort PUT: the store copy is what the
-    // labels read, and a lost write must not fail a saved profile.
-    const syncBoardAlias = async () => {
-      const plan = planAliasSync({
-        currentAlias: aliasForDevice(useWizardStore.getState().aliasStore, device),
-        name,
-        device,
-      });
-      if (!plan) {
-        return;
-      }
-      state.rememberDeviceAlias(plan.device, plan.alias);
-      try {
-        await api.setNativeFlashDeviceAlias(plan.device, plan.alias);
-      } catch {
-        // The store keeps the alias for THIS session regardless.
-      }
-    };
     try {
       await api.saveNativeFlashProfile(target, {
         name: payload.name,
@@ -382,10 +362,6 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
         // for a save that had already hit disk.
         state.selectDevicelessProfile(name);
       }
-      // Unification: the alias follows the saved name BEFORE the list
-      // update — the adoption inside setProfilesForTarget then sees the
-      // committed alias, and the PUT persists it.
-      await syncBoardAlias();
       // The fresh summary replaces BOTH name slots so the device can
       // never match a stale old-named entry.
       state.setProfilesForTarget([
@@ -426,7 +402,6 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             // "Not saved yet" on a profile this call just wrote.
             state.selectDevicelessProfile(name);
           }
-          await syncBoardAlias();
           return { name };
         } catch (retryError) {
           return { error: retryError instanceof Error ? retryError.message : 'Failed to store the flash profile.' };
@@ -604,7 +579,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     }
   }, [persistConfig, job]);
 
-  // ---- mount: load both targets, scan, aliases, profiles, reattach ----
+  // ---- mount: load both targets, scan, profiles, reattach ----
   const didMountRef = useRef(false);
   useEffect(() => {
     if (didMountRef.current) {
@@ -621,9 +596,6 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
         void job.scanDevices(target);
       });
     });
-    void api.getNativeFlashDeviceAliases().then((aliases) => {
-      useWizardStore.getState().setAliasStore(aliases);
-    }).catch(() => undefined);
     void api.listNativeFlashProfiles('klipper').then((profiles) => {
       useWizardStore.getState().setProfilesForTarget(profiles);
     }).catch(() => undefined);
@@ -679,23 +651,23 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
 
   const panel = store.panels[store.target];
   // What the params header shows: the typed draft, else a REAL saved
-  // name (matched profile, device-less selection, or committed alias),
-  // else BLANK. A raw device string never pre-fills the name (Cliff,
+  // name (matched profile or device-less selection), else BLANK. A raw
+  // device string never pre-fills the name (Cliff,
   // 2026-12-17): with the Device-step alias prompt gone, letting
   // `can0:<uuid>` auto-name a profile would silently ship a profile
   // named after a device string — the field blanks instead and the
   // Params Next gate forces the user to define the name.
-  const committedAliasName = (aliasForDevice(store.aliasStore, store.device) || '').trim();
   const paramsProfileName = store.profileNameDraft
     ?? store.profileName
     // Device-less identity is NAME (Cliff): before the panel load settles
     // (or if it fails), fall back to the selected device-less profile's
     // name — never a device-derived preview, which would mislabel the
-    // config the user just picked.
+    // config the user just picked. (The committed-alias arm is GONE with
+    // the alias sunset: an alias that outlived its profile used to
+    // pre-fill deleted names here, and its proposer call could fabricate
+    // an "X (2)" no human typed.)
     ?? store.selectedDevicelessName
-    ?? (committedAliasName
-      ? profileNameForDevice(store.profilesForTarget.map((profile) => profile.name), committedAliasName)
-      : '');
+    ?? '';
   const anyPanelBusy = TARGETS.some((target) => store.panels[target].status !== 'idle');
   const previewPending = panel.status === 'previewing';
   const jobFailed = Boolean(store.jobStatus && !store.jobStatus.running && store.jobStatus.result && !store.jobStatus.result.success);
@@ -708,9 +680,9 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     // [Cancel] must not leave any state committed for the device the
     // user just abandoned. Keep moves this config onto the device and
     // deletes the old owner; Cancel aborts and leaves the config
-    // device-less. (The device step's alias draft died with the prompt,
-    // 2026-12-17 — board naming is the Params profile name's job, and
-    // the save-path syncBoardAlias law carries it to the alias map.)
+    // device-less. (Board naming is the Params profile name's job — the
+    // saved profile IS the board's label now; the alias map and the
+    // device-step prompt are both sunset, 2026-12-17.)
     if (state.selectedDevicelessName && device) {
       const decision = planDeviceAssignment(state.profilesForTarget, device);
       if (decision.kind === 'conflict') {
@@ -796,12 +768,13 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     // 2026-12-17): the profile is keyed by its NAME, and NOTHING may
     // auto-name one any more — neither the device-less 'flash' fallback
     // nor a raw device string behind a fresh board. A save needs a REAL
-    // name: an existing profile the selection carries, a committed
-    // alias, or a typed draft. Params Next blocks until one exists.
+    // name: an existing profile the selection carries or a typed draft.
+    // (The alias arm is gone with the sunset — an alias outliving its
+    // profile resurrected deleted names through this very arm.) Params
+    // Next blocks until one exists.
     const hasCommittedName = Boolean(
       state.profileName
-        || state.selectedDevicelessName
-        || aliasForDevice(state.aliasStore, state.device)?.trim(),
+        || state.selectedDevicelessName,
     );
     if (!hasCommittedName && !state.profileNameDraft?.trim()) {
       // No popup (Cliff): the flag renders the alert IN the field —
@@ -876,9 +849,9 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     // Device/method picks live in the panel too — a late loadState would
     // otherwise resolve the method back over the user's pick.
     beginTargetMutation(store.target);
-    // setDevice drops the alias draft — it belongs to the board it was
-    // typed for, so changing the device without pressing Next must not
-    // carry it onto the next board (the store's law; nothing to clear here).
+    // setDevice drops the profile-name draft — it belongs to the board
+    // it was typed for, so changing the device without pressing Next must
+    // not carry it onto the next board (the store's law; nothing to clear here).
     const target = store.target;
     // fromCard (a detected-card pick) is a device intent: it drops the
     // device-less selection — last selection wins. Manual entry leaves
@@ -977,7 +950,6 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
         return (
           <StepDevice
             device={store.device}
-            aliasStore={store.aliasStore}
             panels={store.panels}
             profiles={store.profilesForTarget}
             selectedDevicelessName={store.selectedDevicelessName}
@@ -1008,7 +980,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             target={store.target}
             panel={panel}
             device={store.device}
-            aliasStore={store.aliasStore}
+            deviceProfileName={store.profileName ?? ''}
             profileName={paramsProfileName}
             nameAlert={profileNameAlert}
             previewPending={previewPending}
@@ -1036,7 +1008,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
           <StepSummary
             target={store.target}
             device={store.device}
-            aliasStore={store.aliasStore}
+            deviceProfileName={store.profileName ?? ''}
             panel={panel}
             profileName={store.profileName}
             selectedDevicelessName={store.selectedDevicelessName}

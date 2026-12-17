@@ -32,11 +32,8 @@ import {
   resolveFlashMethod,
 } from '../utils/flashPanel';
 import {
-  adoptProfileAlias,
-  aliasForDevice,
   findProfileForDevice,
   normalizeDeviceKey,
-  rememberAlias,
 } from '../utils/flashWizard';
 
 export type DialogStatus = 'idle' | 'loading' | 'previewing' | 'saving' | 'building' | 'flashing';
@@ -173,7 +170,6 @@ interface WizardState {
   /** Highest step index reached — roadmap forward jumps may not skip ahead of it. */
   maxVisited: number;
   device: string;
-  aliasStore: Record<string, string>;
   target: FlashTargetKey;
   panels: Record<FlashTargetKey, WizardPanelState>;
   profilesForTarget: NativeFlashProfileSummary[];
@@ -202,8 +198,6 @@ interface WizardState {
   /** Drop the device-less selection (e.g. the selected profile was deleted). */
   clearDevicelessSelection: () => void;
   setTarget: (target: FlashTargetKey) => void;
-  setAliasStore: (store: Record<string, string>) => void;
-  rememberDeviceAlias: (device: string, alias: string) => void;
   updatePanel: (target: FlashTargetKey, updater: (panel: WizardPanelState) => WizardPanelState) => void;
   setProfilesForTarget: (profiles: NativeFlashProfileSummary[]) => void;
   setProfileName: (name: string | null) => void;
@@ -228,7 +222,6 @@ export const useWizardStore = create<WizardState>((set) => ({
   stepIndex: 0,
   maxVisited: 0,
   device: '',
-  aliasStore: {},
   target: 'klipper',
   panels: {
     klipper: createEmptyWizardPanel('klipper'),
@@ -255,9 +248,6 @@ export const useWizardStore = create<WizardState>((set) => ({
       // The draft belongs to the context it was typed in: a device
       // change drops it (profileNameDraft law).
       profileNameDraft: null,
-      // Unification (display): a matched profile's name adopts into
-      // the alias map when the board has no alias of its own.
-      aliasStore: adoptProfileAlias(state.aliasStore, device, profileName),
       // Device-less selection (Cliff): a DETECTED-CARD pick is an explicit
       // board selection — it exits device-less editing (last selection
       // wins). Manual entry KEEPS the selection: typing a device onto a
@@ -284,24 +274,8 @@ export const useWizardStore = create<WizardState>((set) => ({
       profileNameDraft: null,
       // A device-less profile is per-target too — the selection dies here.
       selectedDevicelessName: null,
-      aliasStore: adoptProfileAlias(state.aliasStore, state.device, profileName),
     };
   }),
-  setAliasStore: (aliasStore) => set((state) => {
-    const profileName = matchProfileName(state.profilesForTarget, state.device);
-    return {
-      // Aliases arriving after the device was picked still resolve the
-      // display label — but the KEY law runs through normalizeDeviceKey.
-      device: state.device,
-      // Unification (display): the server map can land AFTER an
-      // adoption (mount race) — re-adopt so a profile-named board
-      // never flashes its raw device string.
-      aliasStore: adoptProfileAlias(aliasStore, state.device, profileName),
-    };
-  }),
-  rememberDeviceAlias: (device, alias) => set((state) => ({
-    aliasStore: rememberAlias(state.aliasStore, device, alias),
-  })),
   updatePanel: (target, updater) => set((state) => ({
     panels: { ...state.panels, [target]: updater(state.panels[target]) },
   })),
@@ -310,7 +284,6 @@ export const useWizardStore = create<WizardState>((set) => ({
     return {
       profilesForTarget: profiles,
       profileName,
-      aliasStore: adoptProfileAlias(state.aliasStore, state.device, profileName),
     };
   }),
   setProfileName: (profileName) => set({ profileName, profileNameDraft: null }),
@@ -340,12 +313,6 @@ export const useWizardStore = create<WizardState>((set) => ({
     },
   }),
 }));
-
-/** Display name for the picked device: `alias — device` when aliased. */
-export function deviceDisplayName(state: Pick<WizardState, 'device' | 'aliasStore'>): string {
-  const alias = aliasForDevice(state.aliasStore, state.device);
-  return alias ? `${alias} — ${state.device}` : state.device;
-}
 
 export function deviceKey(state: Pick<WizardState, 'device'>): string {
   return normalizeDeviceKey(state.device);

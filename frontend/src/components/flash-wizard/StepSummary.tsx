@@ -1,7 +1,7 @@
 /**
  * StepSummary — the review-before-run screen (D4: the old mid-flow
  * confirm popup's content lives HERE, not in a second modal):
- * device (alias law), target, method, profile, artifact state, and the
+ * device (profile-name — device label), target, method, profile, artifact state, and the
  * checkout-path row — re-homed from the retired settings gear, which
  * was the ONLY writer of PUT /flash/{target}/checkout-path (rev-2; the
  * server-side identity check is kept by calling the sanctioned client).
@@ -20,7 +20,7 @@ import {
   formatBytes,
   mergeDeviceCandidates,
 } from '../../utils/flashPanel';
-import { aliasForDevice, downloadableArtifacts, formatDeviceLabel } from '../../utils/flashWizard';
+import { downloadableArtifacts, formatDeviceLabel } from '../../utils/flashWizard';
 import HelpPopover from '../firmware/HelpPopover';
 import type { WizardEngine } from './wizardEngine';
 import type { WizardPanelState } from '../../stores/wizardStore';
@@ -37,7 +37,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 export default function StepSummary({
   target,
   device,
-  aliasStore,
+  deviceProfileName,
   panel,
   profileName,
   selectedDevicelessName,
@@ -49,7 +49,9 @@ export default function StepSummary({
 }: {
   target: FlashTargetKey;
   device: string;
-  aliasStore: Record<string, string>;
+  /** The device's SAVED-profile name (board label — the alias sunset:
+   *  labels read the profile list, there is no alias map any more). */
+  deviceProfileName: string;
   panel: WizardPanelState;
   profileName: string | null;
   /** A saved device-less profile's identity is its NAME (it never
@@ -108,7 +110,7 @@ export default function StepSummary({
       <section className="overflow-hidden rounded-xl border border-[var(--color-bg-tertiary)]">
         <div className="divide-y divide-[var(--color-bg-tertiary)]">
           <Row label="Device">
-            <span className="font-mono">{formatDeviceLabel(device.trim(), aliasForDevice(aliasStore, device)) || 'method default'}</span>
+            <span className="font-mono">{formatDeviceLabel(device.trim(), deviceProfileName) || 'method default'}</span>
           </Row>
           <Row label="Target">{displayName}</Row>
           <Row label="Method">
