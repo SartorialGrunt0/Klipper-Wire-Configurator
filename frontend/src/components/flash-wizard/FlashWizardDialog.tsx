@@ -463,10 +463,11 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       // The cached list loses the deleted entry, which re-derives
       // profileName to null (nothing matches any more).
       state.setProfilesForTarget(existing.filter((profile) => profile.name !== matched?.name));
-      // Blank the name: the empty-string draft renders the field blank
-      // (the placeholder states the auto-name rule), resolveProfileSaveName
-      // resolves PAST a blank draft on the next auto-save, and that save's
-      // setProfileName lifts the blank back to the derived name.
+      // Blank the name: the field renders blank with the placeholder,
+      // and under the blank-until-named law Params Next BLOCKS on the
+      // blank — the user defines the new name before anything saves.
+      // (resolveProfileSaveName still resolves PAST a blank draft, but
+      // the gate is what stands between a blank and a silent name.)
       state.setProfileNameDraft('');
       // Fields back to the checkout: loadState's wizardLoadedPanel resets
       // sticky assignments, field values, and isDirty in one pass.
@@ -672,23 +673,23 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   }), [store.panels.katapult.flashState, store.profileName, store.device]);
 
   const panel = store.panels[store.target];
-  // What the params header shows: the typed draft, else the matched/
-  // saved name, else the name the auto-save WOULD derive (draft-free
-  // preview of resolveProfileSaveName's fallback). The derived preview
-  // needs a REAL name to derive FROM: with no device and no alias the
-  // field renders blank (Cliff, trident dogfood — a 'flash' preview
-  // beside the Params Next "name this config" gate reads like the
-  // profile WILL be named flash; blank matches what the gate demands).
-  const derivedNameBase = (aliasForDevice(store.aliasStore, store.device) || store.device).trim();
+  // What the params header shows: the typed draft, else a REAL saved
+  // name (matched profile, device-less selection, or committed alias),
+  // else BLANK. A raw device string never pre-fills the name (Cliff,
+  // 2026-12-17): with the Device-step alias prompt gone, letting
+  // `can0:<uuid>` auto-name a profile would silently ship a profile
+  // named after a device string — the field blanks instead and the
+  // Params Next gate forces the user to define the name.
+  const committedAliasName = (aliasForDevice(store.aliasStore, store.device) || '').trim();
   const paramsProfileName = store.profileNameDraft
     ?? store.profileName
     // Device-less identity is NAME (Cliff): before the panel load settles
     // (or if it fails), fall back to the selected device-less profile's
-    // name — never the device-derived 'flash' preview, which would
-    // mislabel the config the user just picked.
+    // name — never a device-derived preview, which would mislabel the
+    // config the user just picked.
     ?? store.selectedDevicelessName
-    ?? (derivedNameBase
-      ? profileNameForDevice(store.profilesForTarget.map((profile) => profile.name), derivedNameBase)
+    ?? (committedAliasName
+      ? profileNameForDevice(store.profilesForTarget.map((profile) => profile.name), committedAliasName)
       : '');
   const anyPanelBusy = TARGETS.some((target) => store.panels[target].status !== 'idle');
   const previewPending = panel.status === 'previewing';
@@ -783,11 +784,19 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     setParamsError(null);
     const state = useWizardStore.getState();
     const device = state.device.trim();
-    // Name gate (decision #5): a device-less profile is keyed by NAME —
-    // refuse to silently save it as 'flash'. Require a typed name (or an
-    // existing device-less selection to inherit one) when there's no device.
-    if (!device && !state.selectedDevicelessName && !state.profileNameDraft?.trim()) {
-      setParamsError('Name this config before continuing — a device-less profile is saved under its name.');
+    // Name gate (decision #5 + Cliff's blank-until-named law,
+    // 2026-12-17): the profile is keyed by its NAME, and NOTHING may
+    // auto-name one any more — neither the device-less 'flash' fallback
+    // nor a raw device string behind a fresh board. A save needs a REAL
+    // name: an existing profile the selection carries, a committed
+    // alias, or a typed draft. Params Next blocks until one exists.
+    const hasCommittedName = Boolean(
+      state.profileName
+        || state.selectedDevicelessName
+        || aliasForDevice(state.aliasStore, state.device)?.trim(),
+    );
+    if (!hasCommittedName && !state.profileNameDraft?.trim()) {
+      setParamsError('Name this config before continuing — the profile is saved under its name.');
       return;
     }
     // D3 guard (save-time backstop — the Device-step conflict popup is

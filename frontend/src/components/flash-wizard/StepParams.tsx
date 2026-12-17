@@ -108,7 +108,7 @@ export default function StepParams({
             type="text"
             value={profileName}
             onChange={(event) => onProfileNameChange(event.target.value)}
-            placeholder={device.trim() ? 'Auto-named from the device' : 'Name this config'}
+            placeholder="Name this config"
             aria-label="Flash profile name"
             maxLength={120}
             className="min-w-0 flex-1 rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-3 py-2 text-xs text-[var(--color-text-primary)]"
