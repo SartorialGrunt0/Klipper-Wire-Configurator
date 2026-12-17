@@ -592,3 +592,66 @@ def test_delete_flash_target_artifact_route_forwards_filename(monkeypatch):
         'filename': 'klipper.bin',
         'checkout_path': '/home/pi/klipper',
     }
+
+
+# ── Wizard job plumbing (guided flash wizard, Phase 2) ────────
+
+
+def test_job_status_route_forwards_steps(monkeypatch):
+    """REV-2 BLOCKER PIN: the route hand-picks its response keys, so a
+    runner-only 'steps' key would be INVISIBLE over HTTP and the wizard
+    checklist unreadable. This test is the contract."""
+    runner = _FakeJobRunner()
+    job_id = runner.start('klipper', 'flash', [['make', 'flash']], '/home/pi/klipper')
+    runner.statuses[job_id]['steps'] = [
+        {'id': 'flashing_board', 'label': 'Flashing board', 'state': 'running'},
+    ]
+
+    monkeypatch.setattr(native_routes, 'flash_job_runner', runner)
+
+    body = client.get(f'/api/native/flash/klipper/jobs/{job_id}').json()
+
+    assert body['steps'] == [{'id': 'flashing_board', 'label': 'Flashing board', 'state': 'running'}]
+
+
+def test_active_job_route_returns_live_job_then_idle(monkeypatch):
+    class _Runner:
+        def active_job(self, target):
+            if target == 'katapult':
+                return None
+            return {'job_id': 'abc123', 'kind': 'flash', 'running': True}
+
+    monkeypatch.setattr(native_routes, 'flash_job_runner', _Runner())
+
+    body = client.get('/api/native/flash/klipper/jobs/active').json()
+    assert body == {'job_id': 'abc123', 'kind': 'flash', 'running': True}
+    assert client.get('/api/native/flash/katapult/jobs/active').json() == {'running': False}
+
+
+def test_active_job_route_is_not_swallowed_by_the_job_id_wildcard(monkeypatch):
+    """ROUTE ORDER PIN: /flash/{target}/jobs/{job_id} is registered AFTER
+    jobs/active; a reordered file sends 'active' to status() — KeyError →
+    404 — and the wizard's reload-reattach silently dies. This GET is the
+    pin: it must return the discovery shape, never a 404."""
+    class _Runner:
+        def status(self, job_id):
+            raise KeyError(job_id)
+
+        def active_job(self, target):
+            return {'job_id': 'live-1', 'kind': 'build', 'running': True}
+
+    monkeypatch.setattr(native_routes, 'flash_job_runner', _Runner())
+
+    response = client.get('/api/native/flash/klipper/jobs/active')
+
+    assert response.status_code == 200
+    assert response.json() == {'job_id': 'live-1', 'kind': 'build', 'running': True}
+
+
+def test_device_alias_routes_are_deleted():
+    # Sunset law (Cliff, 2026-12-17): the saved profile IS the board's
+    # identity — the D1b device-alias routes were DELETED, not left
+    # dormant. Tombstone pin: a re-introduced alias route fails here
+    # (the old GET would have answered {'aliases': ...}).
+    paths = {getattr(route, 'path', '') for route in app.routes}
+    assert not [path for path in paths if 'device-aliases' in path]

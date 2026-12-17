@@ -18,6 +18,7 @@ import { ackKindForSection, GCODE_REGISTRY_CODES } from '../utils/warningAcknowl
 import { acknowledgeWarning, acknowledgeDuplicateWarning, acknowledgeWarningsBulk } from '../services/api';
 import WarningBadge from './nodes/WarningBadge';
 import McuNameDialog from './dialogs/McuNameDialog';
+import { TrashIcon } from './icons';
 import { useDialogMotion } from '../hooks/useDialogMotion';
 
 // Pin param names that should be unique
@@ -1057,9 +1058,7 @@ export default function SettingsPanel() {
               }}
               className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border border-[var(--color-danger)]/30 text-[var(--color-danger-text)] hover:bg-[var(--color-danger)]/10 transition-colors text-xs font-medium"
             >
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                <path d="M3 6h10M6.5 6V4h3v2M5 6l.5 7h5L11 6" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
+              <TrashIcon size={14} />
               Delete link
             </button>
           </div>

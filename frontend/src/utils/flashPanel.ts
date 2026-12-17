@@ -55,6 +55,21 @@ export function buildPanelAssignments(
   for (const assignment of normalizeProfileAssignments(stickyAssignments)) {
     merged.set(assignment.symbol, assignment.value);
   }
+  // CHOICE-EXCLUSIVITY law: a saved profile stores the =y of whichever
+  // option of a choice was selected at save time. If that stale sibling
+  // rides along in every payload, the server re-applies the profile's old
+  // option each round and the panel snaps back to the profile's state the
+  // moment the user changes a selection. So every option symbol of every
+  // VISIBLE choice is stripped from the merged payload; the field pass
+  // below re-adds exactly the current selection (and only after the sticky
+  // bools, so dependents land on the newly selected subtree).
+  for (const field of Object.values(knownFields)) {
+    if (field.kind === 'choice') {
+      for (const option of field.options || []) {
+        merged.delete(option.symbol);
+      }
+    }
+  }
   for (const assignment of buildAssignments(assignmentValues, knownFields)) {
     merged.set(assignment.symbol, assignment.value);
   }

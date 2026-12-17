@@ -20,11 +20,14 @@ from services.flash_targets import (  # noqa: E402
     _serial_device_mode,
     _truncate_help,
     delete_flash_target_artifact,
+    derive_flash_steps,
     get_flash_field_help,
     get_flash_target_state,
     flash_flash_target,
     list_flash_target_artifacts,
+    normalize_flash_device_key,
     pick_primary_flash_target_artifact,
+    plan_build_flash_job,
     plan_flash_flash_job,
     save_flash_target_config,
     scan_flash_target_devices,
@@ -110,6 +113,8 @@ class _CountingKconfigLib:
 def test_list_flash_target_artifacts_prefers_katapult_primary_names(tmp_path):
     out_dir = tmp_path / 'out'
     out_dir.mkdir()
+    # RP-configured checkout: the static name priority stands (uf2 leads).
+    (tmp_path / '.config').write_text('CONFIG_MACH_RPXXXX=y\n', encoding='utf-8')
     (out_dir / 'katapult.bin').write_bytes(b'bin')
     (out_dir / 'katapult.uf2').write_bytes(b'uf2')
     (out_dir / 'deployer.bin').write_bytes(b'deployer')
@@ -118,6 +123,116 @@ def test_list_flash_target_artifacts_prefers_katapult_primary_names(tmp_path):
 
     assert [artifact['name'] for artifact in artifacts] == ['katapult.uf2', 'katapult.bin', 'deployer.bin']
     assert pick_primary_flash_target_artifact('katapult', artifacts)['name'] == 'katapult.uf2'
+
+
+def test_artifact_list_demotes_uf2_when_checkout_is_not_rp_configured(tmp_path):
+    """The reported bug: an STM32-configured checkout whose out/ still held
+    katapult.uf2 from an earlier RP2040 build ranked the stale .uf2 FIRST,
+    so the flash menu offered it as the primary artifact. A .uf2 can only be
+    current output of an RP part's build — demote it below every other
+    artifact, but keep it listed (downloadable/deletable)."""
+    out_dir = tmp_path / 'out'
+    out_dir.mkdir()
+    (tmp_path / '.config').write_text(
+        'CONFIG_MACH_STM32=y\nCONFIG_MCU="stm32f042x6"\n', encoding='utf-8')
+    (out_dir / 'katapult.uf2').write_bytes(b'stale-rp2040-uf2')
+    (out_dir / 'katapult.bin').write_bytes(b'fresh-stm32-bin')
+
+    artifacts = list_flash_target_artifacts('katapult', tmp_path)
+
+    assert pick_primary_flash_target_artifact('katapult', artifacts)['name'] == 'katapult.bin'
+    assert artifacts[-1]['name'] == 'katapult.uf2'
+
+
+def test_artifact_list_keeps_uf2_primary_for_rp_configured_checkout(tmp_path):
+    out_dir = tmp_path / 'out'
+    out_dir.mkdir()
+    (tmp_path / '.config').write_text(
+        'CONFIG_MACH_RPXXXX=y\nCONFIG_MACH_RP2040=y\n', encoding='utf-8')
+    (out_dir / 'katapult.uf2').write_bytes(b'rp2040-uf2')
+    (out_dir / 'katapult.bin').write_bytes(b'bin')
+
+    artifacts = list_flash_target_artifacts('katapult', tmp_path)
+
+    assert pick_primary_flash_target_artifact('katapult', artifacts)['name'] == 'katapult.uf2'
+
+
+def test_artifact_list_demotes_uf2_without_a_config(tmp_path):
+    out_dir = tmp_path / 'out'
+    out_dir.mkdir()
+    (out_dir / 'katapult.uf2').write_bytes(b'uf2')
+    (out_dir / 'katapult.bin').write_bytes(b'bin')
+
+    artifacts = list_flash_target_artifacts('katapult', tmp_path)
+
+    # No .config = unknown family: conservative demote, .bin leads.
+    assert pick_primary_flash_target_artifact('katapult', artifacts)['name'] == 'katapult.bin'
+
+
+# ---------------------------------------------------------------------------
+# Stale-artifact guards (2026-12-14): a Katapult build on an STM32-configured
+# checkout surfaced a stale RP2040 katapult.uf2 (left in out/ by an earlier
+# family's build) as the PRIMARY artifact. Two laws pin the fix:
+#   (a) every job plan that builds starts with `make clean`, so out/ never
+#       carries artifacts from an earlier MCU-family build into a new one;
+#   (b) the artifact ranking demotes .uf2 files when the checkout's .config
+#       does not select an RP part — UF2 is the RP bootrom format, so a .uf2
+#       in a non-RP out/ is by definition stale output.
+# ---------------------------------------------------------------------------
+
+def test_build_plan_prepends_make_clean(monkeypatch, tmp_path):
+    checkout = tmp_path / 'katapult'
+    checkout.mkdir()
+    monkeypatch.setattr(flash_targets, 'resolve_flash_target_checkout',
+                        lambda target, path=None, **kw: (checkout, None))
+
+    planned = plan_build_flash_job('katapult', str(checkout))
+
+    assert planned['immediate'] is False
+    assert planned['commands'][0] == ['make', 'clean']
+    assert planned['commands'][1] == ['make', 'olddefconfig']
+
+
+def test_flash_plan_make_flash_prepends_make_clean(monkeypatch, tmp_path):
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path)
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: dict(_NOT_PRINTING_STATUS))
+
+    planned = plan_flash_flash_job('klipper', str(checkout))
+
+    assert planned['immediate'] is False
+    assert planned['commands'][0] == ['make', 'clean']
+    assert planned['commands'][1] == ['make', 'olddefconfig']
+
+
+def test_flash_plan_dfu_util_prepends_make_clean(monkeypatch, tmp_path):
+    checkout, _ = _stub_plan_target(monkeypatch, tmp_path,
+                                    method=_FLASH_METHOD_DFU_UTIL, device='0483:df11')
+    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+                        lambda *a, **k: dict(_NOT_PRINTING_STATUS))
+    monkeypatch.setattr(
+        'services.flash_targets._resolve_dfu_util_flash_command',
+        lambda *args: (['dfu-util', '-d', ',0483:df11', '-D', 'out/klipper.bin'], None, ''),
+    )
+
+    planned = plan_flash_flash_job('klipper', str(checkout), '0483:df11', _FLASH_METHOD_DFU_UTIL)
+
+    assert planned['immediate'] is False
+    assert planned['commands'][0] == ['make', 'clean']
+    assert planned['commands'][-1][0] == 'dfu-util'
+
+
+def test_flash_plan_flashtool_prepends_make_clean(monkeypatch, tmp_path):
+    """The flashtool plan rebuilds (olddefconfig + make -jN) before the
+    upload, so a leading `make clean` is safe there too — and required: the
+    uploaded artifact must come from the CURRENT .config, never survive from
+    an older build of a different MCU family."""
+    planned = _flashtool_plan(monkeypatch, tmp_path, '/dev/serial/by-id/usb-Klipper_x-if00')
+
+    assert planned['immediate'] is False
+    assert planned['commands'][0] == ['make', 'clean']
+    assert planned['commands'][1] == ['make', 'olddefconfig']
+    assert planned['commands'][-1][0] == 'python3'
 
 
 def test_get_flash_target_state_keeps_dynamic_serial_candidates_in_scan_results(monkeypatch, tmp_path):
@@ -2109,3 +2224,135 @@ def test_config_can_uuid_candidates_reads_mcu_sections_from_disk(tmp_path):
     assert 'mode' not in candidates[0]
     assert candidates[0]['transport'] == 'can_uuid'
     assert candidates[0]['preferred_flash_method'] == _FLASH_METHOD_FLASHTOOL
+
+
+# ── Device-key normalization (alias/profile lookup law) ───────
+#
+# The scanner emits `can0:<uuid>` while the planner also accepts a bare
+# 12-hex UUID (both route through _parse_can_flash_device). Keying a
+# store on the raw string would fork one board into two entries. The
+# frontend mirrors this exact rule in utils/flashWizard.ts
+# normalizeDeviceKey — change it here first, then mirror there.
+
+
+def test_normalize_flash_device_key_canonicalizes_can_spellings():
+    assert normalize_flash_device_key('aabbccddeeff') == 'can0:aabbccddeeff'
+    assert normalize_flash_device_key('AABBCCDDEEFF') == 'can0:aabbccddeeff'
+    assert normalize_flash_device_key('  can0:AABBCCDDEEFF  ') == 'can0:aabbccddeeff'
+    # The bare and interface-qualified spellings collapse to ONE key.
+    assert normalize_flash_device_key('aabbccddeeff') == normalize_flash_device_key('can0:aabbccddeeff')
+    # A non-default interface is a DIFFERENT device — not folded into can0.
+    assert normalize_flash_device_key('can1:aabbccddeeff') == 'can1:aabbccddeeff'
+
+
+def test_normalize_flash_device_key_passes_non_can_values_through():
+    # Serial paths / VID:PID pairs must NOT be case-folded or rewritten.
+    assert normalize_flash_device_key('/dev/serial/by-id/usb-Klipper_STM32F446_if00') == '/dev/serial/by-id/usb-Klipper_STM32F446_if00'
+    assert normalize_flash_device_key(' 2e3c:f008 ') == '2e3c:f008'
+    assert normalize_flash_device_key('') == ''
+    assert normalize_flash_device_key('   ') == ''
+    # A 12-hex value with a non-word interface prefix is NOT a CAN candidate.
+    assert normalize_flash_device_key('/dev:aabbccddeeff') == '/dev:aabbccddeeff'
+
+
+# ── derive_flash_steps: wizard checklist rows from planner commands ──
+#
+# Step-mapping law: a row appears ONLY if a matching command exists
+# (klipper_running excepted — it rides the post-job probe, command_count
+# 0, resolved by the runner). Cleanup commands are labeled EXPLICITLY as
+# starting_klipper and NEVER routed through the matcher — routing
+# `systemctl start klipper` through the matcher falls to the default
+# bucket and renders a phantom "Flashing board" row (harness bug T-series
+# 2026-12-13). First matching pattern wins so stop/build/entry/upload
+# rows stay disjoint; unknown shapes default INTO flashing_board (never
+# drop a command).
+
+
+_STOP = ['sudo', 'systemctl', 'stop', 'klipper.service']
+_START = ['sudo', 'systemctl', 'start', 'klipper.service']
+_OLDDEF = ['make', 'olddefconfig']
+_MAKE_J = ['make', '-j8']
+_MAKE_FLASH = ['make', 'flash', 'NOSUDO=1', 'FLASH_DEVICE=/dev/serial/by-id/usb-xyz']
+_DFU = ['dfu-util', '-d', '0483:df11', '-R', '-a', '0', '-D', 'out/klipper.bin']
+_FT = '/home/pi/katapult/scripts/flashtool.py'
+_FT_ENTRY = ['python3', _FT, '-r', '-d', '/dev/ttyUSB0']
+_FT_UPLOAD_SERIAL = ['python3', _FT, '-d', '/dev/ttyUSB0', '-f', 'out/klipper.bin']
+_FT_UPLOAD_CAN = ['python3', _FT, '-i', 'can0', '-f', 'out/klipper.bin', '-u', 'aabbccddeeff']
+
+
+def _row_ids(steps):
+    return [row['id'] for row in steps]
+
+
+def test_derive_flash_steps_make_flash_serial_full_sequence():
+    steps = derive_flash_steps([_STOP, _OLDDEF, _MAKE_FLASH], [_START])
+
+    assert _row_ids(steps) == [
+        'stopping_klipper', 'building_firmware', 'flashing_board',
+        'starting_klipper', 'klipper_running',
+    ]
+    assert [row['command_count'] for row in steps] == [1, 1, 1, 1, 0]
+    # make_flash compiles INSIDE `make flash` — the build row is
+    # olddefconfig-only; the display sublabel law lives frontend-side.
+    assert all(row['label'] for row in steps)
+
+
+def test_derive_flash_steps_make_flash_rp2040_no_stop_no_klipper_rows():
+    steps = derive_flash_steps([_OLDDEF, ['make', 'flash', 'NOSUDO=1', 'FLASH_DEVICE=1234:abcd']], [])
+
+    assert _row_ids(steps) == ['building_firmware', 'flashing_board']
+    assert [row['command_count'] for row in steps] == [1, 1]
+
+
+def test_derive_flash_steps_dfu_util_merges_both_make_rows():
+    steps = derive_flash_steps([_OLDDEF, _MAKE_J, _DFU], [])
+
+    assert _row_ids(steps) == ['building_firmware', 'flashing_board']
+    assert [row['command_count'] for row in steps] == [2, 1]
+
+
+def test_derive_flash_steps_flashtool_serial_entry_gets_its_own_row():
+    steps = derive_flash_steps([_STOP, _OLDDEF, _MAKE_J, _FT_ENTRY, _FT_UPLOAD_SERIAL], [_START])
+
+    assert _row_ids(steps) == [
+        'stopping_klipper', 'building_firmware', 'entering_bootloader',
+        'flashing_board', 'starting_klipper', 'klipper_running',
+    ]
+    assert [row['command_count'] for row in steps] == [1, 2, 1, 1, 1, 0]
+
+
+def test_derive_flash_steps_flashtool_can_has_no_bootloader_row():
+    """The CAN upload carries -f (entry+upload in ONE flashtool call) —
+    it claims flashing_board, so NO fake entering_bootloader row appears."""
+    steps = derive_flash_steps([_STOP, _OLDDEF, _MAKE_J, _FT_UPLOAD_CAN], [_START])
+
+    assert _row_ids(steps) == [
+        'stopping_klipper', 'building_firmware', 'flashing_board',
+        'starting_klipper', 'klipper_running',
+    ]
+    assert 'entering_bootloader' not in _row_ids(steps)
+
+
+def test_derive_flash_steps_build_job_is_building_only():
+    steps = derive_flash_steps([_OLDDEF, _MAKE_J], [])
+
+    assert _row_ids(steps) == ['building_firmware']
+    assert steps[0]['command_count'] == 2
+
+
+def test_derive_flash_steps_cleanup_labels_starting_klipper_never_the_matcher():
+    """THE cleanup LAW: a cleanup list routed through the command matcher
+    would fall into the flashing_board default bucket (systemctl+start is
+    not a stop shape) — a phantom 'Flashing board' row after every flash."""
+    steps = derive_flash_steps([_OLDDEF], [_START])
+
+    assert _row_ids(steps) == ['building_firmware', 'starting_klipper', 'klipper_running']
+    assert 'flashing_board' not in _row_ids(steps)
+
+
+def test_derive_flash_steps_unknown_shapes_default_into_flashing_board():
+    # A single-token command must not IndexError and must not vanish.
+    steps = derive_flash_steps([['gdbserver'], ['python3', 'custom_wrapper.sh']], [])
+
+    assert _row_ids(steps) == ['flashing_board']
+    assert steps[0]['command_count'] == 2

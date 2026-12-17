@@ -13,6 +13,8 @@ from services.klipper_firmware import (  # noqa: E402
 def test_list_klipper_firmware_artifacts_prefers_known_primary_names(tmp_path):
     out_dir = tmp_path / 'out'
     out_dir.mkdir()
+    # RP-configured checkout: the static name priority stands (uf2 leads).
+    (tmp_path / '.config').write_text('CONFIG_MACH_RPXXXX=y\n', encoding='utf-8')
     (out_dir / 'klipper.bin').write_bytes(b'bin')
     (out_dir / 'klipper.uf2').write_bytes(b'uf2')
     (out_dir / 'notes.txt').write_text('ignore me', encoding='utf-8')

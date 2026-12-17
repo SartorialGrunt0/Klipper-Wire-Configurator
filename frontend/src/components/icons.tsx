@@ -5,8 +5,11 @@
  * MEANING, not decoration: the chat bubble marks "the AI chat lives here" in
  * the toolbar button, in the text view's fold toggle and in the panel's own
  * header, and those three must not drift into three different drawings of the
- * same thing (Cliff, 2026-10-04). Sizing stays a prop so each surface keeps
- * its own density.
+ * same thing (Cliff, 2026-10-04). The trash can is the cautionary tale — it
+ * marked every destructive delete but had drifted into three different
+ * drawings (SettingsPanel/wizard vs NodeActions vs AcknowledgementsDialog);
+ * pulling it here keeps one bin for the whole app (Cliff, 2026-12-15).
+ * Sizing stays a prop so each surface keeps its own density.
  */
 
 /** The AI chat: one speech bubble, tail bottom-left. */
@@ -57,6 +60,28 @@ export function BookIcon({ size = 14 }: { size?: number }) {
         strokeLinejoin="round"
       />
       <path d="M8 3.4v10" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/**
+ * The destructive delete: a trash can. One bin for the whole app — the
+ * SettingsPanel "Delete link", the flash wizard's clear-profile, NodeActions'
+ * node delete and AcknowledgementsDialog's remove all mean the same thing and
+ * had drifted into three different drawings; this is the single source. The
+ * simple bin (lid line, handle, tapered body, no ribs) reads cleanest at the
+ * 11-16px range every surface uses.
+ */
+export function TrashIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden>
+      <path
+        d="M3 6h10M6.5 6V4h3v2M5 6l.5 7h5L11 6"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }

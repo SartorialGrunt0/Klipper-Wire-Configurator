@@ -740,7 +740,14 @@ export async function scanNativeFlashDevices(
     params.set('force_refresh', 'true');
   }
   const q = params.toString() ? `?${params.toString()}` : '';
-  return request(`/native/flash/${encodeURIComponent(target)}/scan-devices${q}`);
+  // F7: a device scan shells out to hardware probes (lsusb/ls -G/canbus),
+  // so a wedged tool could hang the fetch forever and silently wedge the
+  // Device step's scan-settled hold. Bounded client-side: the timeout
+  // turns a hang into a settled, VISIBLE error. 60 s is far above any
+  // healthy Pi-class scan (~seconds).
+  return request(`/native/flash/${encodeURIComponent(target)}/scan-devices${q}`, {
+    signal: AbortSignal.timeout(60000),
+  });
 }
 
 export async function previewNativeFlashConfig(
@@ -778,6 +785,14 @@ export interface NativeFlashJobStarted {
 /** A build/flash request that failed validation before any job started. */
 export type NativeFlashJobStartResult = NativeFlashJobStarted | NativeFlashCommandResult;
 
+/** A wizard checklist row tracked by the job runner (derived from the
+ * planner's own commands — classification lives backend-side). */
+export interface NativeFlashJobStep {
+  id: string;
+  label: string;
+  state: 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'skipped' | 'attention';
+}
+
 export interface NativeFlashJobStatus {
   job_id: string;
   running: boolean;
@@ -785,6 +800,8 @@ export interface NativeFlashJobStatus {
   kind: 'build' | 'flash';
   log_tail: string[];
   result: NativeFlashCommandResult | null;
+  /** Forwarded by the ROUTE, not just status() — the checklist contract. */
+  steps?: NativeFlashJobStep[] | null;
 }
 
 export async function startNativeFlashBuild(
@@ -823,6 +840,14 @@ export async function cancelNativeFlashJob(
   return request(`/native/flash/${encodeURIComponent(target)}/jobs/${encodeURIComponent(jobId)}/cancel`, {
     method: 'POST',
   });
+}
+
+/** Live job discovery (wizard reattach after reload/second tab).
+ * `{running:false}` when the target is idle. */
+export async function getActiveNativeFlashJob(
+  target: FlashTargetKey,
+): Promise<{ job_id: string; kind: 'build' | 'flash'; running: true } | { running: false }> {
+  return request(`/native/flash/${encodeURIComponent(target)}/jobs/active`);
 }
 
 export async function downloadNativeFlashArtifact(

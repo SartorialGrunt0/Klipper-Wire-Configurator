@@ -708,6 +708,25 @@ def _parse_can_flash_device(value: str, default_interface: str = "can0") -> tupl
     return interface, uuid
 
 
+def normalize_flash_device_key(device: str) -> str:
+    """One canonical spelling per device, for keying profile lookups.
+
+    The scanner emits CAN candidates as `can0:<uuid>` while the planner
+    also accepts a bare 12-hex UUID (both route through
+    `_parse_can_flash_device`) — keying a store on the raw string would
+    fork one board into two entries. Everything non-CAN (serial paths,
+    VID:PID pairs) passes through stripped, untouched. The frontend
+    mirrors this rule in `utils/flashWizard.ts normalizeDeviceKey` —
+    change it here first.
+    """
+    value = str(device or "").strip()
+    parsed = _parse_can_flash_device(value)
+    if parsed is not None:
+        interface, uuid = parsed
+        return f"{interface}:{uuid}"
+    return value
+
+
 def _is_usb_id(value: str) -> bool:
     return _USB_ID_RE.fullmatch(value.strip()) is not None
 
@@ -1535,6 +1554,22 @@ def _is_flash_target_artifact(target: str, path: Path) -> bool:
     return path.name.startswith(("katapult.", "canboot.", "deployer.")) and path.suffix in {".bin", ".uf2", ".elf"}
 
 
+_RP_MACH_CONFIG_RE = re.compile(r"^CONFIG_MACH_RP\w+=y", re.MULTILINE)
+
+
+def _checkout_targets_rp_part(checkout_path: Path) -> bool:
+    """True when the checkout's .config selects an RP part (MACH_RPXXXX,
+    MACH_RP2040 or MACH_RP2350) — the only machine family whose builds emit
+    .uf2 artifacts (the RP bootrom flashes via BOOTSEL UF2). A .uf2 sitting
+    in a non-RP checkout's out/ is stale output from an earlier family's
+    build and must not win the primary-artifact slot."""
+    try:
+        config_text = (checkout_path / ".config").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return _RP_MACH_CONFIG_RE.search(config_text) is not None
+
+
 def list_flash_target_artifacts(target: str, checkout_path: str | Path) -> list[dict[str, Any]]:
     normalized_target = _require_supported_target(target)
     root = Path(checkout_path)
@@ -1554,9 +1589,21 @@ def list_flash_target_artifacts(target: str, checkout_path: str | Path) -> list[
             "modified": stat.st_mtime,
         })
 
+    rp_part = _checkout_targets_rp_part(root)
+
+    def _sort_priority(item: dict[str, Any]) -> int:
+        priority = _TARGET_ARTIFACT_PRIORITY[normalized_target].get(item["name"], 100)
+        if item["name"].endswith(".uf2") and not rp_part:
+            # Stale-family guard: a .uf2 in a non-RP checkout can only be an
+            # earlier family's build output — demote it below every other
+            # artifact instead of letting it win the primary slot. Demoted
+            # artifacts stay listed (download/delete still work).
+            return 1000
+        return priority
+
     artifacts.sort(
         key=lambda item: (
-            _TARGET_ARTIFACT_PRIORITY[normalized_target].get(item["name"], 100),
+            _sort_priority(item),
             -item["modified"],
             item["name"],
         ),
@@ -2044,6 +2091,87 @@ def _resolve_dfu_util_flash_command(
     return _try_dfu_util_fallback(checkout_path, flash_device, artifact_path, log)
 
 
+# ── Wizard step derivation (guided flash wizard, Phase 2) ─────
+#
+# The checklist is DERIVED from the commands the planners already emit —
+# one source of truth, zero new command semantics. A row appears ONLY if
+# a matching command exists (klipper_running excepted: command_count 0,
+# resolved by the runner's post-cleanup probe). First matching pattern
+# wins, so stop/build/entry/upload rows stay disjoint; unknown shapes
+# default INTO flashing_board so a command is never dropped. CLEANUP LAW:
+# cleanup commands are labeled starting_klipper EXPLICITLY here and are
+# never routed through the matcher (a start-shaped systemctl command
+# falls to the default bucket there and renders a phantom "Flashing
+# board" row).
+
+_WIZARD_STEP_LABELS = {
+    "stopping_klipper": "Stopping Klipper",
+    "building_firmware": "Building firmware",
+    "entering_bootloader": "Entering bootloader",
+    "flashing_board": "Flashing board",
+    "starting_klipper": "Starting Klipper",
+    "klipper_running": "Klipper running",
+}
+
+
+def _wizard_step_for_command(command: list[str]) -> str:
+    """First matching pattern wins (order matters); never raises."""
+    parts = [str(token) for token in command]
+    if not parts:
+        return "flashing_board"
+    if len(parts) > 1 and _is_klipper_stop_command(parts):
+        # _is_klipper_stop_command already requires "stop"; the explicit
+        # branch keeps the intent readable if the classifier ever widens.
+        return "stopping_klipper" if "stop" in parts else "starting_klipper"
+    if parts[0] == "make" or Path(str(parts[0])).name == "make":
+        # `make flash` compiles INSIDE the recipe (no separate -j row) —
+        # the frontend sublabels that row "Building & flashing".
+        return "flashing_board" if "flash" in parts[1:2] else "building_firmware"
+    if len(parts) > 1 and any(Path(str(token)).name == "flashtool.py" for token in parts):
+        # -f uploads (CAN uploads fold entry into the SAME call — no
+        # bootloader row); a bare -r entry command gets its own row.
+        return "flashing_board" if "-f" in parts else "entering_bootloader"
+    if Path(str(parts[0])).name == "dfu-util":
+        return "flashing_board"
+    return "flashing_board"
+
+
+def derive_flash_steps(commands: list[list[str]], cleanup_commands: list[list[str]]) -> list[dict]:
+    """Ordered wizard rows [{id, label, command_count}] for a job plan.
+
+    Rows appear in order of first command claim; commands claiming the
+    same step merge into one row. Cleanup maps to starting_klipper, and
+    the klipper_running row rides the post-cleanup probe (command_count
+    0) — it exists exactly when there is a Klipper start to confirm.
+    """
+    rows: dict[str, dict] = {}
+    order: list[str] = []
+    for command in commands:
+        step_id = _wizard_step_for_command(command)
+        row = rows.get(step_id)
+        if row is None:
+            row = rows[step_id] = {
+                "id": step_id,
+                "label": _WIZARD_STEP_LABELS[step_id],
+                "command_count": 0,
+            }
+            order.append(step_id)
+        row["command_count"] += 1
+    steps = [rows[step_id] for step_id in order]
+    if cleanup_commands:
+        steps.append({
+            "id": "starting_klipper",
+            "label": _WIZARD_STEP_LABELS["starting_klipper"],
+            "command_count": len(cleanup_commands),
+        })
+        steps.append({
+            "id": "klipper_running",
+            "label": _WIZARD_STEP_LABELS["klipper_running"],
+            "command_count": 0,
+        })
+    return steps
+
+
 def _plan_success_markers(commands: list[list[str]]) -> dict[str, list[str]]:
     """Attach positive success markers to flashtool UPLOAD commands.
 
@@ -2229,6 +2357,11 @@ def plan_build_flash_job(target: str, checkout_path: str | None = None) -> dict[
         "immediate": False,
         "result": None,
         "commands": [
+            # `make clean` first: out/ must never carry artifacts from an
+            # earlier MCU-family build into this one (stale .uf2 from an
+            # RP2040 build ranked itself primary on an STM32 checkout).
+            # `clean:` is `rm -rf $(OUT)` in both Makefiles — .config survives.
+            ["make", "clean"],
             ["make", "olddefconfig"],
             ["make", f"-j{max(1, os.cpu_count() or 1)}"],
         ],
@@ -2397,6 +2530,7 @@ def plan_flash_flash_job(
                 resolved_method,
             ))
         commands = [
+            ["make", "clean"],
             ["make", "olddefconfig"],
             ["make", make_jobs],
             flash_command,
@@ -2473,6 +2607,7 @@ def plan_flash_flash_job(
                 str(artifact_path),
             ]
         commands = [
+            ["make", "clean"],
             ["make", "olddefconfig"],
             ["make", make_jobs],
             flash_command,
@@ -2499,6 +2634,7 @@ def plan_flash_flash_job(
         if resolved_device:
             flash_command.append(f"FLASH_DEVICE={resolved_device}")
         commands = [
+            ["make", "clean"],
             ["make", "olddefconfig"],
             flash_command,
         ]
