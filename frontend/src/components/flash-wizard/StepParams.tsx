@@ -6,8 +6,10 @@
  * a second copy of the device dropdown was redundant. Method remains
  * editable (auto-match law unchanged). Next silently upserts the
  * device-keyed profile (D3). The header row names that profile —
- * editable BEFORE the first save (the shown value mirrors the
- * auto-save's derivation), with the typed name riding into
+ * editable BEFORE the first save (blank-until-named: the field shows
+ * a REAL name only — matched profile, device-less selection, committed
+ * alias — and Params Next blocks otherwise, the alert living IN this
+ * field per the nameAlert law), with the typed name riding into
  * autoSaveProfile as the store's profileNameDraft.
  */
 import type { FlashTargetKey } from '../../services/api';
@@ -25,6 +27,7 @@ export default function StepParams({
   device,
   aliasStore,
   profileName,
+  nameAlert,
   previewPending,
   onProfileNameChange,
   onFieldChange,
@@ -43,6 +46,12 @@ export default function StepParams({
   aliasStore: Record<string, string>;
   /** Name the auto-save will use (draft > matched > derived). */
   profileName: string;
+  /** True after a Next was pressed against a blank name (Cliff): the
+   *  field carries the alert INSTEAD of a popup — red border while
+   *  armed-and-blank, and the guidance sentence as the grey
+   *  placeholder (it vanishes under the first keystroke, which also
+   *  disarms the border). */
+  nameAlert: boolean;
   previewPending: boolean;
   onProfileNameChange: (name: string) => void;
   onFieldChange: (fieldId: string, value: string, previewImmediately: boolean) => void;
@@ -108,10 +117,18 @@ export default function StepParams({
             type="text"
             value={profileName}
             onChange={(event) => onProfileNameChange(event.target.value)}
-            placeholder="Name this config"
+            placeholder={
+              nameAlert && profileName.trim() === ''
+                ? 'Name this config before continuing — the profile is saved under its name.'
+                : 'Name this config'
+            }
             aria-label="Flash profile name"
             maxLength={120}
-            className="min-w-0 flex-1 rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-3 py-2 text-xs text-[var(--color-text-primary)]"
+            className={`min-w-0 flex-1 rounded-md border bg-[var(--color-bg-primary)] px-3 py-2 text-xs text-[var(--color-text-primary)] transition-colors ${
+              nameAlert && profileName.trim() === ''
+                ? 'border-[var(--color-danger)]'
+                : 'border-[var(--color-bg-tertiary)]'
+            }`}
           />
           {/* Clear-profile: trash glyph (the SettingsPanel "Delete link"
               path), grey at rest and danger on hover — the destructive

@@ -74,6 +74,11 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     katapult: new PreviewEpoch(),
   });
   const [paramsError, setParamsError] = useState<string | null>(null);
+  // The profile-name alert is NOT a paramsError popup (Cliff): it arms
+  // on a Next pressed with a blank name and shows IN the field (red
+  // border + the guidance text as the grey placeholder). Disarmed by
+  // any typed value or the next Next.
+  const [profileNameAlert, setProfileNameAlert] = useState(false);
   const [deviceError, setDeviceError] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [startBusy, setStartBusy] = useState(false);
@@ -782,6 +787,9 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
 
   const handleParamsNext = useCallback(async () => {
     setParamsError(null);
+    // Every Next re-arms the name alert from scratch: it means "the
+    // LAST Next was pressed against a blank name".
+    setProfileNameAlert(false);
     const state = useWizardStore.getState();
     const device = state.device.trim();
     // Name gate (decision #5 + Cliff's blank-until-named law,
@@ -796,7 +804,9 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
         || aliasForDevice(state.aliasStore, state.device)?.trim(),
     );
     if (!hasCommittedName && !state.profileNameDraft?.trim()) {
-      setParamsError('Name this config before continuing — the profile is saved under its name.');
+      // No popup (Cliff): the flag renders the alert IN the field —
+      // red border + the sentence as the grey placeholder.
+      setProfileNameAlert(true);
       return;
     }
     // D3 guard (save-time backstop — the Device-step conflict popup is
@@ -1000,8 +1010,17 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             device={store.device}
             aliasStore={store.aliasStore}
             profileName={paramsProfileName}
+            nameAlert={profileNameAlert}
             previewPending={previewPending}
-            onProfileNameChange={(name) => store.setProfileNameDraft(name)}
+            onProfileNameChange={(name) => {
+              store.setProfileNameDraft(name);
+              // Typing ANY value disarms the alert (Cliff): the field
+              // reverts to its default color while the flag is set; a
+              // later Next re-evaluates the real name anyway.
+              if (name.trim()) {
+                setProfileNameAlert(false);
+              }
+            }}
             onFieldChange={handleFieldChange}
             onFieldBlur={handleFieldBlur}
             onEditDevice={() => setStep(0)}
