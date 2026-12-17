@@ -21,6 +21,16 @@
  * (the name-keyed device-less class). Every card that owns a profile —
  * detected or not — carries the shared TrashIcon delete.
  *
+ * Profiles WAIT for first detection (Cliff): while the FIRST scan is in
+ * flight (scanning AND no candidates yet) both saved-profile sections
+ * hold back — with an empty candidate set every device-keyed profile
+ * would classify as "not detected" and then MOVE when the scan lands.
+ * Once the scan settles (success OR error) the sections render against
+ * the real result; a rescan keeps the previous candidates (useFlashJob
+ * replaces them only on success), so the lists never reflow mid-refresh.
+ * The candidate list itself never renders a loading state — a refresh
+ * leaves the known cards fully lit.
+ *
  * The prompt's typed value is the STORE's aliasDraft — never the
  * committed aliasStore (visibility keys on the committed alias; a
  * keystroke that committed would unmount the prompt mid-typing) and
@@ -152,6 +162,15 @@ export default function StepDevice({
     [candidates],
   );
   const savedUndetected = useMemo(() => undetectedSavedProfiles(profiles, detectedKeys), [profiles, detectedKeys]);
+  // Profiles WAIT for first detection (Cliff): while the first scan is in
+  // flight the candidate set is still empty, so EVERY device-keyed
+  // profile would land under "Device Not Detected" and then move when the
+  // scan lands. Hold both saved sections back until the scan settles
+  // (success or error both settle it — profiles must never hide behind a
+  // failed scan). A refresh WITH candidates already on screen never
+  // triggers the hold — useFlashJob keeps the old list until the new one
+  // arrives, so there is nothing left to re-classify mid-refresh.
+  const profilesAwaitScan = devicesScanning && candidates.length === 0;
   // Device-less profiles (Cliff): saved configs whose flash_device is
   // empty — keyed by NAME. They render under "Saved Profiles — No Device
   // Assigned" as their own card list below the detected hardware, each
@@ -181,7 +200,7 @@ export default function StepDevice({
         </button>
       </div>
 
-      <div className={`max-h-64 space-y-2 overflow-y-auto transition-opacity ${devicesScanning ? 'opacity-60' : ''}`}>
+      <div className="max-h-64 space-y-2 overflow-y-auto">
         {candidates.map((candidate) => {
           const selected = selectedKey !== '' && normalizeDeviceKey(candidate.value) === selectedKey;
           const chip = flashModeChip(candidate);
@@ -250,7 +269,7 @@ export default function StepDevice({
         </div>
       )}
 
-      {savedUndetected.length > 0 && (
+      {!profilesAwaitScan && savedUndetected.length > 0 && (
         <div className="space-y-2">
           <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--color-text-secondary)]">
             Saved Profiles — Device Not Detected
@@ -299,7 +318,7 @@ export default function StepDevice({
         </div>
       )}
 
-      {deviceless.length > 0 && (
+      {!profilesAwaitScan && deviceless.length > 0 && (
         <div className="space-y-2">
           <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--color-text-secondary)]">
             Saved Profiles — No Device Assigned
