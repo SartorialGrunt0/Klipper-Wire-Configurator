@@ -59,6 +59,11 @@ export interface WizardPanelState {
   liveLog: string | null;
   scannedDeviceCandidates: import('../services/api').NativeFlashDeviceCandidate[];
   devicesScanning: boolean;
+  /** Last device-scan failure for this panel (F7): set on a settled
+   *  error (HTTP failure OR client timeout), cleared on start and on
+   *  success. The Device step surfaces it instead of silently holding
+   *  profiles back or claiming "No devices detected yet." */
+  devicesScanError: string | null;
   /** Has a device scan SETTLED (success OR error) against this panel's
    *  fresh post-reset state? The Device step holds the saved-profile
    *  sections back until every target reports settled — "scanning"
@@ -89,6 +94,7 @@ export function createEmptyWizardPanel(target: FlashTargetKey): WizardPanelState
     liveLog: null,
     scannedDeviceCandidates: [],
     devicesScanning: false,
+    devicesScanError: null,
     devicesScanSettled: false,
   };
 }

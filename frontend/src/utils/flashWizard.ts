@@ -155,16 +155,26 @@ export function undetectedSavedProfiles(
  *      deletes the unpicked from disk)
  *    • otherwise → 'rekey' (write the device into the profile's
  *      flash_device; it auto-loads on the next detection)
- *  The profile being edited is device-less, so findProfileForDevice can
- *  never return it — any match is a genuine clash with ANOTHER profile. */
+ *  The profile being edited is normally device-less, so findProfileForDevice
+ *  cannot return it; the selfName exclusion (F5) is the backstop for a
+ *  STALE profile list that already carries its server-side re-key —
+ *  a clash with itself is a rekey confirmation, never a conflict. */
 export function planDeviceAssignment(
   profiles: NativeFlashProfileSummary[],
   typedDevice: string,
+  /** Name of the profile being edited (F5): it is EXCLUDED from the
+   *  clash scan — the store list can be stale (a server-side re-key the
+   *  client hasn't reloaded), and without self-exclusion the conflict
+   *  popup would name the user's OWN config and [Keep] would delete it. */
+  selfName: string | null = null,
 ): { kind: 'no-device' } | { kind: 'rekey' } | { kind: 'conflict'; conflict: NativeFlashProfileSummary } {
   if (!normalizeDeviceKey(typedDevice)) {
     return { kind: 'no-device' };
   }
-  const conflict = findProfileForDevice(profiles, typedDevice);
+  const others = selfName === null
+    ? profiles
+    : profiles.filter((profile) => profile.name !== selfName);
+  const conflict = findProfileForDevice(others, typedDevice);
   return conflict ? { kind: 'conflict', conflict } : { kind: 'rekey' };
 }
 
@@ -281,6 +291,11 @@ export function planProfileSave(params: {
   /** The device-keyed profile owning this name when the save is REFUSED
    *  (device-less branch only — A-1); null when the save proceeds. */
   blockedByDevice: NativeFlashProfileSummary | null;
+  /** The OTHER profile owning this name when a device-less RENAME is
+   *  refused (F3 — renaming A onto B's name used to clobber B's contents
+   *  and then delete A; the refuse-the-collision law, rename leg).
+   *  Nothing is written or deleted when set. */
+  blockedByName: NativeFlashProfileSummary | null;
   /** True when the save RE-KEYS a device-less profile onto a device: the
    *  selection is stale afterwards and the caller must drop it (A-2). */
   clearsSelection: boolean;
@@ -297,14 +312,26 @@ export function planProfileSave(params: {
     const blockedByDevice =
       existing.find((profile) => profile.name === name && profile.flash_device.trim() !== '') || null;
     if (blockedByDevice) {
-      return { mode: 'deviceless', name, overwrite: false, deleteName: null, blockedByDevice, clearsSelection: false };
+      return { mode: 'deviceless', name, overwrite: false, deleteName: null, blockedByDevice, blockedByName: null, clearsSelection: false };
+    }
+    // F3: the rename leg of the same refuse-the-collision law. Renaming
+    // A onto the name of ANOTHER device-less profile B used to fall into
+    // the overwrite-by-name path — clobbering B's contents and then
+    // deleting A, silently. An edit-in-place (name === selection) keeps
+    // the overwrite-by-name law; a rename onto a taken name is REFUSED.
+    const renamed = selectedDevicelessName !== null && name !== selectedDevicelessName.trim();
+    const blockedByName = renamed
+      ? existing.find((profile) => profile.name === name && profile.name !== selectedDevicelessName) || null
+      : null;
+    if (blockedByName) {
+      return { mode: 'deviceless', name, overwrite: false, deleteName: null, blockedByDevice: null, blockedByName, clearsSelection: false };
     }
     const overwrite = existing.some((profile) => profile.name === name);
     const deleteName =
       selectedDevicelessName && name !== selectedDevicelessName ? selectedDevicelessName : null;
     // A-2: a typed device means this save RE-KEYS — the profile stops
     // being device-less, so the selection must be dropped afterwards.
-    return { mode: 'deviceless', name, overwrite, deleteName, blockedByDevice: null, clearsSelection: Boolean(device.trim()) };
+    return { mode: 'deviceless', name, overwrite, deleteName, blockedByDevice: null, blockedByName: null, clearsSelection: Boolean(device.trim()) };
   }
 
   // Device branch: the existing law, verbatim.
@@ -317,7 +344,7 @@ export function planProfileSave(params: {
   });
   const overwrite = Boolean(matched);
   const deleteName = matched && matched.name !== name ? matched.name : null;
-  return { mode: 'device', name, overwrite, deleteName, blockedByDevice: null, clearsSelection: false };
+  return { mode: 'device', name, overwrite, deleteName, blockedByDevice: null, blockedByName: null, clearsSelection: false };
 }
 
 export type StepRowState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'skipped' | 'attention';

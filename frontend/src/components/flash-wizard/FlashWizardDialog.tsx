@@ -312,6 +312,14 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
         error: `A profile named "${plan.name}" already owns ${plan.blockedByDevice.flash_device.trim()} — pick a different name for this device-less config.`,
       };
     }
+    // F3: the rename leg — renaming this device-less config onto ANOTHER
+    // profile's name is refused (it used to clobber that profile and
+    // delete this one). Nothing was written or deleted.
+    if (plan.blockedByName) {
+      return {
+        error: `A profile named "${plan.name}" already exists — pick a different name to rename this config onto.`,
+      };
+    }
     // The alias sunset (Cliff, 2026-12-17): the board's label IS its
     // saved profile's name — the profile list is the only identity
     // store, so there is nothing else to sync here. (The old
@@ -684,7 +692,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     // saved profile IS the board's label now; the alias map and the
     // device-step prompt are both sunset, 2026-12-17.)
     if (state.selectedDevicelessName && device) {
-      const decision = planDeviceAssignment(state.profilesForTarget, device);
+      const decision = planDeviceAssignment(state.profilesForTarget, device, state.selectedDevicelessName);
       if (decision.kind === 'conflict') {
         setRekeyError(null);
         setRekeyConflict(decision.conflict);
@@ -956,6 +964,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             hasProfileForDevice={Boolean(store.profileName)}
             devicesScanning={store.panels.klipper.devicesScanning || store.panels.katapult.devicesScanning}
             devicesScanSettled={store.panels.klipper.devicesScanSettled && store.panels.katapult.devicesScanSettled}
+            devicesScanError={store.panels.klipper.devicesScanError || store.panels.katapult.devicesScanError}
             onDeviceChange={handleDeviceChange}
             onSelectDeviceless={handleSelectDeviceless}
             onDeleteProfile={handleDeleteProfile}

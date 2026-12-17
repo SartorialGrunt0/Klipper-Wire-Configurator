@@ -310,6 +310,7 @@ describe('device-scan settle flag — saved profiles wait for detection', () => 
 
   it('a fresh panel is UNSETTLED, so the Device step holds saved sections back', () => {
     expect(createEmptyWizardPanel('klipper').devicesScanSettled).toBe(false);
+    expect(createEmptyWizardPanel('klipper').devicesScanError).toBeNull();
     expect(useWizardStore.getState().panels.klipper.devicesScanSettled).toBe(false);
   });
 

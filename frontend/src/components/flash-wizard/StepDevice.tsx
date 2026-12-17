@@ -103,6 +103,7 @@ export default function StepDevice({
   hasProfileForDevice,
   devicesScanning,
   devicesScanSettled,
+  devicesScanError,
   onDeviceChange,
   onSelectDeviceless,
   onDeleteProfile,
@@ -122,6 +123,10 @@ export default function StepDevice({
    *  the scan is still chained behind loadState), which rendered the
    *  show → hide → show flash Cliff caught on the trident. */
   devicesScanSettled: boolean;
+  /** First settled device-scan failure across the targets (F7) — a
+   *  hung/failed scan surfaces HERE instead of silently holding the
+   *  saved sections or claiming "No devices detected yet." */
+  devicesScanError: string | null;
   onDeviceChange: (device: string, fromCard?: boolean) => void;
   onSelectDeviceless: (name: string) => void;
   /** Deletes a saved profile BY NAME — the device-less, detected-with-
@@ -133,16 +138,29 @@ export default function StepDevice({
   error?: string | null;
   engine: WizardEngine;
 }) {
-  // Candidates are hardware facts, not per-target fiction — merge both
-  // panels' lists (dedup happens on the normalized value below).
+  // Candidates follow the WIZARD's candidate law (F4): static/config
+  // candidates (uf2's 'first' keyword, config-driven serial paths) ∪
+  // dynamically scanned ones — the same merge StepSummary already uses.
+  // Cards-only-scan misclassified static-keyed profiles as "Device Not
+  // Detected" forever; and dropping statics from the DETECTED set would
+  // make such a profile invisible (no card, not-detected claim lied).
+  // Scan first for stable ordering; statics fill gaps; dedup on the
+  // normalized key folds CAN spellings.
   const candidates = useMemo(() => {
-    const merged = mergeDeviceCandidates(
+    const scanned = mergeDeviceCandidates(
       panels.klipper.scannedDeviceCandidates,
       panels.katapult.scannedDeviceCandidates,
     );
+    const withStatics = mergeDeviceCandidates(
+      scanned,
+      mergeDeviceCandidates(
+        panels.klipper.flashState?.flash_device_candidates || [],
+        panels.katapult.flashState?.flash_device_candidates || [],
+      ),
+    );
     const seen = new Set<string>();
     const unique: NativeFlashDeviceCandidate[] = [];
-    for (const candidate of merged) {
+    for (const candidate of withStatics) {
       const key = normalizeDeviceKey(candidate.value);
       if (!seen.has(key)) {
         seen.add(key);
@@ -256,8 +274,15 @@ export default function StepDevice({
           );
         })}
         {candidates.length === 0 && (
-          <p className="text-xs text-[var(--color-text-secondary)]">
-            {devicesScanning || !devicesScanSettled ? 'Scanning for devices…' : 'No devices detected yet.'}
+          <p className={`text-xs ${devicesScanError ? 'text-[var(--color-danger-text-faint)]' : 'text-[var(--color-text-secondary)]'}`}>
+            {devicesScanning || !devicesScanSettled
+              ? 'Scanning for devices…'
+              : devicesScanError || 'No devices detected yet.'}
+          </p>
+        )}
+        {candidates.length > 0 && !devicesScanning && devicesScanSettled && devicesScanError && (
+          <p className="text-xs text-[var(--color-danger-text-faint)]">
+            {devicesScanError} (the list above may be incomplete)
           </p>
         )}
       </div>

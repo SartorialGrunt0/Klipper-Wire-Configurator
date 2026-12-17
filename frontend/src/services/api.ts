@@ -740,7 +740,14 @@ export async function scanNativeFlashDevices(
     params.set('force_refresh', 'true');
   }
   const q = params.toString() ? `?${params.toString()}` : '';
-  return request(`/native/flash/${encodeURIComponent(target)}/scan-devices${q}`);
+  // F7: a device scan shells out to hardware probes (lsusb/ls -G/canbus),
+  // so a wedged tool could hang the fetch forever and silently wedge the
+  // Device step's scan-settled hold. Bounded client-side: the timeout
+  // turns a hang into a settled, VISIBLE error. 60 s is far above any
+  // healthy Pi-class scan (~seconds).
+  return request(`/native/flash/${encodeURIComponent(target)}/scan-devices${q}`, {
+    signal: AbortSignal.timeout(60000),
+  });
 }
 
 export async function previewNativeFlashConfig(

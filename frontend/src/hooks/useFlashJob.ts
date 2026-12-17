@@ -150,7 +150,7 @@ export function useFlashJob() {
   const scanDevices = useCallback(async (target: FlashTargetKey, forceRefresh = false) => {
     const store = useWizardStore.getState();
     const checkoutPath = store.panels[target].checkoutPath.trim() || undefined;
-    store.updatePanel(target, (panel) => ({ ...panel, devicesScanning: true }));
+    store.updatePanel(target, (panel) => ({ ...panel, devicesScanning: true, devicesScanError: null }));
     try {
       const result = await api.scanNativeFlashDevices(target, checkoutPath, forceRefresh);
       useWizardStore.getState().updatePanel(target, (panel) => ({
@@ -159,13 +159,24 @@ export function useFlashJob() {
         // SETTLED (success or error) is what the Device step waits on —
         // "scanning" alone has a blind window before this call starts.
         devicesScanSettled: true,
+        devicesScanError: null,
         scannedDeviceCandidates: result.candidates,
       }));
-    } catch {
+    } catch (error) {
+      // F7: a settled error must be VISIBLE. A hung scan is turned into
+      // a settled error by the client-side timeout on the api call, and
+      // every failure path lands here with a message the Device step
+      // renders — no silent wedge, no false "No devices detected yet."
+      const message = error instanceof DOMException && error.name === 'TimeoutError'
+        ? 'Device scan timed out — hit Refresh to try again.'
+        : error instanceof Error && error.message
+          ? `Device scan failed: ${error.message}`
+          : 'Device scan failed — hit Refresh to try again.';
       useWizardStore.getState().updatePanel(target, (panel) => ({
         ...panel,
         devicesScanning: false,
         devicesScanSettled: true,
+        devicesScanError: message,
       }));
     }
   }, []);

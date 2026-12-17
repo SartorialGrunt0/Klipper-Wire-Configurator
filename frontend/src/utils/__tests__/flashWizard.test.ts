@@ -222,6 +222,17 @@ describe('planDeviceAssignment — rekey / conflict / no-device (Cliff device-le
   it('finds the clash across CAN spellings (normalizeDeviceKey law)', () => {
     expect(planDeviceAssignment(profiles, 'AABBCCDDEEFF').kind).toBe('conflict');
   });
+
+  it('the profile being edited never clashes with itself (F5 stale list)', () => {
+    // A stale profile list can already carry the selected profile's
+    // server-side re-key. Without self-exclusion the conflict popup
+    // would name the user's OWN config and [Keep] would delete it —
+    // a clash with the edit target is a rekey confirmation.
+    const stale = [...profiles, makeProfile({ name: 'Own config', flash_device: '/dev/ttyACM0' })];
+    expect(planDeviceAssignment(stale, '/dev/ttyACM0', 'Own config')).toEqual({ kind: 'rekey' });
+    // Another profile's device STILL conflicts when editing a different one.
+    expect(planDeviceAssignment(profiles, 'can0:AABBCCDDEEFF', 'Bench config').kind).toBe('conflict');
+  });
 });
 
 describe('device label — the alias sunset (profile name IS the label)', () => {
@@ -284,7 +295,7 @@ describe('planProfileSave — the W2 save-path branch (device re-dedupe vs devic
       draftName: null,
       baseName: '/dev/ttyUSB0',
     });
-    expect(plan).toEqual({ mode: 'device', name: '/dev/ttyUSB0', overwrite: false, deleteName: null, blockedByDevice: null, clearsSelection: false });
+    expect(plan).toEqual({ mode: 'device', name: '/dev/ttyUSB0', overwrite: false, deleteName: null, blockedByDevice: null, blockedByName: null, clearsSelection: false });
   });
 
   it('device save re-matching its own profile → overwrite, nothing deleted', () => {
@@ -323,7 +334,7 @@ describe('planProfileSave — the W2 save-path branch (device re-dedupe vs devic
       draftName: 'bench',
       baseName: 'flash',
     });
-    expect(plan).toEqual({ mode: 'deviceless', name: 'bench', overwrite: true, deleteName: null, blockedByDevice: null, clearsSelection: false });
+    expect(plan).toEqual({ mode: 'deviceless', name: 'bench', overwrite: true, deleteName: null, blockedByDevice: null, blockedByName: null, clearsSelection: false });
   });
 
   it('device-less save NEVER dedupes — a same-name save overwrites, not " (2)"', () => {
@@ -443,6 +454,58 @@ describe('planProfileSave — the W2 save-path branch (device re-dedupe vs devic
     expect(plan.name).toBe('workbench');
     expect(plan.overwrite).toBe(false);
     expect(plan.deleteName).toBe('bench');
+  });
+
+  it("device-less RENAME onto another device-less profile's name → REFUSED (F3)", () => {
+    // The clobber the rename leg missed: renaming A onto B's name used
+    // to fall into overwrite-by-name — B's contents destroyed, then A
+    // deleted as the rename source. Refused like the device-keyed case;
+    // nothing writes, nothing deletes.
+    const plan = planProfileSave({
+      existing: [
+        makeProfile({ name: 'A', flash_device: '' }),
+        makeProfile({ name: 'B', flash_device: '' }),
+      ],
+      device: '',
+      selectedDevicelessName: 'A',
+      draftName: 'B',
+      baseName: 'flash',
+    });
+    expect(plan.blockedByName?.name).toBe('B');
+    expect(plan.overwrite).toBe(false);
+    expect(plan.deleteName).toBeNull();
+  });
+
+  it('device-less edit-in-place keeps overwrite-by-name (rename block is rename-only)', () => {
+    // Over-blocking guard: saving under the SELECTED name is the edit
+    // case the by-name law always allowed — no block, no delete.
+    const plan = planProfileSave({
+      existing: [makeProfile({ name: 'B', flash_device: '' })],
+      device: '',
+      selectedDevicelessName: 'B',
+      draftName: 'B',
+      baseName: 'flash',
+    });
+    expect(plan.blockedByName).toBeNull();
+    expect(plan.overwrite).toBe(true);
+    expect(plan.deleteName).toBeNull();
+  });
+
+  it('device-keyed owner still wins the block (blockedByDevice precedence)', () => {
+    // Name owned by a DEVICE-keyed profile: that refusal names the
+    // device; blockedByName stays empty (one error per save).
+    const plan = planProfileSave({
+      existing: [
+        makeProfile({ name: 'A', flash_device: '' }),
+        makeProfile({ name: 'B', flash_device: '/dev/ttyUSB0' }),
+      ],
+      device: '',
+      selectedDevicelessName: 'A',
+      draftName: 'B',
+      baseName: 'flash',
+    });
+    expect(plan.blockedByDevice?.name).toBe('B');
+    expect(plan.blockedByName).toBeNull();
   });
 });
 
