@@ -1,9 +1,11 @@
 /**
  * StepDevice — detected hardware as click-to-select cards + an
- * always-visible manual entry box (D1) + the alias prompt (D1b):
- * selecting a detected board with no stored alias opens a name input,
- * persisted via PUT /flash/device-aliases on Next. Labels render as
- * `alias — device`. Back from here closes the dialog.
+ * always-visible manual entry box (D1). Labels render as
+ * `alias — device`. NAMING A BOARD HAPPENS ON THE PARAMS STEP, not
+ * here: the alias prompt (D1b) was removed (Cliff, 2026-12-17) — the
+ * profile name the user sets on Params IS the board's name (the
+ * save-path unification law syncs it into the alias map), so the step
+ * carries no naming input of its own. Back from here closes the dialog.
  *
  * The candidate list is INLINE (2026-12-14, Cliff): a dropdown buried
  * the options behind a click, so every candidate renders as a card
@@ -30,16 +32,11 @@
  * so a refresh reflows nothing.
  * The candidate list itself never renders a loading state — a refresh
  * leaves the known cards fully lit.
- *
- * The prompt's typed value is the STORE's aliasDraft — never the
- * committed aliasStore (visibility keys on the committed alias; a
- * keystroke that committed would unmount the prompt mid-typing) and
- * never component state (a step remount would eat it).
  */
 import { useMemo, useState } from 'react';
 import type { FlashTargetKey, NativeFlashDeviceCandidate, NativeFlashProfileSummary } from '../../services/api';
 import { flashModeChip, mergeDeviceCandidates } from '../../utils/flashPanel';
-import { aliasForDevice, devicelessProfileLabel, devicelessProfiles, displayAliasForDevice, findProfileForDevice, formatDeviceLabel, normalizeDeviceKey, undetectedSavedProfiles } from '../../utils/flashWizard';
+import { devicelessProfileLabel, devicelessProfiles, displayAliasForDevice, findProfileForDevice, formatDeviceLabel, normalizeDeviceKey, undetectedSavedProfiles } from '../../utils/flashWizard';
 import { TrashIcon } from '../icons';
 import type { WizardEngine } from './wizardEngine';
 import type { WizardPanelState } from '../../stores/wizardStore';
@@ -101,7 +98,6 @@ function DeleteControls({
 export default function StepDevice({
   device,
   aliasStore,
-  aliasDraft,
   panels,
   profiles,
   selectedDevicelessName,
@@ -109,7 +105,6 @@ export default function StepDevice({
   devicesScanning,
   devicesScanSettled,
   onDeviceChange,
-  onAliasChange,
   onSelectDeviceless,
   onDeleteProfile,
   onScan,
@@ -117,7 +112,6 @@ export default function StepDevice({
 }: {
   device: string;
   aliasStore: Record<string, string>;
-  aliasDraft: string;
   panels: Record<FlashTargetKey, WizardPanelState>;
   profiles: NativeFlashProfileSummary[];
   selectedDevicelessName: string | null;
@@ -131,7 +125,6 @@ export default function StepDevice({
    *  show → hide → show flash Cliff caught on the trident. */
   devicesScanSettled: boolean;
   onDeviceChange: (device: string, fromCard?: boolean) => void;
-  onAliasChange: (alias: string) => void;
   onSelectDeviceless: (name: string) => void;
   /** Deletes a saved profile BY NAME — the device-less, detected-with-
    *  profile, and not-detected card lists all route here. */
@@ -188,8 +181,6 @@ export default function StepDevice({
   const deviceless = useMemo(() => devicelessProfiles(profiles), [profiles]);
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const selectedKey = trimmedDevice ? normalizeDeviceKey(trimmedDevice) : '';
-  const storedAlias = trimmedDevice ? aliasForDevice(aliasStore, device) : undefined;
-  const aliasAsked = trimmedDevice !== '' && !storedAlias;
 
   return (
     <div className="space-y-4">
@@ -376,23 +367,6 @@ export default function StepDevice({
         placeholder="/dev/ttyUSB0, can0:&lt;uuid&gt;, or a USB serial"
         className="w-full rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-3 py-2 text-xs font-mono text-[var(--color-text-primary)]"
       />
-
-      {aliasAsked && (
-        <div className="rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)]/60 p-3">
-          <label className="mb-1 block text-xs font-medium text-[var(--color-text-secondary)]">
-            Name this board <span className="font-mono text-[10px]">({trimmedDevice})</span> so you recognise it next time
-          </label>
-          <input
-            type="text"
-            value={aliasDraft}
-            onChange={(event) => onAliasChange(event.target.value)}
-            placeholder="e.g. toolhead MCU"
-            maxLength={80}
-            className="w-full rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-3 py-2 text-xs text-[var(--color-text-primary)]"
-          />
-          <p className="mt-1 text-[11px] text-[var(--color-text-secondary)]">Optional — saved with the device, used in every label.</p>
-        </div>
-      )}
 
       {trimmedDevice && hasProfileForDevice && (
         <p className="text-xs text-[var(--color-text-secondary)]">

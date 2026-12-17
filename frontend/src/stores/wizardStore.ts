@@ -189,15 +189,6 @@ interface WizardState {
    *  a detected-card pick drops it (last selection wins), manual device
    *  entry KEEPS it (re-key intent), target switch / resetWizard drop it. */
   selectedDevicelessName: string | null;
-  /** Name typed in the device step's alias prompt — the prompt's DRAFT,
-   *  never the committed aliasStore (the prompt's visibility keys on the
-   *  committed alias, so a keystroke that committed would unmount the
-   *  prompt mid-typing — the eager-mirror bug). A device change drops
-   *  it (the draft belongs to the board it was typed for); step
-   *  navigation and target switches PRESERVE it (aliases are
-   *  device-scoped, not per-target). The resolve-by-save commit
-   *  (rememberDeviceAlias + PUT + clear) lives in handleDeviceNext. */
-  aliasDraft: string;
   job: FlashJobRef | null;
   jobStatus: NativeFlashJobStatus | null;
   /** D6 log slice — see file header law. */
@@ -217,7 +208,6 @@ interface WizardState {
   setProfilesForTarget: (profiles: NativeFlashProfileSummary[]) => void;
   setProfileName: (name: string | null) => void;
   setProfileNameDraft: (name: string | null) => void;
-  setAliasDraft: (alias: string) => void;
   /** New job starts HERE: log slice clears first (retention law). */
   beginJob: (job: FlashJobRef) => void;
   writeTail: (tail: string[]) => void;
@@ -248,7 +238,6 @@ export const useWizardStore = create<WizardState>((set) => ({
   profileName: null,
   profileNameDraft: null,
   selectedDevicelessName: null,
-  aliasDraft: '',
   job: null,
   jobStatus: null,
   liveTail: null,
@@ -263,10 +252,9 @@ export const useWizardStore = create<WizardState>((set) => ({
     return {
       device,
       profileName,
-      // Both drafts belong to the context they were typed in: a device
-      // change drops them (alias-draft law).
+      // The draft belongs to the context it was typed in: a device
+      // change drops it (profileNameDraft law).
       profileNameDraft: null,
-      aliasDraft: '',
       // Unification (display): a matched profile's name adopts into
       // the alias map when the board has no alias of its own.
       aliasStore: adoptProfileAlias(state.aliasStore, device, profileName),
@@ -278,13 +266,12 @@ export const useWizardStore = create<WizardState>((set) => ({
     };
   }),
   selectDevicelessProfile: (name) => set({
-    // Keyed by NAME (its flash_device is empty): clear the device + both
-    // drafts and hold the profile name as the selection. The dialog loads
-    // the profile body separately (applyProfileToPanel).
+    // Keyed by NAME (its flash_device is empty): clear the device + the
+    // name draft and hold the profile name as the selection. The dialog
+    // loads the profile body separately (applyProfileToPanel).
     device: '',
     profileName: null,
     profileNameDraft: null,
-    aliasDraft: '',
     selectedDevicelessName: name,
   }),
   clearDevicelessSelection: () => set({ selectedDevicelessName: null }),
@@ -294,7 +281,6 @@ export const useWizardStore = create<WizardState>((set) => ({
       target,
       profileName,
       // Profiles are per-target — the old target's draft is meaningless.
-      // aliasDraft deliberately SURVIVES: aliases are device-scoped.
       profileNameDraft: null,
       // A device-less profile is per-target too — the selection dies here.
       selectedDevicelessName: null,
@@ -329,7 +315,6 @@ export const useWizardStore = create<WizardState>((set) => ({
   }),
   setProfileName: (profileName) => set({ profileName, profileNameDraft: null }),
   setProfileNameDraft: (profileNameDraft) => set({ profileNameDraft }),
-  setAliasDraft: (aliasDraft) => set({ aliasDraft }),
   beginJob: (job) => {
     // Retention law: the PREVIOUS job's output dies exactly here.
     set({ job, jobStatus: null, liveTail: null, finalLog: null });
@@ -349,7 +334,6 @@ export const useWizardStore = create<WizardState>((set) => ({
     profileName: null,
     profileNameDraft: null,
     selectedDevicelessName: null,
-    aliasDraft: '',
     panels: {
       klipper: createEmptyWizardPanel('klipper'),
       katapult: createEmptyWizardPanel('katapult'),

@@ -698,34 +698,19 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
   const handleDeviceNext = useCallback(async () => {
     const state = useWizardStore.getState();
     const device = state.device.trim();
-    // Re-key conflict (D3) is checked BEFORE the alias draft commits
-    // (B-6, round-2 review): [Cancel] must not leave an alias committed
-    // for the device the user just abandoned. Keep moves this config onto
-    // the device and deletes the old owner; Cancel aborts and leaves the
-    // config device-less.
+    // Re-key conflict (D3) is checked FIRST (B-6, round-2 review):
+    // [Cancel] must not leave any state committed for the device the
+    // user just abandoned. Keep moves this config onto the device and
+    // deletes the old owner; Cancel aborts and leaves the config
+    // device-less. (The device step's alias draft died with the prompt,
+    // 2026-12-17 — board naming is the Params profile name's job, and
+    // the save-path syncBoardAlias law carries it to the alias map.)
     if (state.selectedDevicelessName && device) {
       const decision = planDeviceAssignment(state.profilesForTarget, device);
       if (decision.kind === 'conflict') {
         setRekeyError(null);
         setRekeyConflict(decision.conflict);
         return;
-      }
-    }
-    const draft = state.aliasDraft.trim();
-    if (device && draft) {
-      // The draft lives in the store and typing NEVER touches the
-      // committed alias map — the prompt's visibility keys only on the
-      // stored alias, so it stays open while the name is typed (the
-      // eager-mirror bug committed the first keystroke and unmounted
-      // the prompt). A typed draft IS the intent to persist: commit,
-      // then clear (the resolve-by-save law).
-      state.rememberDeviceAlias(device, draft);
-      state.setAliasDraft('');
-      try {
-        await api.setNativeFlashDeviceAlias(device, draft);
-      } catch {
-        // The store keeps the alias for THIS session regardless — a lost
-        // PUT must not re-prompt the user mid-flow.
       }
     }
     const nextSkipped = steps[1]?.skipped;
@@ -974,7 +959,6 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
           <StepDevice
             device={store.device}
             aliasStore={store.aliasStore}
-            aliasDraft={store.aliasDraft}
             panels={store.panels}
             profiles={store.profilesForTarget}
             selectedDevicelessName={store.selectedDevicelessName}
@@ -982,7 +966,6 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             devicesScanning={store.panels.klipper.devicesScanning || store.panels.katapult.devicesScanning}
             devicesScanSettled={store.panels.klipper.devicesScanSettled && store.panels.katapult.devicesScanSettled}
             onDeviceChange={handleDeviceChange}
-            onAliasChange={(alias) => store.setAliasDraft(alias)}
             onSelectDeviceless={handleSelectDeviceless}
             onDeleteProfile={handleDeleteProfile}
             error={deviceError}
