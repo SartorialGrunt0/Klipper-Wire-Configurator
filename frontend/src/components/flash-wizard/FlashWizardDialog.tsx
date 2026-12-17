@@ -312,12 +312,35 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
         error: `A profile named "${plan.name}" already owns ${plan.blockedByDevice.flash_device.trim()} — pick a different name for this device-less config.`,
       };
     }
-    // F3: the rename leg — renaming this device-less config onto ANOTHER
-    // profile's name is refused (it used to clobber that profile and
-    // delete this one). Nothing was written or deleted.
+    // F3 (round-2 unified): the name is held by ANOTHER device-less
+    // profile — a rename onto it (or an unselected typed collision) used
+    // to clobber that profile and delete this one. Refused; nothing
+    // written or deleted.
     if (plan.blockedByName) {
       return {
-        error: `A profile named "${plan.name}" already exists — pick a different name to rename this config onto.`,
+        error: `A profile named "${plan.name}" already exists — pick a different name (or open "${plan.blockedByName.name}" from the Device step to edit it).`,
+      };
+    }
+    // Round-2 B-2: the SELECTED device-less row may have been saved onto
+    // a device in another tab (fresh row carries flash_device). A
+    // device-less save from this stale state would strip that binding
+    // and delete the re-keyed file — refuse; reopening the wizard shows
+    // the truth.
+    if (!device && state.selectedDevicelessName) {
+      const selectedRow = existing.find((profile) => profile.name === state.selectedDevicelessName);
+      if (selectedRow && selectedRow.flash_device.trim() !== '') {
+        return {
+          error: `"${selectedRow.name}" is now saved onto ${selectedRow.flash_device.trim()} — close and reopen the wizard before editing it.`,
+        };
+      }
+    }
+    // Round-2 A-6: the blank-until-named gate judged the STORE's cached
+    // list; this plan reads the fresh one. If the matched profile died in
+    // between, the name would fall through to the raw device string —
+    // refuse exactly like the gate instead of saving under it.
+    if (plan.mode === 'device' && plan.matchedName === null && !state.profileNameDraft) {
+      return {
+        error: 'The profile this board matched no longer exists — name this config in the Profile field.',
       };
     }
     // The alias sunset (Cliff, 2026-12-17): the board's label IS its
@@ -388,17 +411,42 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       return { name };
     } catch (error) {
       if (error instanceof api.ApiError && error.status === 409) {
-        // Name raced (another tab saved) — retry as an explicit overwrite;
-        // a device gets exactly ONE profile (D3 law).
+        // Name raced (another tab saved). Round-2 B-3: do NOT blind
+        // overwrite — that skips the rename leg's delete and can write
+        // over a profile the current laws would refuse to touch. Re-read
+        // and RE-PLAN; a blocked re-plan writes nothing.
         try {
+          const refreshed = await api.listNativeFlashProfiles(target);
+          const replan = planProfileSave({
+            existing: refreshed,
+            device,
+            selectedDevicelessName: state.selectedDevicelessName,
+            draftName: state.profileNameDraft,
+            baseName: (device || 'flash').trim(),
+          });
+          if (replan.blockedByDevice) {
+            return {
+              error: `A profile named "${replan.name}" already owns ${replan.blockedByDevice.flash_device.trim()} — pick a different name.`,
+            };
+          }
+          if (replan.blockedByName) {
+            return {
+              error: `A profile named "${replan.name}" already exists (saved in another tab) — pick a different name.`,
+            };
+          }
           await api.saveNativeFlashProfile(target, {
             name: payload.name,
             checkoutPath: payload.checkout_path || undefined,
             flashDevice: payload.flash_device || undefined,
             flashMethod: payload.flash_method || undefined,
             assignments: payload.assignments,
-            overwrite: true,
+            overwrite: replan.overwrite,
           });
+          // The re-plan's rename leg runs here too (the pre-race
+          // deleteName may no longer exist; the fresh one is authoritative).
+          if (replan.deleteName) {
+            await api.deleteNativeFlashProfile(target, replan.deleteName).catch(() => undefined);
+          }
           state.setProfileName(name);
           // A-2: the re-key succeeded on the retry path too — the
           // device-less selection is stale (same law as the main path).
@@ -959,6 +1007,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
           <StepDevice
             device={store.device}
             panels={store.panels}
+            activeTarget={store.target}
             profiles={store.profilesForTarget}
             selectedDevicelessName={store.selectedDevicelessName}
             hasProfileForDevice={Boolean(store.profileName)}

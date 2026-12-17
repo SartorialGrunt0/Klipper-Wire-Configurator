@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from parser.config_parser import parse_config
 from parser.config_writer import smart_export
@@ -50,7 +50,6 @@ from services.flash_targets import (
     get_flash_field_help,
     get_flash_target_artifact_path,
     get_flash_target_state,
-    normalize_flash_device_key,
     plan_build_flash_job,
     plan_flash_flash_job,
     preview_flash_target_config,

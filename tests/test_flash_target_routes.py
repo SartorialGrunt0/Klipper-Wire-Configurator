@@ -646,3 +646,12 @@ def test_active_job_route_is_not_swallowed_by_the_job_id_wildcard(monkeypatch):
 
     assert response.status_code == 200
     assert response.json() == {'job_id': 'live-1', 'kind': 'build', 'running': True}
+
+
+def test_device_alias_routes_are_deleted():
+    # Sunset law (Cliff, 2026-12-17): the saved profile IS the board's
+    # identity — the D1b device-alias routes were DELETED, not left
+    # dormant. Tombstone pin: a re-introduced alias route fails here
+    # (the old GET would have answered {'aliases': ...}).
+    paths = {getattr(route, 'path', '') for route in app.routes}
+    assert not [path for path in paths if 'device-aliases' in path]

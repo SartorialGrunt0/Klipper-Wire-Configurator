@@ -1,10 +1,12 @@
 /**
  * StepDevice — detected hardware as click-to-select cards + an
  * always-visible manual entry box (D1). Labels render as
- * `alias — device`. NAMING A BOARD HAPPENS ON THE PARAMS STEP, not
- * here: the alias prompt (D1b) was removed (Cliff, 2026-12-17) — the
- * profile name the user sets on Params IS the board's name (the
- * save-path unification law syncs it into the alias map), so the step
+ * `profile name — device` (the alias-sunset law, Cliff 2026-12-17:
+ * the saved profile IS the board identity — profileLabelForDevice reads
+ * the live profile list, so a deleted profile's name is gone with it).
+ * NAMING A BOARD HAPPENS ON THE PARAMS STEP, not here: the alias prompt
+ * (D1b) was removed, and the old per-device alias map was sunset with it
+ * — the profile name the user sets on Params is the only name. The step
  * carries no naming input of its own. Back from here closes the dialog.
  *
  * The candidate list is INLINE (2026-12-14, Cliff): a dropdown buried
@@ -98,6 +100,7 @@ function DeleteControls({
 export default function StepDevice({
   device,
   panels,
+  activeTarget,
   profiles,
   selectedDevicelessName,
   hasProfileForDevice,
@@ -136,28 +139,28 @@ export default function StepDevice({
   /** Device-step action error (select/delete) — renders HERE because
    *  paramsError is invisible on this step (B-2, round-2 review). */
   error?: string | null;
+  /** The wizard's active target (klipper | katapult) — static config
+   *  candidates are read from THAT target's state only, matching the
+   *  Review step's merge (round-2 B-5). */
+  activeTarget: FlashTargetKey;
   engine: WizardEngine;
 }) {
-  // Candidates follow the WIZARD's candidate law (F4): static/config
-  // candidates (uf2's 'first' keyword, config-driven serial paths) ∪
-  // dynamically scanned ones — the same merge StepSummary already uses.
-  // Cards-only-scan misclassified static-keyed profiles as "Device Not
-  // Detected" forever; and dropping statics from the DETECTED set would
-  // make such a profile invisible (no card, not-detected claim lied).
-  // Scan first for stable ordering; statics fill gaps; dedup on the
-  // normalized key folds CAN spellings.
+  // Candidates follow the WIZARD's candidate law (F4, unified round-2
+  // with the Review step): STATIC candidates of the ACTIVE target first,
+  // then dynamically scanned ones from BOTH targets (a scan result is
+  // real hardware regardless of which panel ran it). Statics are the
+  // wizard's config-driven keywords (uf2's 'first') — a profile keyed
+  // to one names DETECTED hardware, so cards-only-scan must never file
+  // it under "Device Not Detected", and dropping it from the DETECTED
+  // set would make the profile invisible. Dedup on the normalized key
+  // folds CAN spellings.
   const candidates = useMemo(() => {
+    const statics = panels[activeTarget].flashState?.flash_device_candidates || [];
     const scanned = mergeDeviceCandidates(
       panels.klipper.scannedDeviceCandidates,
       panels.katapult.scannedDeviceCandidates,
     );
-    const withStatics = mergeDeviceCandidates(
-      scanned,
-      mergeDeviceCandidates(
-        panels.klipper.flashState?.flash_device_candidates || [],
-        panels.katapult.flashState?.flash_device_candidates || [],
-      ),
-    );
+    const withStatics = mergeDeviceCandidates(statics, scanned);
     const seen = new Set<string>();
     const unique: NativeFlashDeviceCandidate[] = [];
     for (const candidate of withStatics) {
@@ -168,7 +171,7 @@ export default function StepDevice({
       }
     }
     return unique;
-  }, [panels]);
+  }, [panels, activeTarget]);
 
   const trimmedDevice = device.trim();
   // The SAVED-BUT-UNDETECTED class: profiles keyed to a device this scan

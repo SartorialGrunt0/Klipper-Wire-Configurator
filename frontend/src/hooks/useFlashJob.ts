@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import * as api from '../services/api';
 import type { FlashTargetKey, NativeFlashJobStatus } from '../services/api';
-import { builtArtifactName } from '../utils/flashWizard';
+import { builtArtifactName, scanErrorToMessage } from '../utils/flashWizard';
 import { useWizardStore } from '../stores/wizardStore';
 
 const JOB_POLL_MS = 1500;
@@ -143,7 +143,10 @@ export function useFlashJob() {
     }));
     if (kind === 'flash' && result?.success) {
       // USB enumeration changed after a flash — refresh candidates.
-      void scanDevices(target, true);
+      // Round-2 B-8: BOTH targets, like the manual Refresh — a stale
+      // devicesScanError on the other panel must not survive the flash.
+      void scanDevices('klipper', true);
+      void scanDevices('katapult', true);
     }
   }, []);
 
@@ -159,7 +162,11 @@ export function useFlashJob() {
         // SETTLED (success or error) is what the Device step waits on —
         // "scanning" alone has a blind window before this call starts.
         devicesScanSettled: true,
-        devicesScanError: null,
+        // Round-2 B-7: the route can settle 200-with-error (checkout
+        // unresolved) with an empty candidate list — that in-band error
+        // is a SETTLED FAILURE and must surface like a thrown one, not
+        // become a false "No devices detected yet."
+        devicesScanError: result.error ? scanErrorToMessage(result.error) : null,
         scannedDeviceCandidates: result.candidates,
       }));
     } catch (error) {
@@ -167,16 +174,11 @@ export function useFlashJob() {
       // a settled error by the client-side timeout on the api call, and
       // every failure path lands here with a message the Device step
       // renders — no silent wedge, no false "No devices detected yet."
-      const message = error instanceof DOMException && error.name === 'TimeoutError'
-        ? 'Device scan timed out — hit Refresh to try again.'
-        : error instanceof Error && error.message
-          ? `Device scan failed: ${error.message}`
-          : 'Device scan failed — hit Refresh to try again.';
       useWizardStore.getState().updatePanel(target, (panel) => ({
         ...panel,
         devicesScanning: false,
         devicesScanSettled: true,
-        devicesScanError: message,
+        devicesScanError: scanErrorToMessage(error),
       }));
     }
   }, []);

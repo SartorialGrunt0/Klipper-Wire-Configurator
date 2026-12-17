@@ -183,7 +183,29 @@ export function planDeviceAssignment(
  *  bare device string. */
 export function formatDeviceLabel(device: string, profileName?: string): string {
   const trimmed = profileName?.trim();
-  return trimmed ? `${trimmed} — ${device}` : device;
+  // The "X — X" skip law lives HERE so every label surface inherits it:
+  // a profile named WITH the raw device string adds no information —
+  // the device stands alone (round-2 A-2; cards already skipped via
+  // profileLabelForDevice, Params/Summary headers did not).
+  return trimmed && trimmed !== device.trim() ? `${trimmed} — ${device}` : device;
+}
+
+/** F7 (round-2 B-9): the ONE derivation of the visible device-scan error
+ *  string. Every failure path — a transport throw, the client-side
+ *  AbortSignal timeout surfacing as DOMException TimeoutError, or the
+ *  route's in-band 200-with-error (checkout unresolved etc.) — lands
+ *  here, so the Device step's message has a single source. */
+export function scanErrorToMessage(error: unknown): string {
+  if (error instanceof DOMException && error.name === 'TimeoutError') {
+    return 'Device scan timed out — hit Refresh to try again.';
+  }
+  if (error instanceof Error && error.message) {
+    return `Device scan failed: ${error.message}`;
+  }
+  if (typeof error === 'string' && error.trim()) {
+    return `Device scan failed: ${error.trim()}`;
+  }
+  return 'Device scan failed — hit Refresh to try again.';
 }
 
 /** BOARD LABEL LAW (Cliff, 2026-12-17 — the alias sunset): a board's
@@ -228,7 +250,7 @@ export function profileNameForDevice(existingNames: string[], baseName: string):
 
 /** Profile name for the wizard's silent auto-save when the params step
  *  exposes an EDITABLE name: a typed draft beats the matched profile's
- *  existing name, which beats the device/alias-derived base. The matched
+ *  existing name, which beats the device-derived base. The matched
  *  profile's own name is excluded from the dedupe set (editing without
  *  renaming must not bump a " (2)" suffix), while a draft colliding with
  *  ANY other profile dedupes instead of silently overwriting it — the
@@ -291,11 +313,16 @@ export function planProfileSave(params: {
   /** The device-keyed profile owning this name when the save is REFUSED
    *  (device-less branch only — A-1); null when the save proceeds. */
   blockedByDevice: NativeFlashProfileSummary | null;
-  /** The OTHER profile owning this name when a device-less RENAME is
-   *  refused (F3 — renaming A onto B's name used to clobber B's contents
-   *  and then delete A; the refuse-the-collision law, rename leg).
-   *  Nothing is written or deleted when set. */
+  /** The OTHER profile owning this name when a device-less save is
+   *  REFUSED (F3 + round-2 A-1: a rename OR an unselected typed name —
+   *  renaming A onto B used to clobber B's contents and then delete A).
+   *  Edit-in-place (name === selection) is the only device-less
+   *  overwrite the name law allows. Nothing is written or deleted when set. */
   blockedByName: NativeFlashProfileSummary | null;
+  /** Device branch: the profile matched by DEVICE (round-2 A-6) — the
+   *  caller detects the stale-list gate race when it's null yet the
+   *  save was gated. Null in the device-less branch. */
+  matchedName: string | null;
   /** True when the save RE-KEYS a device-less profile onto a device: the
    *  selection is stale afterwards and the caller must drop it (A-2). */
   clearsSelection: boolean;
@@ -304,34 +331,33 @@ export function planProfileSave(params: {
   const deviceless = !device.trim() || selectedDevicelessName !== null;
 
   if (deviceless) {
-    // Keyed by name: overwrite-on-same-name, never the device dedupe.
+    // Keyed by name, with ONE overwrite allowed: editing the selected
+    // profile in place. Round-2 review (A-1 + F3, unified): ANY other
+    // profile holding this name — device-keyed or device-less, reached
+    // by rename OR by an unselected typed name — makes this save a
+    // clobber, and a device-less clobber also deletes the source (the
+    // rename leg). Compare on TRIMMED values (B-4).
     const name = (draftName?.trim() || selectedDevicelessName || baseName).trim() || 'flash';
-    // A-1 (round-2 review): the name may be OWNED by a device-keyed
-    // profile — that is not this branch to overwrite. Refuse rather than
-    // blank the board's flash_device (D3); a refused save deletes nothing.
-    const blockedByDevice =
-      existing.find((profile) => profile.name === name && profile.flash_device.trim() !== '') || null;
-    if (blockedByDevice) {
-      return { mode: 'deviceless', name, overwrite: false, deleteName: null, blockedByDevice, blockedByName: null, clearsSelection: false };
+    const selected = selectedDevicelessName?.trim() || null;
+    const owner =
+      existing.find((profile) => profile.name === name && profile.name !== selected) || null;
+    // A-1 leg: the name is held by a DEVICE-keyed profile — writing
+    // here would blank that board's flash_device (D3). Refuse; delete
+    // nothing. Self-exclusion is what keeps a stale re-keyed row from
+    // blocking its own edit-in-place save (round-2 F5 note).
+    if (owner && owner.flash_device.trim() !== '') {
+      return { mode: 'deviceless', name, overwrite: false, deleteName: null, blockedByDevice: owner, blockedByName: null, matchedName: null, clearsSelection: false };
     }
-    // F3: the rename leg of the same refuse-the-collision law. Renaming
-    // A onto the name of ANOTHER device-less profile B used to fall into
-    // the overwrite-by-name path — clobbering B's contents and then
-    // deleting A, silently. An edit-in-place (name === selection) keeps
-    // the overwrite-by-name law; a rename onto a taken name is REFUSED.
-    const renamed = selectedDevicelessName !== null && name !== selectedDevicelessName.trim();
-    const blockedByName = renamed
-      ? existing.find((profile) => profile.name === name && profile.name !== selectedDevicelessName) || null
-      : null;
-    if (blockedByName) {
-      return { mode: 'deviceless', name, overwrite: false, deleteName: null, blockedByDevice: null, blockedByName, clearsSelection: false };
+    // F3 leg: held by another DEVICE-LESS profile — overwrite would
+    // destroy it and the rename would then delete this one. Refuse.
+    if (owner) {
+      return { mode: 'deviceless', name, overwrite: false, deleteName: null, blockedByDevice: null, blockedByName: owner, matchedName: null, clearsSelection: false };
     }
     const overwrite = existing.some((profile) => profile.name === name);
-    const deleteName =
-      selectedDevicelessName && name !== selectedDevicelessName ? selectedDevicelessName : null;
+    const deleteName = selected && name !== selected ? selected : null;
     // A-2: a typed device means this save RE-KEYS — the profile stops
     // being device-less, so the selection must be dropped afterwards.
-    return { mode: 'deviceless', name, overwrite, deleteName, blockedByDevice: null, blockedByName: null, clearsSelection: Boolean(device.trim()) };
+    return { mode: 'deviceless', name, overwrite, deleteName, blockedByDevice: null, blockedByName: null, matchedName: null, clearsSelection: Boolean(device.trim()) };
   }
 
   // Device branch: the existing law, verbatim.
@@ -344,7 +370,7 @@ export function planProfileSave(params: {
   });
   const overwrite = Boolean(matched);
   const deleteName = matched && matched.name !== name ? matched.name : null;
-  return { mode: 'device', name, overwrite, deleteName, blockedByDevice: null, blockedByName: null, clearsSelection: false };
+  return { mode: 'device', name, overwrite, deleteName, blockedByDevice: null, blockedByName: null, matchedName: matched?.name ?? null, clearsSelection: false };
 }
 
 export type StepRowState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'skipped' | 'attention';

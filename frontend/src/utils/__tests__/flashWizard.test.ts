@@ -22,6 +22,7 @@ import {
   profileLabelForDevice,
   profileNameForDevice,
   resolveProfileSaveName,
+  scanErrorToMessage,
   stepRowsFromStatus,
   undetectedSavedProfiles,
 } from '@/utils/flashWizard';
@@ -273,6 +274,36 @@ describe('device label — the alias sunset (profile name IS the label)', () => 
 
   it('skips a profile name equal to the device string (no "X — X")', () => {
     expect(profileLabelForDevice(profiles, '/dev/ttyUSB9')).toBeUndefined();
+    // The skip law is in formatDeviceLabel itself, so surfaces that
+    // resolve the name OUTSIDE profileLabelForDevice (Params/Summary
+    // headers via store.profileName) inherit it (round-2 A-2).
+    expect(formatDeviceLabel('/dev/ttyUSB9', '/dev/ttyUSB9')).toBe('/dev/ttyUSB9');
+    expect(formatDeviceLabel('/dev/ttyUSB9', ' /dev/ttyUSB9 ')).toBe('/dev/ttyUSB9');
+  });
+});
+
+describe('scanErrorToMessage — one visible message for every scan failure (F7/B-9)', () => {
+  it('maps the client-side timeout (AbortSignal DOMException)', () => {
+    expect(scanErrorToMessage(new DOMException('timeout', 'TimeoutError')))
+      .toBe('Device scan timed out — hit Refresh to try again.');
+  });
+
+  it('carries a thrown Error message', () => {
+    expect(scanErrorToMessage(new Error('Network request failed')))
+      .toBe('Device scan failed: Network request failed');
+  });
+
+  it("carries the route's in-band error STRING (200-with-error)", () => {
+    // B-7: the scan route answers 200 {candidates: [], error: text} when
+    // the checkout cannot resolve — that text IS the visible error.
+    expect(scanErrorToMessage('Flash checkout path could not be resolved.'))
+      .toBe('Device scan failed: Flash checkout path could not be resolved.');
+  });
+
+  it('blank unknowns degrade to the retry prompt', () => {
+    expect(scanErrorToMessage(undefined)).toBe('Device scan failed — hit Refresh to try again.');
+    expect(scanErrorToMessage(new Error(''))).toBe('Device scan failed — hit Refresh to try again.');
+    expect(scanErrorToMessage('   ')).toBe('Device scan failed — hit Refresh to try again.');
   });
 });
 
@@ -295,7 +326,7 @@ describe('planProfileSave — the W2 save-path branch (device re-dedupe vs devic
       draftName: null,
       baseName: '/dev/ttyUSB0',
     });
-    expect(plan).toEqual({ mode: 'device', name: '/dev/ttyUSB0', overwrite: false, deleteName: null, blockedByDevice: null, blockedByName: null, clearsSelection: false });
+    expect(plan).toEqual({ mode: 'device', name: '/dev/ttyUSB0', overwrite: false, deleteName: null, blockedByDevice: null, blockedByName: null, matchedName: null, clearsSelection: false });
   });
 
   it('device save re-matching its own profile → overwrite, nothing deleted', () => {
@@ -324,9 +355,17 @@ describe('planProfileSave — the W2 save-path branch (device re-dedupe vs devic
     expect(plan.name).toBe('new');
     expect(plan.overwrite).toBe(true);
     expect(plan.deleteName).toBe('old');
+    // A-6 surface: the caller sees WHICH profile the device matched (the
+    // stale-list gate race is detectable: matchedName null + no draft).
+    expect(plan.matchedName).toBe('old');
   });
 
-  it('device-less save (no device) → keyed by the typed draft, overwrite BY NAME', () => {
+  it('device-less save with NO selection onto a TAKEN name → refused (round-2 A-1)', () => {
+    // The old overwrite-by-name leg double-failed here: typing an
+    // existing device-less profile's name without selecting it silently
+    // replaced that profile's CONTENTS with this wizard state. The
+    // unified law: a device-less save may overwrite ONLY the selected
+    // profile edited in place — any other holder of the name blocks.
     const plan = planProfileSave({
       existing: [makeProfile({ name: 'bench', flash_device: '' })],
       device: '',
@@ -334,7 +373,31 @@ describe('planProfileSave — the W2 save-path branch (device re-dedupe vs devic
       draftName: 'bench',
       baseName: 'flash',
     });
-    expect(plan).toEqual({ mode: 'deviceless', name: 'bench', overwrite: true, deleteName: null, blockedByDevice: null, blockedByName: null, clearsSelection: false });
+    expect(plan).toEqual({ mode: 'deviceless', name: 'bench', overwrite: false, deleteName: null, blockedByDevice: null, blockedByName: makeProfile({ name: 'bench', flash_device: '' }), matchedName: null, clearsSelection: false });
+  });
+
+  it('device-less save with NO selection onto a FREE name → plain create', () => {
+    const plan = planProfileSave({
+      existing: [makeProfile({ name: 'bench', flash_device: '' })],
+      device: '',
+      selectedDevicelessName: null,
+      draftName: 'workbench',
+      baseName: 'flash',
+    });
+    expect(plan).toEqual({ mode: 'deviceless', name: 'workbench', overwrite: false, deleteName: null, blockedByDevice: null, blockedByName: null, matchedName: null, clearsSelection: false });
+  });
+
+  it('the block compares TRIMMED (draft "B " editing "B" is an edit, not a rename)', () => {
+    const plan = planProfileSave({
+      existing: [makeProfile({ name: 'bench', flash_device: '' })],
+      device: '',
+      selectedDevicelessName: 'bench',
+      draftName: 'bench  ',
+      baseName: 'flash',
+    });
+    expect(plan.blockedByName).toBeNull();
+    expect(plan.overwrite).toBe(true);
+    expect(plan.deleteName).toBeNull(); // name unchanged → nothing to delete
   });
 
   it('device-less save NEVER dedupes — a same-name save overwrites, not " (2)"', () => {
