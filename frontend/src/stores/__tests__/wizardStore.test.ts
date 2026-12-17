@@ -371,3 +371,29 @@ describe('clear-profile law (the params trash button)', () => {
     expect(useWizardStore.getState().profileNameDraft).toBe('');
   });
 });
+
+describe('device-scan settle flag — saved profiles wait for detection', () => {
+  beforeEach(() => {
+    useWizardStore.getState().resetWizard();
+  });
+
+  it('a fresh panel is UNSETTLED, so the Device step holds saved sections back', () => {
+    expect(createEmptyWizardPanel('klipper').devicesScanSettled).toBe(false);
+    expect(useWizardStore.getState().panels.klipper.devicesScanSettled).toBe(false);
+  });
+
+  it('settling latches per panel; a refresh keeps it; resetWizard re-arms it', () => {
+    useWizardStore.getState().updatePanel('klipper', (panel) => ({ ...panel, devicesScanSettled: true }));
+    useWizardStore.getState().updatePanel('katapult', (panel) => ({ ...panel, devicesScanSettled: true }));
+    // A manual refresh looks like this in the store: scanning flips back
+    // ON, the settled flag STAYS (useFlashJob only writes it true) — the
+    // saved sections never hide again mid-session.
+    useWizardStore.getState().updatePanel('klipper', (panel) => ({ ...panel, devicesScanning: true }));
+    expect(useWizardStore.getState().panels.klipper.devicesScanSettled).toBe(true);
+    // Re-opening the wizard rebuilds both panels empty: the hold is
+    // re-armed for the new session's scans.
+    useWizardStore.getState().resetWizard();
+    expect(useWizardStore.getState().panels.klipper.devicesScanSettled).toBe(false);
+    expect(useWizardStore.getState().panels.katapult.devicesScanSettled).toBe(false);
+  });
+});

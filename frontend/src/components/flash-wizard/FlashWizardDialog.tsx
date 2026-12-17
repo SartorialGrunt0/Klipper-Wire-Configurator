@@ -980,6 +980,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             selectedDevicelessName={store.selectedDevicelessName}
             hasProfileForDevice={Boolean(store.profileName)}
             devicesScanning={store.panels.klipper.devicesScanning || store.panels.katapult.devicesScanning}
+            devicesScanSettled={store.panels.klipper.devicesScanSettled && store.panels.katapult.devicesScanSettled}
             onDeviceChange={handleDeviceChange}
             onAliasChange={(alias) => store.setAliasDraft(alias)}
             onSelectDeviceless={handleSelectDeviceless}

@@ -21,13 +21,13 @@
  * (the name-keyed device-less class). Every card that owns a profile —
  * detected or not — carries the shared TrashIcon delete.
  *
- * Profiles WAIT for first detection (Cliff): while the FIRST scan is in
- * flight (scanning AND no candidates yet) both saved-profile sections
- * hold back — with an empty candidate set every device-keyed profile
- * would classify as "not detected" and then MOVE when the scan lands.
- * Once the scan settles (success OR error) the sections render against
- * the real result; a rescan keeps the previous candidates (useFlashJob
- * replaces them only on success), so the lists never reflow mid-refresh.
+ * Profiles WAIT for detection to SETTLE (Cliff): the saved-profile
+ * sections hold back until every target's device scan has settled
+ * (success OR error) this session — until then the candidate set may be
+ * empty for reasons other than "nothing attached", and profiles would
+ * mis-classify and then MOVE. The previous scan never unsets the flag
+ * and useFlashJob keeps its candidate list until the new one arrives,
+ * so a refresh reflows nothing.
  * The candidate list itself never renders a loading state — a refresh
  * leaves the known cards fully lit.
  *
@@ -107,6 +107,7 @@ export default function StepDevice({
   selectedDevicelessName,
   hasProfileForDevice,
   devicesScanning,
+  devicesScanSettled,
   onDeviceChange,
   onAliasChange,
   onSelectDeviceless,
@@ -122,6 +123,13 @@ export default function StepDevice({
   selectedDevicelessName: string | null;
   hasProfileForDevice: boolean;
   devicesScanning: boolean;
+  /** True once EVERY target's device scan has settled (success OR
+   *  error) against this dialog session's post-reset state. The
+   *  saved-profile sections wait on THIS, not on devicesScanning:
+   *  scanning has a blind window BEFORE it starts (profiles load while
+   *  the scan is still chained behind loadState), which rendered the
+   *  show → hide → show flash Cliff caught on the trident. */
+  devicesScanSettled: boolean;
   onDeviceChange: (device: string, fromCard?: boolean) => void;
   onAliasChange: (alias: string) => void;
   onSelectDeviceless: (name: string) => void;
@@ -162,15 +170,17 @@ export default function StepDevice({
     [candidates],
   );
   const savedUndetected = useMemo(() => undetectedSavedProfiles(profiles, detectedKeys), [profiles, detectedKeys]);
-  // Profiles WAIT for first detection (Cliff): while the first scan is in
-  // flight the candidate set is still empty, so EVERY device-keyed
-  // profile would land under "Device Not Detected" and then move when the
-  // scan lands. Hold both saved sections back until the scan settles
-  // (success or error both settle it — profiles must never hide behind a
-  // failed scan). A refresh WITH candidates already on screen never
-  // triggers the hold — useFlashJob keeps the old list until the new one
-  // arrives, so there is nothing left to re-classify mid-refresh.
-  const profilesAwaitScan = devicesScanning && candidates.length === 0;
+  // Profiles WAIT for first detection to SETTLE (Cliff, trident dogfood
+  // round 2): while any target's scan has not settled this session, both
+  // saved sections hold back — with no candidates yet every device-keyed
+  // profile would classify "not detected" and then MOVE when the scan
+  // lands, and keying on devicesScanning alone still flashes (profiles
+  // arrive during loadState, BEFORE the chained scan starts — the
+  // appear/disappear/reappear Cliff caught). Success AND error settle
+  // (useFlashJob sets the flag in both paths), so profiles never hide
+  // behind a failed scan; a refresh never unsettles it, and it keeps the
+  // previous candidates until the new list arrives, so nothing reflows.
+  const profilesAwaitScan = !devicesScanSettled;
   // Device-less profiles (Cliff): saved configs whose flash_device is
   // empty — keyed by NAME. They render under "Saved Profiles — No Device
   // Assigned" as their own card list below the detected hardware, each
@@ -258,7 +268,7 @@ export default function StepDevice({
         })}
         {candidates.length === 0 && (
           <p className="text-xs text-[var(--color-text-secondary)]">
-            {devicesScanning ? 'Scanning for devices…' : 'No devices detected yet.'}
+            {devicesScanning || !devicesScanSettled ? 'Scanning for devices…' : 'No devices detected yet.'}
           </p>
         )}
       </div>

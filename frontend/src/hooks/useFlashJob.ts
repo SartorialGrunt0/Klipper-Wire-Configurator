@@ -156,10 +156,17 @@ export function useFlashJob() {
       useWizardStore.getState().updatePanel(target, (panel) => ({
         ...panel,
         devicesScanning: false,
+        // SETTLED (success or error) is what the Device step waits on —
+        // "scanning" alone has a blind window before this call starts.
+        devicesScanSettled: true,
         scannedDeviceCandidates: result.candidates,
       }));
     } catch {
-      useWizardStore.getState().updatePanel(target, (panel) => ({ ...panel, devicesScanning: false }));
+      useWizardStore.getState().updatePanel(target, (panel) => ({
+        ...panel,
+        devicesScanning: false,
+        devicesScanSettled: true,
+      }));
     }
   }, []);
 

@@ -62,6 +62,13 @@ export interface WizardPanelState {
   liveLog: string | null;
   scannedDeviceCandidates: import('../services/api').NativeFlashDeviceCandidate[];
   devicesScanning: boolean;
+  /** Has a device scan SETTLED (success OR error) against this panel's
+   *  fresh post-reset state? The Device step holds the saved-profile
+   *  sections back until every target reports settled — "scanning"
+   *  alone misses the window where profiles are already loaded but the
+   *  scan (chained behind loadState) has not STARTED yet. Lives in the
+   *  panel so resetWizard/createEmptyWizardPanel clear it for free. */
+  devicesScanSettled: boolean;
 }
 
 export function createEmptyWizardPanel(target: FlashTargetKey): WizardPanelState {
@@ -85,6 +92,7 @@ export function createEmptyWizardPanel(target: FlashTargetKey): WizardPanelState
     liveLog: null,
     scannedDeviceCandidates: [],
     devicesScanning: false,
+    devicesScanSettled: false,
   };
 }
 
