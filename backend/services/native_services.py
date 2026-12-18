@@ -1149,3 +1149,97 @@ def query_klipper_status() -> dict:
     payload.update(_query_moonraker_print_status())
 
     return payload
+
+
+# ── Firmware-status signals (flash wizard version check) ─────────
+
+
+def _checkout_git_version(checkout_path: str) -> str:
+    """``git describe`` of a checkout — the SAME command klippy's own build
+    uses (scripts/buildcommands.py), so the fallback string is shaped
+    identically to a reported version. Failure yields '' (unknown), never a
+    guessed version."""
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(checkout_path), "describe", "--always", "--tags", "--long", "--dirty"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return ""
+    if completed.returncode != 0:
+        return ""
+    return (completed.stdout or "").strip()
+
+
+def collect_klipper_firmware_signals(checkout_path: str | None = None) -> dict[str, Any]:
+    """Snapshot the version-relevant klippy state for firmware correlation.
+
+    Three UDS reads, each degrading independently so one stale klipper
+    never 500s the wizard:
+    - ``info`` — state, state_message, and the RUNNING host's
+      ``software_version`` (webhooks.py _handle_info_request). This, not
+      ``git describe``, is authoritative: it is the string the protocol
+      error itself cites ("Your Klipper version is:").
+    - ``objects/list`` — which ``mcu``/``mcu <name>`` objects actually exist
+      (never query blindly: an unknown object fails the whole query).
+    - one ``objects/query`` for those objects + ``configfile`` — per-board
+      ``mcu_version`` (mcu.py _get_status_info) and ``warnings``
+      (configfile.py status_warnings: the deprecated_mcu_code entries).
+
+    ``checkout_path`` is only the git fallback for when info reports no
+    version; the caller resolves it on the READ path (persist=False).
+    """
+    state = ""
+    state_message = ""
+    host_version = ""
+    mcu_versions: dict[str, str] = {}
+    warnings: list[Any] = []
+
+    try:
+        info = _send_klipper_request("info").get("result", {}) or {}
+        state = str(info.get("state") or "")
+        state_message = str(info.get("state_message") or "")
+        host_version = str(info.get("software_version") or "")
+    except (FileNotFoundError, RuntimeError, TimeoutError, ValueError):
+        pass
+
+    mcu_object_names: list[str] = []
+    try:
+        listed = _send_klipper_request("objects/list").get("result", {}) or {}
+        for name in listed.get("objects", []) or []:
+            name = str(name or "")
+            if name == "mcu" or name.startswith("mcu "):
+                mcu_object_names.append(name)
+    except (FileNotFoundError, RuntimeError, TimeoutError, ValueError):
+        pass
+
+    query_objects: dict[str, Any] = {name: None for name in mcu_object_names}
+    query_objects["configfile"] = None
+    try:
+        status = (_send_klipper_request("objects/query", {"objects": query_objects})
+                  .get("result", {}).get("status", {}) or {})
+        for name in mcu_object_names:
+            obj = status.get(name)
+            if isinstance(obj, dict):
+                version = str(obj.get("mcu_version") or "")
+                if version:
+                    mcu_versions[name] = version
+        configfile_status = status.get("configfile")
+        if isinstance(configfile_status, dict):
+            warnings = list(configfile_status.get("warnings") or [])
+    except (FileNotFoundError, RuntimeError, TimeoutError, ValueError):
+        pass
+
+    if not host_version and checkout_path:
+        host_version = _checkout_git_version(checkout_path)
+
+    return {
+        "state": state,
+        "state_message": state_message,
+        "host_version": host_version,
+        "mcu_versions": mcu_versions,
+        "warnings": warnings,
+    }
