@@ -24,6 +24,7 @@ import {
   PreviewEpoch,
   resolveMethodDefaultDevice,
 } from '../../utils/flashPanel';
+import { firmwareCandidateValues } from '../../utils/flashFirmware';
 import {
   buildWizardProfilePayload,
   findProfileForDevice,
@@ -813,6 +814,32 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     setStep(2);
   }, [applyProfileToPanel, setStep]);
 
+  // ── firmware-version wiring (plan Task 3.3) ──────────────────────────
+  const scanSettledAll = store.panels.klipper.devicesScanSettled && store.panels.katapult.devicesScanSettled;
+  useEffect(() => {
+    // Fetch AFTER the mount scans settle — the route runs no scan of
+    // its own (CLEAR_NODE_ID law), so the candidates ride as params.
+    if (!scanSettledAll) {
+      return;
+    }
+    const state = useWizardStore.getState();
+    void state.fetchFirmwareStatus(state.target, firmwareCandidateValues(state.panels));
+  }, [scanSettledAll, store.target]);
+
+  const handleFirmwareRefresh = useCallback(() => {
+    const state = useWizardStore.getState();
+    void state.fetchFirmwareStatus(state.target, firmwareCandidateValues(state.panels));
+  }, []);
+
+  const handleFirmwareUpdate = useCallback(async (boardDevice: string) => {
+    // Task 4.1: NEVER a bare setStep(Review) — that would PUT the
+    // previous board's assignments. Select the card exactly like a
+    // card pick (fromCard law) and ride the existing handleTargetNext
+    // branch: profile applies → Review, no match → Params.
+    useWizardStore.getState().setDevice(boardDevice, { fromCard: true });
+    await handleTargetNext();
+  }, [handleTargetNext]);
+
   const handleParamsNext = useCallback(async () => {
     setParamsError(null);
     // Every Next re-arms the name alert from scratch: it means "the
@@ -1017,6 +1044,8 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             onDeviceChange={handleDeviceChange}
             onSelectDeviceless={handleSelectDeviceless}
             onDeleteProfile={handleDeleteProfile}
+            firmwareStatus={store.firmwareStatus[store.target]}
+            onFirmwareUpdate={(board) => void handleFirmwareUpdate(board)}
             error={deviceError}
             onScan={() => {
               TARGETS.forEach((target) => void job.scanDevices(target, true));
@@ -1074,6 +1103,8 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             onStart={(kind) => void handleStart(kind)}
             busy={startBusy || anyPanelBusy}
             startError={startError}
+            firmwareStatus={store.firmwareStatus[store.target]}
+            onRefreshFirmware={handleFirmwareRefresh}
             engine={engine}
           />
         );

@@ -11,13 +11,15 @@ import { describe, expect, it, vi, afterEach } from 'vitest';
 
 import {
   boardStatusChip,
+  findBoardRow,
+  firmwareCandidateValues,
   deviceNeedsAttention,
   deviceVersionLabel,
   getFlashButtonClass,
   pollKlipperAfterFlash,
   syncAffordanceLabel,
 } from '../flashFirmware';
-import type { FirmwareBoardRow } from '../../services/api';
+import type { FirmwareBoardRow, FirmwareStatusPayload } from '../../services/api';
 
 const row = (over: Partial<FirmwareBoardRow> = {}): FirmwareBoardRow => ({
   device: '/dev/ttyACM0',
@@ -136,5 +138,42 @@ describe('pollKlipperAfterFlash — 1 s x 20, early-exit on error, exhausted ≠
     }, 30);
     expect(outcome).toBe('exhausted');
     expect(calls).toBe(20);
+  });
+});
+
+
+describe('findBoardRow / firmwareCandidateValues — the join + the payload contract', () => {
+  const payload = (boards: FirmwareBoardRow[]): FirmwareStatusPayload => ({
+    host_version: '29d4ec2',
+    severity: 'yellow',
+    error: null,
+    culprit: [],
+    boards,
+    target: 'klipper',
+    config_error: null,
+  });
+
+  it('joins a card to its row through the CAN key mirror (can0:<uuid> ≡ <uuid>)', () => {
+    const boards = [row({ device: 'can0:4d426c524230' })];
+    expect(findBoardRow(payload(boards), '4D426C524230')).not.toBeNull();
+    expect(findBoardRow(payload(boards), 'can1:4d426c524230')).toBeNull();
+    expect(findBoardRow(payload(boards), '/dev/ttyUSB7')).toBeNull();
+    expect(findBoardRow(null, '/dev/ttyACM0')).toBeNull();
+  });
+
+  it('sends only DEDUPED SCANNED device values — static keywords would forge unknown rows', () => {
+    const panels = {
+      klipper: {
+        scannedDeviceCandidates: [
+          { value: '/dev/ttyACM0', label: 'ttyACM0' },
+          { value: 'can0:aabbccddeeff', label: 'CAN' },
+        ],
+      },
+      katapult: {
+        // Duplicate spelling of the CAN board — must fold to one value.
+        scannedDeviceCandidates: [{ value: 'AABBCCDDEEFF', label: 'CAN bare' }],
+      },
+    } as unknown as Parameters<typeof firmwareCandidateValues>[0];
+    expect(firmwareCandidateValues(panels)).toEqual(['/dev/ttyACM0', 'can0:aabbccddeeff']);
   });
 });

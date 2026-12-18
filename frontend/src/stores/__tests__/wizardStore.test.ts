@@ -108,7 +108,7 @@ describe('wizardStore laws', () => {
     after.setStep(2);
     expect(useWizardStore.getState().finalLog).toBe('FULL LOG');
     // A new job start DOES clear it (both halves).
-    useWizardStore.getState().beginJob({ jobId: 'j2', kind: 'flash', target: 'klipper' });
+    useWizardStore.getState().beginJob({ jobId: 'j2', kind: 'flash', target: 'klipper', origin: 'started' });
     expect(useWizardStore.getState().finalLog).toBeNull();
     expect(useWizardStore.getState().liveTail).toBeNull();
   });
@@ -398,7 +398,7 @@ describe('firmware-status slice — refresh law pins', () => {
     useWizardStore.setState((state) => ({
       firmwareStatus: { ...state.firmwareStatus, klipper: { payload: FIRMWARE_PAYLOAD, loading: false, error: null, stale: false } },
     }));
-    useWizardStore.getState().beginJob({ jobId: 'job-1', kind: 'flash', target: 'klipper' });
+    useWizardStore.getState().beginJob({ jobId: 'job-1', kind: 'flash', target: 'klipper', origin: 'started' });
     expect(useWizardStore.getState().firmwareStatus.klipper).toEqual(emptyFirmware());
   });
 

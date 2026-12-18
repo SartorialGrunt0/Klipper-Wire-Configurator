@@ -15,6 +15,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import * as api from '../services/api';
 import type { FlashTargetKey, NativeFlashJobStatus } from '../services/api';
 import { builtArtifactName, scanErrorToMessage } from '../utils/flashWizard';
+import { firmwareCandidateValues, pollKlipperAfterFlash } from '../utils/flashFirmware';
 import { useWizardStore } from '../stores/wizardStore';
 
 const JOB_POLL_MS = 1500;
@@ -147,6 +148,10 @@ export function useFlashJob() {
       // devicesScanError on the other panel must not survive the flash.
       void scanDevices('klipper', true);
       void scanDevices('katapult', true);
+      // Refresh law: the version verdicts are about to be WRONG (the
+      // board just changed firmware, klippy is restarting) — refetch
+      // once klippy is back, never show pre-flash verdicts as current.
+      void refreshFirmwareAfterFlash(target);
     }
   }, []);
 
@@ -183,9 +188,9 @@ export function useFlashJob() {
     }
   }, []);
 
-  const adopt = useCallback((job: { job_id: string; kind: 'build' | 'flash' }, target: FlashTargetKey) => {
+  const adopt = useCallback((job: { job_id: string; kind: 'build' | 'flash' }, target: FlashTargetKey, origin: 'started' | 'adopted') => {
     const store = useWizardStore.getState();
-    store.beginJob({ jobId: job.job_id, kind: job.kind, target });
+    store.beginJob({ jobId: job.job_id, kind: job.kind, target, origin });
     store.updatePanel(target, (panel) => ({
       ...panel,
       status: job.kind === 'build' ? 'building' : 'flashing',
@@ -201,7 +206,9 @@ export function useFlashJob() {
     try {
       const active = await api.getActiveNativeFlashJob(resolved);
       if ('running' in active && active.running) {
-        adopt({ job_id: active.job_id, kind: active.kind }, resolved);
+        // Reattach never started this job — job-identity law: origin
+        // 'adopted' bars the Update success message below.
+        adopt({ job_id: active.job_id, kind: active.kind }, resolved, 'adopted');
         return true;
       }
     } catch {
@@ -227,7 +234,7 @@ export function useFlashJob() {
         }));
         return { started: false, failure: started };
       }
-      adopt({ job_id: started.job_id, kind: 'build' }, target);
+      adopt({ job_id: started.job_id, kind: 'build' }, target, 'started');
       return { started: true, jobId: started.job_id, kind: 'build' };
     } catch (error) {
       if (error instanceof api.ApiError && error.status === 409) {
@@ -263,7 +270,7 @@ export function useFlashJob() {
         }));
         return { started: false, failure: started };
       }
-      adopt({ job_id: started.job_id, kind: 'flash' }, target);
+      adopt({ job_id: started.job_id, kind: 'flash' }, target, 'started');
       return { started: true, jobId: started.job_id, kind: 'flash' };
     } catch (error) {
       if (error instanceof api.ApiError && error.status === 409) {
@@ -302,4 +309,32 @@ export function useFlashJob() {
   }, []);
 
   return { startBuild, startFlash, cancel, reattach, scanDevices, adopt };
+}
+
+/**
+ * Post-flash firmware re-check (plan refresh law): klippy restarts after
+ * every flash, so poll klippy/status at 1 s x 20 — EARLY-EXIT on
+ * state==='error' so a red version verdict renders immediately instead
+ * of at try 20 — then refetch the verdicts for the CURRENT candidates.
+ * Budget exhaustion is NOT unknown: the previous payload is kept and
+ * tagged stale (Review-step Refresh affordance), never silently flipped.
+ */
+async function refreshFirmwareAfterFlash(target: FlashTargetKey): Promise<void> {
+  const outcome = await pollKlipperAfterFlash(() => api.getKlipperStatus());
+  const store = useWizardStore.getState();
+  if (outcome === 'exhausted') {
+    store.markFirmwareStale(target);
+    return;
+  }
+  await store.fetchFirmwareStatus(target, firmwareCandidateValues(store.panels));
+  if (outcome === 'ready' && store.job?.origin === 'started' && store.job.target === target) {
+    // Job-identity law: only a job THIS wizard started may be reported
+    // as the update — an adopted/reattached job gets the plain
+    // completion message finalize already wrote, no sync claim.
+    store.updatePanel(target, (panel) => ({
+      ...panel,
+      message: 'Flash completed — board firmware is synced to the host version.',
+      messageTone: 'success',
+    }));
+  }
 }

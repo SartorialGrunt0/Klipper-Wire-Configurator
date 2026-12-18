@@ -12,7 +12,8 @@
  *   saveButtonClass.ts): the caller keeps its structural classes and its
  *   disabled arm — appending here must never drop them.
  */
-import type { FirmwareBoardRow } from '../services/api';
+import type { FirmwareBoardRow, FirmwareStatusPayload, FlashTargetKey, NativeFlashDeviceCandidate } from '../services/api';
+import { normalizeDeviceKey } from './flashWizard';
 
 type FirmwareVerdict = FirmwareBoardRow['verdict'];
 type FirmwareSeverity = FirmwareBoardRow['severity'];
@@ -85,6 +86,49 @@ export function boardStatusChip(
  *  error label gate. Unknown/neutral rows never claim attention. */
 export function deviceNeedsAttention(board: FirmwareBoardRow): boolean {
   return board.severity === 'red' || board.severity === 'yellow';
+}
+
+/** The board row for a card/device string — the join keys EXCLUSIVELY
+ *  through normalizeDeviceKey (the CAN key mirror: a bare UUID ≡
+ *  can0:<uuid>; a can1: spelling is a DIFFERENT device, per the
+ *  multi-interface law). */
+export function findBoardRow(
+  payload: FirmwareStatusPayload | null,
+  device: string,
+): FirmwareBoardRow | null {
+  if (!payload) {
+    return null;
+  }
+  const key = normalizeDeviceKey(device);
+  if (!key) {
+    return null;
+  }
+  return payload.boards.find((board) => normalizeDeviceKey(board.device) === key) || null;
+}
+
+/** The device= payload for the firmware-status fetch: SCANNED candidate
+ *  values from BOTH target panels, deduped on the normalized key (the
+ *  backend folds spellings too, but never send the same board twice).
+ *  Static flash_device_candidates are deliberately EXCLUDED — config
+ *  keywords like uf2's 'first' are not detected hardware, and the route
+ *  rows every candidate it receives, so a keyword would forge an
+ *  unknown row. */
+export function firmwareCandidateValues(
+  panels: Record<FlashTargetKey, { scannedDeviceCandidates: NativeFlashDeviceCandidate[] }>,
+): string[] {
+  const seen = new Set<string>();
+  const values: string[] = [];
+  for (const candidate of [
+    ...panels.klipper.scannedDeviceCandidates,
+    ...panels.katapult.scannedDeviceCandidates,
+  ]) {
+    const key = normalizeDeviceKey(candidate.value);
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      values.push(candidate.value);
+    }
+  }
+  return values;
 }
 
 /**

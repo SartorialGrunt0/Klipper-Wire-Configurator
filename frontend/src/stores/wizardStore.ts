@@ -171,6 +171,10 @@ export interface FlashJobRef {
   jobId: string;
   kind: 'build' | 'flash';
   target: FlashTargetKey;
+  /** Job-identity law (plan Task 4.2): beginJob's shape alone cannot
+   *  tell a wizard-started job from an adopted/reattached one — the
+   *  Update success message may ONLY be reported for origin 'started'. */
+  origin: 'started' | 'adopted';
 }
 
 /** Firmware-version slice (plan Task 2.2). REFRESH LAW: beginJob clears
