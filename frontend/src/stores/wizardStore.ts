@@ -257,7 +257,7 @@ interface WizardState {
   setJobStatus: (status: NativeFlashJobStatus | null) => void;
   finalizeJob: (status: NativeFlashJobStatus | null) => void;
   clearJob: () => void;
-  resetWizard: () => void;
+  resetWizard: (keepDetectionFacts?: boolean) => void;
 }
 
 function matchProfileName(
@@ -403,19 +403,36 @@ export const useWizardStore = create<WizardState>((set) => ({
     finalLog: jobStatus?.result?.log ?? null,
   }),
   clearJob: () => set({ job: null }),
-  resetWizard: () => set({
-    stepIndex: 0,
-    maxVisited: 0,
-    device: '',
-    target: 'klipper',
-    profileName: null,
-    profileNameDraft: null,
-    selectedDevicelessName: null,
-    panels: {
+  resetWizard: (keepDetectionFacts = false) => set((state) => {
+    const emptyPanels: Record<FlashTargetKey, WizardPanelState> = {
       klipper: createEmptyWizardPanel('klipper'),
       katapult: createEmptyWizardPanel('katapult'),
-    },
-    firmwareStatus: emptyFirmwareStatus(),
+    };
+    // C-seeded reopen (Cliff, PR #59 dogfood): detection FACTS — scanned
+    // candidates, their settle flag, and the verdict slices — survive the
+    // blanking, because they are hardware facts the boot probe (or the
+    // previous open) already established, not wizard state. Navigation,
+    // selection and panel FIELD data blank as always; the open chain
+    // refreshes the kept facts in place (payload-retention law keeps
+    // that repaint-free, so nothing flickers).
+    const keepPanel = (target: FlashTargetKey): WizardPanelState => ({
+      ...emptyPanels[target],
+      scannedDeviceCandidates: state.panels[target].scannedDeviceCandidates,
+      devicesScanSettled: state.panels[target].devicesScanSettled,
+    });
+    return {
+      stepIndex: 0,
+      maxVisited: 0,
+      device: '',
+      target: 'klipper',
+      profileName: null,
+      profileNameDraft: null,
+      selectedDevicelessName: null,
+      panels: keepDetectionFacts
+        ? { klipper: keepPanel('klipper'), katapult: keepPanel('katapult') }
+        : emptyPanels,
+      firmwareStatus: keepDetectionFacts ? state.firmwareStatus : emptyFirmwareStatus(),
+    };
   }),
 }));
 

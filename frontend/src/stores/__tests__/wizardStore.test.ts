@@ -480,3 +480,59 @@ describe('firmware-status slice — stale-vs-fetch epoch (round-2 review)', () =
     expect(slice.stale).toBe(false);
   });
 });
+
+describe('resetWizard(true) — a reopen keeps detection facts (C-seeded open)', () => {
+  const seedFacts = () => {
+    useWizardStore.setState((s) => ({
+      firmwareStatus: {
+        ...s.firmwareStatus,
+        klipper: { payload: FIRMWARE_PAYLOAD, loading: false, error: null, stale: false },
+        katapult: { payload: FIRMWARE_PAYLOAD, loading: false, error: null, stale: false },
+      },
+      panels: {
+        ...s.panels,
+        klipper: {
+          ...s.panels.klipper,
+          scannedDeviceCandidates: [{ value: '/dev/ttyACM0', label: '' }],
+          devicesScanSettled: true,
+        },
+        katapult: { ...s.panels.katapult, devicesScanSettled: true },
+      },
+      stepIndex: 3,
+      device: '/dev/ttyACM0',
+      target: 'katapult',
+    }));
+  };
+  // Cliff (PR #59 dogfood): the boot probe already answered every question
+  // the open chain is about to re-ask — blanking those facts makes the user
+  // WATCH the re-derivation (the progressive load). resetWizard(true) keeps
+  // the facts so the dialog paints fully populated once, while the open
+  // chain refreshes in place.
+  it('keeps verdict slices, scanned candidates and the settle flag', () => {
+    seedFacts();
+    useWizardStore.getState().resetWizard(true);
+    const s = useWizardStore.getState();
+    expect(s.firmwareStatus.klipper.payload).toEqual(FIRMWARE_PAYLOAD);
+    expect(s.firmwareStatus.katapult.payload).toEqual(FIRMWARE_PAYLOAD);
+    expect(s.panels.klipper.scannedDeviceCandidates).toHaveLength(1);
+    expect(s.panels.klipper.devicesScanSettled).toBe(true);
+    expect(s.panels.katapult.devicesScanSettled).toBe(true);
+  });
+  it('still blanks navigation, selection and panel data', () => {
+    seedFacts();
+    useWizardStore.getState().resetWizard(true);
+    const s = useWizardStore.getState();
+    expect(s.stepIndex).toBe(0);
+    expect(s.device).toBe('');
+    expect(s.target).toBe('klipper');
+    expect(s.panels.klipper.loaded).toBe(false);
+  });
+  it('the default call still wipes everything (existing mount law unchanged)', () => {
+    seedFacts();
+    useWizardStore.getState().resetWizard();
+    const s = useWizardStore.getState();
+    expect(s.firmwareStatus.klipper).toEqual(emptyFirmware());
+    expect(s.panels.klipper.scannedDeviceCandidates).toEqual([]);
+    expect(s.panels.klipper.devicesScanSettled).toBe(false);
+  });
+});
