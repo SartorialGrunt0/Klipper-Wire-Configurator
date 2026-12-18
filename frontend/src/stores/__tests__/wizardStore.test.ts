@@ -448,25 +448,28 @@ describe('firmware-status slice — stale-vs-fetch epoch (round-2 review)', () =
     expect(slice.stale).toBe(true);
   });
 
-  it('beginJob during an in-flight GET tags that response stale (pre-flash facts)', async () => {
-    // Round-4 warning: the boot probe's GET can still be in flight when a
-    // flash starts (scans delay its issue by seconds). beginJob clears the
-    // slice, so the epoch must move too — a response describing the board
-    // BEFORE the flash must never land untagged as current.
-    let release!: (value: FirmwareStatusPayload) => void;
-    vi.mocked(api.getFirmwareStatus).mockReturnValueOnce(
-      new Promise<FirmwareStatusPayload>((resolve) => {
-        release = resolve;
-      }),
-    );
-    const inFlight = useWizardStore.getState().fetchFirmwareStatus('klipper', ['/dev/ttyACM0']);
-    useWizardStore.getState().beginJob({ jobId: 'job-1', kind: 'flash', target: 'klipper', origin: 'started' });
-    release(FIRMWARE_PAYLOAD);
-    await inFlight;
-    const slice = useWizardStore.getState().firmwareStatus.klipper;
-    expect(slice.payload).toEqual(FIRMWARE_PAYLOAD);
-    expect(slice.stale).toBe(true);
-  });
+  for (const target of ['klipper', 'katapult'] as const) {
+    it(`beginJob during an in-flight GET tags that response stale (pre-flash facts, ${target})`, async () => {
+      // Round-4 warning / round-5 pin: the boot probe's GET can still be
+      // in flight when a flash starts (scans delay its issue by seconds)
+      // — for EITHER target's panel. beginJob clears the slice, so BOTH
+      // epochs must move too; a response describing the board BEFORE the
+      // flash may never land untagged as current.
+      let release!: (value: FirmwareStatusPayload) => void;
+      vi.mocked(api.getFirmwareStatus).mockReturnValueOnce(
+        new Promise<FirmwareStatusPayload>((resolve) => {
+          release = resolve;
+        }),
+      );
+      const inFlight = useWizardStore.getState().fetchFirmwareStatus(target, ['/dev/ttyACM0']);
+      useWizardStore.getState().beginJob({ jobId: 'job-1', kind: 'flash', target: 'klipper', origin: 'started' });
+      release(FIRMWARE_PAYLOAD);
+      await inFlight;
+      const slice = useWizardStore.getState().firmwareStatus[target];
+      expect(slice.payload).toEqual(FIRMWARE_PAYLOAD);
+      expect(slice.stale).toBe(true);
+    });
+  }
 
   it('a success with no newer stale mark clears staleness', async () => {
     useWizardStore.getState().markFirmwareStale('klipper');
