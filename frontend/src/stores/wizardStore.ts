@@ -201,6 +201,12 @@ const emptyFirmwareStatus = (): Record<FlashTargetKey, FirmwareSliceState> => ({
   katapult: emptyFirmwareSlice(),
 });
 
+// Stale-vs-fetch epoch (round-2 review): markFirmwareStale can land while
+// an earlier fetchFirmwareStatus is still awaiting the backend. Each
+// fetch records the epoch at issue; the success arm writes stale only if
+// the epoch moved beneath it — a late response never un-stales the slice.
+const firmwareStaleEpoch: Record<FlashTargetKey, number> = { klipper: 0, katapult: 0 };
+
 interface WizardState {
   stepIndex: number;
   /** Highest step index reached — roadmap forward jumps may not skip ahead of it. */
@@ -345,13 +351,20 @@ export const useWizardStore = create<WizardState>((set) => ({
     });
   },
   fetchFirmwareStatus: async (target, devices) => {
+    const staleEpochAtIssue = firmwareStaleEpoch[target];
     set((state) => ({
       firmwareStatus: { ...state.firmwareStatus, [target]: { ...state.firmwareStatus[target], loading: true } },
     }));
     try {
       const payload = await getFirmwareStatus(target, devices);
+      // A markFirmwareStale that landed while this request was in flight
+      // outranks this response — the facts it describes predate the flash.
+      const overwrittenByStaleMark = firmwareStaleEpoch[target] !== staleEpochAtIssue;
       set((state) => ({
-        firmwareStatus: { ...state.firmwareStatus, [target]: { payload, loading: false, error: null, stale: false } },
+        firmwareStatus: {
+          ...state.firmwareStatus,
+          [target]: { payload, loading: false, error: null, stale: overwrittenByStaleMark },
+        },
       }));
     } catch (exc) {
       // Honest unknown: no payload, an error string the UI may surface.
@@ -368,12 +381,15 @@ export const useWizardStore = create<WizardState>((set) => ({
       }));
     }
   },
-  markFirmwareStale: (target) => set((state) => ({
-    firmwareStatus: {
-      ...state.firmwareStatus,
-      [target]: { ...state.firmwareStatus[target], stale: true, loading: false },
-    },
-  })),
+  markFirmwareStale: (target) => {
+    firmwareStaleEpoch[target] += 1;
+    set((state) => ({
+      firmwareStatus: {
+        ...state.firmwareStatus,
+        [target]: { ...state.firmwareStatus[target], stale: true, loading: false },
+      },
+    }));
+  },
   writeTail: (liveTail) => set({ liveTail }),
   setJobStatus: (jobStatus) => set({ jobStatus }),
   finalizeJob: (jobStatus) => set({

@@ -420,3 +420,40 @@ describe('firmware-status slice — refresh law pins', () => {
     expect(useWizardStore.getState().firmwareStatus.katapult).toEqual(emptyFirmware());
   });
 });
+
+
+describe('firmware-status slice — stale-vs-fetch epoch (round-2 review)', () => {
+  beforeEach(() => {
+    vi.mocked(api.getFirmwareStatus).mockReset();
+    useWizardStore.getState().resetWizard();
+  });
+
+  it('a stale mark landing while a fetch is in flight survives the response', async () => {
+    // The poll-budget markFirmwareStale can land WHILE an earlier fetch
+    // (effect or manual Refresh) is still awaiting the backend. That
+    // response must not silently un-stale the slice — pretending facts
+    // older than the flash are fresh is exactly what the refresh law bans.
+    let release!: (value: FirmwareStatusPayload) => void;
+    vi.mocked(api.getFirmwareStatus).mockReturnValueOnce(
+      new Promise<FirmwareStatusPayload>((resolve) => {
+        release = resolve;
+      }),
+    );
+    const inFlight = useWizardStore.getState().fetchFirmwareStatus('klipper', ['/dev/ttyACM0']);
+    useWizardStore.getState().markFirmwareStale('klipper');
+    release(FIRMWARE_PAYLOAD);
+    await inFlight;
+    const slice = useWizardStore.getState().firmwareStatus.klipper;
+    expect(slice.payload).toEqual(FIRMWARE_PAYLOAD);
+    expect(slice.stale).toBe(true);
+  });
+
+  it('a success with no newer stale mark clears staleness', async () => {
+    useWizardStore.getState().markFirmwareStale('klipper');
+    vi.mocked(api.getFirmwareStatus).mockResolvedValue(FIRMWARE_PAYLOAD);
+    await useWizardStore.getState().fetchFirmwareStatus('klipper', ['/dev/ttyACM0']);
+    const slice = useWizardStore.getState().firmwareStatus.klipper;
+    expect(slice.payload).toEqual(FIRMWARE_PAYLOAD);
+    expect(slice.stale).toBe(false);
+  });
+});

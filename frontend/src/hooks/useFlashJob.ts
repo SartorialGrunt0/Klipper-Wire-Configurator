@@ -146,8 +146,9 @@ export function useFlashJob() {
       // USB enumeration changed after a flash — refresh candidates.
       // Round-2 B-8: BOTH targets, like the manual Refresh — a stale
       // devicesScanError on the other panel must not survive the flash.
-      void scanDevices('klipper', true);
-      void scanDevices('katapult', true);
+      // Round-2 review: exactly ONE pair of force-refresh scans — the
+      // awaited pair below also fulfills B-8; a second void pair would
+      // double the 60 s hardware probes AND race on the candidate lists.
       // Refresh law: the version verdicts are about to be WRONG (the
       // board just changed firmware, klippy is restarting) — refetch
       // once klippy is back, never show pre-flash verdicts as current.

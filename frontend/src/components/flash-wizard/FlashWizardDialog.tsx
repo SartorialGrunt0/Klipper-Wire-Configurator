@@ -827,10 +827,10 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     // signature and fetches. Explicit Refresh is user intent and bypasses
     // this ref by design.
     if (!scanSettledAll) {
-      // A scan is running — whatever was fetched before is about to be
-      // about a superseded device list; invalidate the signature so the
-      // next settle always re-fetches (otherwise a reopen that lands on
-      // the same candidates would silently skip the check).
+      // A scan has not settled yet (mount/reopen window) — invalidate the
+      // signature so the first settle always fetches. Manual RESCANS keep
+      // the settled flag true by law, so they zero the signature at their
+      // call site instead (the onScan link, round-2 nit).
       firmwareFetchSigRef.current = '';
       return;
     }
@@ -1069,6 +1069,12 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             onFirmwareUpdate={(board) => void handleFirmwareUpdate(board)}
             error={deviceError}
             onScan={() => {
+              // Manual rescan link (round-2 nit): devicesScanSettled
+              // deliberately stays true through a refresh, so the effect's
+              // invalidation arm cannot fire here — zero the signature
+              // instead and the next settle re-runs the version check even
+              // when the candidate set lands unchanged.
+              firmwareFetchSigRef.current = '';
               TARGETS.forEach((target) => void job.scanDevices(target, true));
             }}
             engine={engine}
