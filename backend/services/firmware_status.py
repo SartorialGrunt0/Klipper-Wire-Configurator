@@ -304,7 +304,10 @@ def build_firmware_status(snapshot: dict[str, Any]) -> dict[str, Any]:
     elif state == "ready":
         if deprecation_entries or any(row["verdict"] == "differs" for row in boards):
             severity = "yellow"
-        elif all(row["verdict"] == "up_to_date" for row in boards):
+        elif all(row["verdict"] == "up_to_date" for row in boards) and not (
+                snapshot.get("scan_error") or snapshot.get("config_error")):
+            # Vacuous green banned: an all-clear claim needs an all-clear
+            # detection — a failed scan/config read cannot green the button.
             severity = "green"
         else:
             severity = "neutral"

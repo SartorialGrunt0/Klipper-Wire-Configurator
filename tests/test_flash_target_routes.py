@@ -146,6 +146,7 @@ def test_blocking_subprocess_routes_are_sync():
         native_routes.klipper_status,
         native_routes.klipper_log_excerpt,
         native_routes.scan_flash_target_devices_api,
+        native_routes.flash_target_firmware_status,
         native_routes.build_flash_target_api,
         native_routes.flash_target_api,
         native_routes.flash_target_state,

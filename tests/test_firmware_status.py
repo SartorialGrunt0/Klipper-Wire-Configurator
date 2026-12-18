@@ -364,6 +364,23 @@ def test_duplicate_candidate_spellings_fold_to_one_row():
     assert len(payload['boards']) == 1
 
 
+def test_source_error_never_allows_the_all_clear_green():
+    # Vacuous green is a lie: "all detected boards up to date" is only a
+    # claim when the detection itself did not fail.
+    assert build_firmware_status(_snapshot())['severity'] == 'green'
+    degraded = build_firmware_status({**_snapshot(), 'scan_error': 'checkout not found'})
+    assert degraded['severity'] == 'neutral'
+    config_degraded = build_firmware_status({**_snapshot(), 'config_error': 'boom'})
+    assert config_degraded['severity'] == 'neutral'
+    # Yellow facts survive an unrelated source error — a known deprecation
+    # is a known deprecation even if the scan died.
+    deprecating = build_firmware_status({
+        **_snapshot(), 'scan_error': 'x',
+        'warnings': [{'type': 'deprecated_mcu_code', 'mcu': 'mcu', 'message': 'reflash'}],
+    })
+    assert deprecating['severity'] == 'yellow'
+
+
 def test_payload_names_the_error_kind_so_the_ui_picks_its_callout():
     # 'protocol' and 'connect' need DIFFERENT remediation copy (reflash the
     # culprit vs. check the unresponsive board), so the kind rides the wire.

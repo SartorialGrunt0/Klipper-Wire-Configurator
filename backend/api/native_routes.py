@@ -15,6 +15,7 @@ from parser.validator import validate_project_configs
 from services import api_keys, path_containment
 from services.board_detector import detect_board_from_config
 from services.native_services import (
+    collect_klipper_firmware_signals,
     delete_flash_profile,
     firmware_restart_klipper,
     get_all_devices,
@@ -44,6 +45,7 @@ from services.klipper_firmware import (
     save_klipper_menuconfig,
 )
 from services.flash_jobs import FlashJobRunner
+from services.firmware_status import build_firmware_status, enumerate_config_mcus
 from services.flash_targets import (
     delete_flash_target_artifact,
     finalize_flash_job_result,
@@ -53,6 +55,7 @@ from services.flash_targets import (
     plan_build_flash_job,
     plan_flash_flash_job,
     preview_flash_target_config,
+    resolve_flash_target_checkout,
     save_flash_target_config,
     scan_flash_target_devices,
     set_flash_target_checkout_path,
@@ -530,6 +533,45 @@ def scan_flash_target_devices_api(
     to bypass the cache.
     """
     return scan_flash_target_devices(_validated_target(target), checkout_path, force_refresh)
+
+
+@router.get("/flash/{target}/firmware-status")
+def flash_target_firmware_status(target: str, force_refresh: bool = False):
+    """Firmware-version correlation for the flash wizard (read-only).
+
+    Composes three sources — scan candidates (same 30s-cached discovery the
+    wizard already uses), live klippy signals over the UDS, and the
+    ``[mcu*]`` sections of the native config project (include-closure walk)
+    — and lets services.firmware_status do all correlation. The route
+    declares NO checkout_path parameter: request-supplied checkout fields
+    are inert on GETs by law (PR #48 round-4), so here they don't even exist.
+    """
+    normalized = _validated_target(target)
+    scan = scan_flash_target_devices(normalized, None, force_refresh)
+    # The versions compared are KLIPPER's, so the git fallback describes the
+    # klipper checkout even when the wizard target is katapult.
+    resolved, _resolve_error = resolve_flash_target_checkout("klipper", None, persist=False)
+    signals = collect_klipper_firmware_signals(str(resolved) if resolved else None)
+    config_error: str | None = None
+    config_mcus: list[dict] = []
+    try:
+        configs, _raw_texts, _skipped = load_native_project(
+            Path(_stored_config_root()), ["printer.cfg"])
+        config_mcus = enumerate_config_mcus(configs)
+    except (OSError, ValueError) as exc:
+        # Unreadable project: rows degrade to unknown, the wizard stays open.
+        config_error = str(exc)
+    payload = build_firmware_status({
+        **signals,
+        "config_mcus": config_mcus,
+        "candidates": [str(c.get("value") or "") for c in scan.get("candidates") or []],
+        "scan_error": scan.get("error"),
+        "config_error": config_error,
+    })
+    payload["target"] = normalized
+    payload["scan_error"] = scan.get("error")
+    payload["config_error"] = config_error
+    return payload
 
 
 
