@@ -5,7 +5,7 @@ import glob
 import os
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -15,8 +15,10 @@ from parser.validator import validate_project_configs
 from services import api_keys, path_containment
 from services.board_detector import detect_board_from_config
 from services.native_services import (
-    collect_klipper_firmware_signals,
+    collect_deprecation_warnings,
+    collect_live_mcu_versions,
     delete_flash_profile,
+    load_project_with_glob_includes,
     firmware_restart_klipper,
     get_all_devices,
     get_default_config_path,
@@ -34,6 +36,7 @@ from services.native_services import (
     load_settings,
     save_flash_profile,
     query_klipper_status,
+    resolve_checkout_version,
     save_settings,
 )
 from services.klipper_firmware import (
@@ -536,40 +539,49 @@ def scan_flash_target_devices_api(
 
 
 @router.get("/flash/{target}/firmware-status")
-def flash_target_firmware_status(target: str, force_refresh: bool = False):
+def flash_target_firmware_status(
+    target: str,
+    device: list[str] = Query(default=[], description="Detected candidate device values"),
+):
     """Firmware-version correlation for the flash wizard (read-only).
 
-    Composes three sources — scan candidates (same 30s-cached discovery the
-    wizard already uses), live klippy signals over the UDS, and the
-    ``[mcu*]`` sections of the native config project (include-closure walk)
-    — and lets services.firmware_status do all correlation. The route
-    declares NO checkout_path parameter: request-supplied checkout fields
-    are inert on GETs by law (PR #48 round-4), so here they don't even exist.
+    Candidates arrive as repeated ``device=`` query params — the frontend
+    sends what ITS scan already settled on, because this route must NOT run
+    a device scan itself: the katapult CAN discovery shells out to
+    ``flashtool -q``, whose CLEAR_NODE_ID broadcast would fault a running
+    klippy. Everything else is three cheap reads: klippy ``info`` +
+    ``objects/query`` for versions/warnings, and the native config project's
+    ``[mcu*]`` sections (glob includes expanded, D9). Correlation lives in
+    services.firmware_status. Declares NO checkout_path parameter — GET
+    checkout fields are inert by law (PR #48 round-4).
     """
     normalized = _validated_target(target)
-    scan = scan_flash_target_devices(normalized, None, force_refresh)
-    # The versions compared are KLIPPER's, so the git fallback describes the
-    # klipper checkout even when the wizard target is katapult.
-    resolved, _resolve_error = resolve_flash_target_checkout("klipper", None, persist=False)
-    signals = collect_klipper_firmware_signals(str(resolved) if resolved else None)
+    signals = collect_live_mcu_versions()
+    warnings = collect_deprecation_warnings()
     config_error: str | None = None
     config_mcus: list[dict] = []
     try:
-        configs, _raw_texts, _skipped = load_native_project(
+        configs = load_project_with_glob_includes(
             Path(_stored_config_root()), ["printer.cfg"])
         config_mcus = enumerate_config_mcus(configs)
     except (OSError, ValueError) as exc:
         # Unreadable project: rows degrade to unknown, the wizard stays open.
         config_error = str(exc)
+    if not signals["host_version"]:
+        # info is authoritative; only when the socket gave no version does
+        # the klipper checkout's git describe stand in (never the katapult
+        # checkout's — the compared versions are KLIPPER's).
+        resolved, _resolve_error = resolve_flash_target_checkout("klipper", None, persist=False)
+        if resolved is not None:
+            signals["host_version"] = resolve_checkout_version(str(resolved))
     payload = build_firmware_status({
         **signals,
+        "warnings": warnings,
         "config_mcus": config_mcus,
-        "candidates": [str(c.get("value") or "") for c in scan.get("candidates") or []],
-        "scan_error": scan.get("error"),
+        "candidates": [str(item) for item in device if str(item or "").strip()],
         "config_error": config_error,
     })
     payload["target"] = normalized
-    payload["scan_error"] = scan.get("error")
     payload["config_error"] = config_error
     return payload
 

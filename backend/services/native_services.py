@@ -1154,11 +1154,99 @@ def query_klipper_status() -> dict:
 # ── Firmware-status signals (flash wizard version check) ─────────
 
 
-def _checkout_git_version(checkout_path: str) -> str:
-    """``git describe`` of a checkout — the SAME command klippy's own build
-    uses (scripts/buildcommands.py), so the fallback string is shaped
-    identically to a reported version. Failure yields '' (unknown), never a
-    guessed version."""
+# Probe budget (plan 1.2): each collector gets its own short socket timeout
+# so a wedged klippy cannot sit on the default 10 s per call.
+_FIRMWARE_PROBE_TIMEOUT = 3.0
+
+
+def _send_klipper_request_safe(method: str, params: dict[str, Any] | None = None) -> dict | None:
+    """A collector read that degrades to None instead of crashing the route.
+
+    (Plan honesty law: every probe wrapped — a socket error is an ABSENCE of
+    information, never a 500 and never a defaulted claim.)
+    """
+    try:
+        return _send_klipper_request(method, params, timeout=_FIRMWARE_PROBE_TIMEOUT)
+    except (FileNotFoundError, RuntimeError, TimeoutError, ValueError):
+        return None
+
+
+def collect_live_mcu_versions() -> dict[str, Any]:
+    """``{state, state_message, host_version, mcu_versions}`` from klippy.
+
+    - ``info`` carries the RUNNING host's ``software_version``
+      (webhooks.py _handle_info_request) — the string the protocol error
+      itself cites, so it is authoritative over any checkout describe.
+    - ``objects/list`` discovers which ``mcu``/``mcu <name>`` objects exist
+      (mirrors klippy.py lookup_objects; querying a non-existent object
+      fails the whole objects/query).
+    - the query uses ITEM LISTS (``['mcu_version']``) — None fields would
+      ship every MCU's ``mcu_constants``/``mcu_kconfig`` on each wizard open.
+    """
+    state = ""
+    state_message = ""
+    host_version = ""
+    mcu_versions: dict[str, str] = {}
+
+    info_response = _send_klipper_request_safe("info")
+    if info_response is not None:
+        info = info_response.get("result", {}) or {}
+        state = str(info.get("state") or "")
+        state_message = str(info.get("state_message") or "")
+        host_version = str(info.get("software_version") or "")
+
+    mcu_object_names: list[str] = []
+    list_response = _send_klipper_request_safe("objects/list")
+    if list_response is not None:
+        for name in (list_response.get("result", {}) or {}).get("objects", []) or []:
+            name = str(name or "")
+            if name == "mcu" or name.startswith("mcu "):
+                mcu_object_names.append(name)
+
+    if mcu_object_names:
+        status_response = _send_klipper_request_safe(
+            "objects/query",
+            {"objects": {name: ["mcu_version"] for name in mcu_object_names}})
+        if status_response is not None:
+            status = (status_response.get("result", {}) or {}).get("status", {}) or {}
+            for name in mcu_object_names:
+                obj = status.get(name)
+                if isinstance(obj, dict):
+                    version = str(obj.get("mcu_version") or "")
+                    if version:
+                        mcu_versions[name] = version
+
+    return {
+        "state": state,
+        "state_message": state_message,
+        "host_version": host_version,
+        "mcu_versions": mcu_versions,
+    }
+
+
+def collect_deprecation_warnings() -> list[Any]:
+    """Raw ``configfile.warnings`` entries (configfile.py status_warnings).
+
+    Includes the ``deprecated_mcu_code`` dicts — the "reflash recommended"
+    signal that is otherwise only visible in the klippy log. Filtering by
+    type is the pure module's law; the collector passes entries through.
+    """
+    response = _send_klipper_request_safe(
+        "objects/query", {"objects": {"configfile": ["warnings"]}})
+    if response is None:
+        return []
+    status = (response.get("result", {}) or {}).get("status", {}) or {}
+    configfile_status = status.get("configfile")
+    if not isinstance(configfile_status, dict):
+        return []
+    return list(configfile_status.get("warnings") or [])
+
+
+def resolve_checkout_version(checkout_path: str) -> str:
+    """``git describe`` of a checkout — klippy's exact build argv
+    (scripts/buildcommands.py), so the fallback string is shaped identically
+    to a reported version. Fallback ONLY (running info is authoritative);
+    failure yields '' (unknown), never a guessed version."""
     try:
         completed = subprocess.run(
             ["git", "-C", str(checkout_path), "describe", "--always", "--tags", "--long", "--dirty"],
@@ -1174,72 +1262,42 @@ def _checkout_git_version(checkout_path: str) -> str:
     return (completed.stdout or "").strip()
 
 
-def collect_klipper_firmware_signals(checkout_path: str | None = None) -> dict[str, Any]:
-    """Snapshot the version-relevant klippy state for firmware correlation.
+def load_project_with_glob_includes(base: Path, seed_files: list[str]) -> dict:
+    """``load_native_project`` with GLOB include specs expanded (plan D9).
 
-    Three UDS reads, each degrading independently so one stale klipper
-    never 500s the wizard:
-    - ``info`` — state, state_message, and the RUNNING host's
-      ``software_version`` (webhooks.py _handle_info_request). This, not
-      ``git describe``, is authoritative: it is the string the protocol
-      error itself cites ("Your Klipper version is:").
-    - ``objects/list`` — which ``mcu``/``mcu <name>`` objects actually exist
-      (never query blindly: an unknown object fails the whole query).
-    - one ``objects/query`` for those objects + ``configfile`` — per-board
-      ``mcu_version`` (mcu.py _get_status_info) and ``warnings``
-      (configfile.py status_warnings: the deprecated_mcu_code entries).
-
-    ``checkout_path`` is only the git fallback for when info reports no
-    version; the caller resolves it on the READ path (persist=False).
+    The in-memory loader mirrors Klipper's include walk but skips glob specs
+    (``[include cfg/*.cfg]``) — a ``[mcu]`` behind one would be invisible
+    here while Klipper itself loads it (configfile.py _resolve_include
+    globs). Each round feeds the glob matches back in as extra seeds; the
+    per-file non-glob closure is still walked by load_native_project, so
+    this stays a thin expansion, not a second loader. The round budget
+    bounds any include cycle.
     """
-    state = ""
-    state_message = ""
-    host_version = ""
-    mcu_versions: dict[str, str] = {}
-    warnings: list[Any] = []
-
-    try:
-        info = _send_klipper_request("info").get("result", {}) or {}
-        state = str(info.get("state") or "")
-        state_message = str(info.get("state_message") or "")
-        host_version = str(info.get("software_version") or "")
-    except (FileNotFoundError, RuntimeError, TimeoutError, ValueError):
-        pass
-
-    mcu_object_names: list[str] = []
-    try:
-        listed = _send_klipper_request("objects/list").get("result", {}) or {}
-        for name in listed.get("objects", []) or []:
-            name = str(name or "")
-            if name == "mcu" or name.startswith("mcu "):
-                mcu_object_names.append(name)
-    except (FileNotFoundError, RuntimeError, TimeoutError, ValueError):
-        pass
-
-    query_objects: dict[str, Any] = {name: None for name in mcu_object_names}
-    query_objects["configfile"] = None
-    try:
-        status = (_send_klipper_request("objects/query", {"objects": query_objects})
-                  .get("result", {}).get("status", {}) or {})
-        for name in mcu_object_names:
-            obj = status.get(name)
-            if isinstance(obj, dict):
-                version = str(obj.get("mcu_version") or "")
-                if version:
-                    mcu_versions[name] = version
-        configfile_status = status.get("configfile")
-        if isinstance(configfile_status, dict):
-            warnings = list(configfile_status.get("warnings") or [])
-    except (FileNotFoundError, RuntimeError, TimeoutError, ValueError):
-        pass
-
-    if not host_version and checkout_path:
-        host_version = _checkout_git_version(checkout_path)
-
-    return {
-        "state": state,
-        "state_message": state_message,
-        "host_version": host_version,
-        "mcu_versions": mcu_versions,
-        "warnings": warnings,
-    }
+    seeds = list(dict.fromkeys(seed_files))
+    configs: dict = {}
+    for _round in range(16):
+        configs, _raw_texts, _skipped = load_native_project(base, seeds)
+        extra: list[str] = []
+        for fn, parsed in configs.items():
+            for include_spec in getattr(parsed, "includes", []) or []:
+                spec = str(include_spec or "").strip()
+                if not spec:
+                    continue
+                inc_dir = os.path.dirname(fn.replace("\\", "/"))
+                rel = os.path.normpath(os.path.join(inc_dir, spec) if inc_dir else spec)
+                if os.path.isabs(rel) or Path(rel).parts and Path(rel).parts[0] == "..":
+                    continue
+                if not glob.has_magic(rel):
+                    continue
+                for match in sorted(glob.glob(str(base / rel))):
+                    try:
+                        match_rel = Path(os.path.relpath(match, base)).as_posix()
+                    except ValueError:
+                        continue
+                    if os.path.isfile(match) and match_rel not in configs and match_rel not in extra:
+                        extra.append(match_rel)
+        extra = [entry for entry in extra if entry not in configs]
+        if not extra:
+            break
+        seeds = seeds + extra
+    return configs
