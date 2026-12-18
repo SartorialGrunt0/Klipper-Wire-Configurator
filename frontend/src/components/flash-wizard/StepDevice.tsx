@@ -309,9 +309,10 @@ export default function StepDevice({
                     <button
                       type="button"
                       onClick={() => onFirmwareUpdate(candidate.value)}
-                      className="text-[10px] font-semibold text-[var(--color-accent)] hover:underline"
+                      className="rounded-md bg-[var(--color-bg-tertiary)] px-3 py-1.5 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]"
+                      title={syncAffordanceLabel(boardRow, firmwareStatus.payload?.host_version || '') || 'sync board to host'}
                     >
-                      {syncAffordanceLabel(boardRow, firmwareStatus.payload?.host_version || '') || 'sync board to host'}
+                      Update
                     </button>
                   )}
                 </div>
