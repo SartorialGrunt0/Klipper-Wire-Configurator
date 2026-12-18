@@ -13,8 +13,10 @@
  * navigation and dialog-local unmounts must not be able to eat it.
  */
 import { create } from 'zustand';
+import { getFirmwareStatus } from '../services/api';
 import type {
   FlashTargetKey,
+  FirmwareStatusPayload,
   NativeFlashCommandResult,
   NativeFlashField,
   NativeFlashJobStatus,
@@ -171,6 +173,30 @@ export interface FlashJobRef {
   target: FlashTargetKey;
 }
 
+/** Firmware-version slice (plan Task 2.2). REFRESH LAW: beginJob clears
+ *  the slice (stale verdicts must not survive a job into the next
+ *  view), a failed fetch is an honest unknown (payload null + error),
+ *  and poll-BUDGET exhaustion tags the previous payload `stale` via
+ *  markFirmwareStale — never a silent flip to unknown. */
+export interface FirmwareSliceState {
+  payload: FirmwareStatusPayload | null;
+  loading: boolean;
+  error: string | null;
+  stale: boolean;
+}
+
+export const emptyFirmwareSlice = (): FirmwareSliceState => ({
+  payload: null,
+  loading: false,
+  error: null,
+  stale: false,
+});
+
+const emptyFirmwareStatus = (): Record<FlashTargetKey, FirmwareSliceState> => ({
+  klipper: emptyFirmwareSlice(),
+  katapult: emptyFirmwareSlice(),
+});
+
 interface WizardState {
   stepIndex: number;
   /** Highest step index reached — roadmap forward jumps may not skip ahead of it. */
@@ -196,6 +222,8 @@ interface WizardState {
   /** D6 log slice — see file header law. */
   liveTail: string[] | null;
   finalLog: string | null;
+  /** Per-target firmware-version verdicts — see FirmwareSliceState law. */
+  firmwareStatus: Record<FlashTargetKey, FirmwareSliceState>;
 
   setStep: (index: number) => void;
   setDevice: (device: string, opts?: { fromCard?: boolean }) => void;
@@ -210,6 +238,11 @@ interface WizardState {
   setProfileNameDraft: (name: string | null) => void;
   /** New job starts HERE: log slice clears first (retention law). */
   beginJob: (job: FlashJobRef) => void;
+  /** Fetch the version verdicts for the DETECTED candidates (the route
+   *  runs no scan of its own — the caller passes its scan's devices). */
+  fetchFirmwareStatus: (target: FlashTargetKey, devices: string[]) => Promise<void>;
+  /** Poll-budget exhausted: keep the last verdicts, tag them stale. */
+  markFirmwareStale: (target: FlashTargetKey) => void;
   writeTail: (tail: string[]) => void;
   setJobStatus: (status: NativeFlashJobStatus | null) => void;
   finalizeJob: (status: NativeFlashJobStatus | null) => void;
@@ -241,6 +274,7 @@ export const useWizardStore = create<WizardState>((set) => ({
   jobStatus: null,
   liveTail: null,
   finalLog: null,
+  firmwareStatus: emptyFirmwareStatus(),
 
   setStep: (index) => set((state) => ({
     stepIndex: index,
@@ -296,8 +330,46 @@ export const useWizardStore = create<WizardState>((set) => ({
   setProfileNameDraft: (profileNameDraft) => set({ profileNameDraft }),
   beginJob: (job) => {
     // Retention law: the PREVIOUS job's output dies exactly here.
-    set({ job, jobStatus: null, liveTail: null, finalLog: null });
+    // Refresh law: so do the firmware verdicts — a stale version chip
+    // surviving a flash into the next view would lie about the board.
+    set({
+      job,
+      jobStatus: null,
+      liveTail: null,
+      finalLog: null,
+      firmwareStatus: emptyFirmwareStatus(),
+    });
   },
+  fetchFirmwareStatus: async (target, devices) => {
+    set((state) => ({
+      firmwareStatus: { ...state.firmwareStatus, [target]: { ...state.firmwareStatus[target], loading: true } },
+    }));
+    try {
+      const payload = await getFirmwareStatus(target, devices);
+      set((state) => ({
+        firmwareStatus: { ...state.firmwareStatus, [target]: { payload, loading: false, error: null, stale: false } },
+      }));
+    } catch (exc) {
+      // Honest unknown: no payload, an error string the UI may surface.
+      set((state) => ({
+        firmwareStatus: {
+          ...state.firmwareStatus,
+          [target]: {
+            payload: null,
+            loading: false,
+            error: exc instanceof Error ? exc.message : String(exc),
+            stale: false,
+          },
+        },
+      }));
+    }
+  },
+  markFirmwareStale: (target) => set((state) => ({
+    firmwareStatus: {
+      ...state.firmwareStatus,
+      [target]: { ...state.firmwareStatus[target], stale: true, loading: false },
+    },
+  })),
   writeTail: (liveTail) => set({ liveTail }),
   setJobStatus: (jobStatus) => set({ jobStatus }),
   finalizeJob: (jobStatus) => set({
@@ -317,6 +389,7 @@ export const useWizardStore = create<WizardState>((set) => ({
       klipper: createEmptyWizardPanel('klipper'),
       katapult: createEmptyWizardPanel('katapult'),
     },
+    firmwareStatus: emptyFirmwareStatus(),
   }),
 }));
 

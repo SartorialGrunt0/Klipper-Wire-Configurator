@@ -1,0 +1,117 @@
+/**
+ * Firmware-version helpers for the flash wizard — PURE half (plan Task 2.1).
+ *
+ * Mirrors the backend law in services/firmware_status.py:
+ * - verdict is the SINGLE enum up_to_date|differs|unknown — the payload
+ *   carries no ordering, so no label here may ever say newer/older/
+ *   behind/ahead: a differing board is only ever asked to "sync board to
+ *   host version <X>" (directionally true — the flash makes
+ *   mcu_version == host software_version either way);
+ * - D7: an unresolvable version shows NOTHING version-wise;
+ * - getFlashButtonClass returns COLOUR TOKENS ONLY (mirrors
+ *   saveButtonClass.ts): the caller keeps its structural classes and its
+ *   disabled arm — appending here must never drop them.
+ */
+import type { FirmwareBoardRow } from '../services/api';
+
+type FirmwareVerdict = FirmwareBoardRow['verdict'];
+type FirmwareSeverity = FirmwareBoardRow['severity'];
+
+// The same palette saveButtonClass.ts established for the Save button —
+// colour tokens only, no structural or disabled: classes.
+const BUTTON_COLORS: Record<FirmwareSeverity, string> = {
+  green: 'bg-[var(--color-success-strong)] text-white hover:bg-[var(--color-success-hover)]',
+  yellow: 'bg-[var(--color-warning)] text-[var(--color-on-warning)] hover:opacity-90',
+  red: 'bg-[var(--color-danger-strong)] text-white hover:bg-[var(--color-danger-hover)]',
+  neutral: 'bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]',
+};
+
+/**
+ * Flash-button colour from the board row's severity. `verdict` is part of
+ * the plan's call signature but colours nothing: the severity law already
+ * encodes it (a `differs` row can never carry `green`, and while klippy
+ * is down nothing greens at all). Kept in the signature so call sites read
+ * as the law they implement.
+ */
+export function getFlashButtonClass(
+  _verdict: FirmwareVerdict | null,
+  severity: FirmwareSeverity,
+): string {
+  return BUTTON_COLORS[severity] || BUTTON_COLORS.neutral;
+}
+
+/** The board's flashed version when it RESOLVED; '' for unknown (D7 —
+ *  showing nothing is honest, a defaulted claim is not). */
+export function deviceVersionLabel(board: FirmwareBoardRow): string {
+  return board.verdict === 'unknown' ? '' : board.mcu_version;
+}
+
+/** The one affordance a `differs` row earns — labelled sync-to-HOST,
+ *  never behind/ahead (the payload carries no ordering). */
+export function syncAffordanceLabel(board: FirmwareBoardRow, hostVersion: string): string {
+  if (board.verdict !== 'differs') {
+    return '';
+  }
+  return hostVersion ? `sync board to host version ${hostVersion}` : 'sync board to host';
+}
+
+/** Card chip in the flashModeChip idiom: null = render nothing (unknown /
+ *  neutral-and-versionless), otherwise a label + a soft tone class. */
+export function boardStatusChip(
+  board: FirmwareBoardRow,
+): { label: string; tone: string } | null {
+  if (board.severity === 'red') {
+    return board.note === 'unresponsive'
+      ? { label: 'not responding', tone: 'text-[var(--color-danger-strong)]' }
+      : { label: 'version mismatch', tone: 'text-[var(--color-danger-strong)]' };
+  }
+  if (board.severity === 'yellow') {
+    return { label: 'reflash recommended', tone: 'text-[var(--color-warning-text-soft)]' };
+  }
+  if (board.severity === 'green') {
+    return { label: 'up to date', tone: 'text-[var(--color-text-secondary)]' };
+  }
+  // neutral: version facts may still show, but they tint nothing.
+  if (board.verdict === 'unknown') {
+    return null;
+  }
+  return {
+    label: board.verdict === 'up_to_date' ? 'up to date' : 'version mismatch',
+    tone: 'text-[var(--color-text-secondary)]',
+  };
+}
+
+/** True exactly when the row is flagged (red/yellow) — the card's warning/
+ *  error label gate. Unknown/neutral rows never claim attention. */
+export function deviceNeedsAttention(board: FirmwareBoardRow): boolean {
+  return board.severity === 'red' || board.severity === 'yellow';
+}
+
+/**
+ * Post-flash klippy wait (plan refresh law): poll every 1 s, max 20 tries,
+ * EARLY-EXIT on state==='error' (the version-driven severity + culprit can
+ * render immediately — don't make the user wait out the budget), 'ready'
+ * once klippy is back. `'exhausted'` tells the caller to keep the PREVIOUS
+ * verdicts tagged stale with a manual Refresh — never flip to unknown.
+ * A fetch that throws mid-restart counts as another not-ready try.
+ */
+export async function pollKlipperAfterFlash(
+  fetchState: () => Promise<{ state: string }>,
+  { intervalMs = 1000, maxTries = 20 }: { intervalMs?: number; maxTries?: number } = {},
+): Promise<'ready' | 'error' | 'exhausted'> {
+  for (let attempt = 0; attempt < maxTries; attempt += 1) {
+    try {
+      const status = await fetchState();
+      if (status.state === 'ready') {
+        return 'ready';
+      }
+      if (status.state === 'error') {
+        return 'error';
+      }
+    } catch {
+      // backend briefly unreachable while klippy restarts — keep polling
+    }
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+  return 'exhausted';
+}

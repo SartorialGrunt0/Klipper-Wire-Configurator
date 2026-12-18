@@ -1,0 +1,140 @@
+/**
+ * flashFirmware — pure helpers for the flash wizard's firmware-version
+ * surface (plan Task 2.1). Laws pinned here:
+ * - colour tokens ONLY: never structural classes, never a `disabled:` class
+ *   (StepSummary owns its disabled arm);
+ * - the single-enum law: the chip never says newer/older/behind/ahead —
+ *   only that a version DIFFERS;
+ * - D7: unknown shows NOTHING version-wise.
+ */
+import { describe, expect, it, vi, afterEach } from 'vitest';
+
+import {
+  boardStatusChip,
+  deviceNeedsAttention,
+  deviceVersionLabel,
+  getFlashButtonClass,
+  pollKlipperAfterFlash,
+  syncAffordanceLabel,
+} from '../flashFirmware';
+import type { FirmwareBoardRow } from '../../services/api';
+
+const row = (over: Partial<FirmwareBoardRow> = {}): FirmwareBoardRow => ({
+  device: '/dev/ttyACM0',
+  mcu_name: 'mcu',
+  verdict: 'up_to_date',
+  mcu_version: '29d4ec2',
+  severity: 'green',
+  note: null,
+  deprecations: [],
+  ...over,
+});
+
+describe('getFlashButtonClass — colour tokens only', () => {
+  it('maps the four severities to the palette the Save button uses', () => {
+    expect(getFlashButtonClass('up_to_date', 'green')).toContain('color-success-strong');
+    expect(getFlashButtonClass('differs', 'yellow')).toContain('color-warning');
+    expect(getFlashButtonClass(null, 'red')).toContain('color-danger-strong');
+    expect(getFlashButtonClass(null, 'neutral')).toContain('color-bg-tertiary');
+  });
+
+  it('never emits a disabled: or structural class', () => {
+    for (const severity of ['red', 'yellow', 'green', 'neutral'] as const) {
+      const cls = getFlashButtonClass('differs', severity);
+      expect(cls).not.toContain('disabled:');
+      expect(cls).not.toContain('px-');
+      expect(cls).not.toContain('rounded');
+    }
+  });
+
+  it('a differing verdict never greens the button (no ordering claims)', () => {
+    expect(getFlashButtonClass('differs', 'neutral')).not.toContain('color-success-strong');
+  });
+});
+
+describe('deviceVersionLabel / syncAffordanceLabel / boardStatusChip', () => {
+  it('shows the board version when it resolved', () => {
+    expect(deviceVersionLabel(row())).toBe('29d4ec2');
+    expect(deviceVersionLabel(row({ verdict: 'differs', mcu_version: '9a0b1c2' }))).toBe('9a0b1c2');
+  });
+
+  it('shows NOTHING version-wise when the version is unknown (D7)', () => {
+    expect(deviceVersionLabel(row({ verdict: 'unknown', mcu_version: '' }))).toBe('');
+    expect(boardStatusChip(row({ verdict: 'unknown', mcu_version: '', severity: 'neutral' }))).toBeNull();
+    expect(syncAffordanceLabel(row({ verdict: 'unknown', mcu_version: '', severity: 'neutral' }), '29d4ec2')).toBe('');
+  });
+
+  it('names the sync affordance directionally: sync to the HOST version', () => {
+    const label = syncAffordanceLabel(row({ verdict: 'differs', mcu_version: '9a0b1c2', severity: 'yellow' }), '29d4ec2');
+    expect(label).toContain('sync');
+    expect(label).toContain('29d4ec2');
+    expect(label.toLowerCase()).not.toMatch(/newer|older|behind|ahead|behind/);
+  });
+
+  it('the chip never claims newer or older — only differs / up to date', () => {
+    for (const r of [
+      row({ severity: 'green' }),
+      row({ verdict: 'differs', mcu_version: '9a0b1c2', severity: 'yellow' }),
+      row({ verdict: 'differs', mcu_version: '9a0b1c2', severity: 'red' }),
+    ]) {
+      const chip = boardStatusChip(r);
+      expect(chip).not.toBeNull();
+      expect(chip!.label.toLowerCase()).not.toMatch(/newer|older|behind|ahead/);
+    }
+    expect(boardStatusChip(row())!.label.toLowerCase()).toContain('up to date');
+    expect(boardStatusChip(row({ verdict: 'differs', mcu_version: '9a0b1c2', severity: 'red' }))).toBeTruthy();
+  });
+
+  it('deviceNeedsAttention is true exactly for red/yellow rows', () => {
+    expect(deviceNeedsAttention(row({ severity: 'red' }))).toBe(true);
+    expect(deviceNeedsAttention(row({ severity: 'yellow', verdict: 'differs' }))).toBe(true);
+    expect(deviceNeedsAttention(row({ severity: 'green' }))).toBe(false);
+    expect(deviceNeedsAttention(row({ severity: 'neutral', verdict: 'unknown' }))).toBe(false);
+  });
+});
+
+describe('pollKlipperAfterFlash — 1 s x 20, early-exit on error, exhausted ≠ unknown', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function run(fetchState: () => Promise<{ state: string }>, triesToAdvance: number) {
+    vi.useFakeTimers();
+    const promise = pollKlipperAfterFlash(fetchState);
+    for (let i = 0; i < triesToAdvance + 2 && i < 40; i += 1) {
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    return await promise;
+  }
+
+  it('resolves ready once klippy is back', async () => {
+    let calls = 0;
+    const outcome = await run(async () => {
+      calls += 1;
+      return { state: calls >= 3 ? 'ready' : 'startup' };
+    }, 3);
+    expect(outcome).toBe('ready');
+    expect(calls).toBe(3);
+  });
+
+  it('aborts early when klippy comes up in state=error (severity must render now, not at try 20)', async () => {
+    let calls = 0;
+    const outcome = await run(async () => {
+      calls += 1;
+      return { state: calls >= 2 ? 'error' : 'startup' };
+    }, 20);
+    expect(outcome).toBe('error');
+    // Never polled past the error.
+    expect(calls).toBe(2);
+  });
+
+  it('reports exhausted after the 20 s budget, never silently unknown', async () => {
+    let calls = 0;
+    const outcome = await run(async () => {
+      calls += 1;
+      return { state: 'startup' };
+    }, 30);
+    expect(outcome).toBe('exhausted');
+    expect(calls).toBe(20);
+  });
+});
