@@ -342,6 +342,12 @@ export const useWizardStore = create<WizardState>((set) => ({
     // Retention law: the PREVIOUS job's output dies exactly here.
     // Refresh law: so do the firmware verdicts — a stale version chip
     // surviving a flash into the next view would lie about the board.
+    // Epoch law (round-4): move BOTH targets' epochs with the clear, so
+    // an in-flight GET (issued before the job, e.g. the boot probe after
+    // slow scans) lands tagged stale — pre-flash facts may not pose as
+    // current just because the response arrives after the clear.
+    firmwareStaleEpoch.klipper += 1;
+    firmwareStaleEpoch.katapult += 1;
     set({
       job,
       jobStatus: null,

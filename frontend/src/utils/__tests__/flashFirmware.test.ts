@@ -23,6 +23,8 @@ import {
   syncAffordanceLabel,
 } from '../flashFirmware';
 import type { FirmwareBoardRow, FirmwareStatusPayload } from '../../services/api';
+import { getSaveButtonClass } from '../saveButtonClass';
+import type { ValidationResult } from '../../types/config';
 
 const row = (over: Partial<FirmwareBoardRow> = {}): FirmwareBoardRow => ({
   device: '/dev/ttyACM0',
@@ -47,6 +49,24 @@ describe('getFirmwareStatusButtonClass — the Save button vocabulary, on the to
     expect(getFirmwareStatusButtonClass('red')).toBe(
       'bg-[var(--color-danger-strong)] text-white hover:bg-[var(--color-danger-hover)]',
     );
+  });
+
+  it('the vocabulary IS the Save button function\'s output, per state', () => {
+    // Drift law: if saveButtonClass.ts ever repaints, the equivalence test
+    // here goes red — the BUTTON_COLORS copy may not rot silently.
+    const warn: ValidationResult = {
+      has_errors: false, has_warnings: true,
+      errors: [{ severity: 'warning', section: 's', param: 'p', message: 'm', line_number: 1 }],
+    };
+    const err: ValidationResult = {
+      has_errors: true, has_warnings: false,
+      errors: [{ severity: 'error', section: 's', param: 'p', message: 'm', line_number: 1 }],
+    };
+    expect(getFirmwareStatusButtonClass(null)).toBe(getSaveButtonClass(false, {}));
+    expect(getFirmwareStatusButtonClass('neutral')).toBe(getSaveButtonClass(false, {}));
+    expect(getFirmwareStatusButtonClass('green')).toBe(getSaveButtonClass(true, {}));
+    expect(getFirmwareStatusButtonClass('yellow')).toBe(getSaveButtonClass(true, { a: warn }));
+    expect(getFirmwareStatusButtonClass('red')).toBe(getSaveButtonClass(true, { a: err }));
   });
 
   it('a check that never ran is the Save button\'s resting grey — never green', () => {
