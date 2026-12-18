@@ -150,7 +150,7 @@ def test_query_failure_degrades_versions_to_empty(monkeypatch):
 def test_deprecation_warnings_read_the_item_list(monkeypatch):
     send, calls = _fake_sender({
         "objects/query": _result({"status": {"configfile": {"warnings": [
-            {"type": "deprecated_mcu_code", "mcu": "mcu rpi",
+            {"type": "deprecated_mcu_code", "mcu": "rpi",
              "feature": "STEPPER_STEP_BOTH_EDGE",
              "message": "MCU 'mcu rpi' has deprecated code"},
             {"type": "runtime_warning", "message": "some other notice"},
@@ -164,7 +164,7 @@ def test_deprecation_warnings_read_the_item_list(monkeypatch):
     assert query["objects"] == {"configfile": ["warnings"]}
     # Entries pass through RAW — filtering by type is the pure module's law.
     assert warnings == [
-        {"type": "deprecated_mcu_code", "mcu": "mcu rpi",
+        {"type": "deprecated_mcu_code", "mcu": "rpi",
          "feature": "STEPPER_STEP_BOTH_EDGE",
          "message": "MCU 'mcu rpi' has deprecated code"},
         {"type": "runtime_warning", "message": "some other notice"},
@@ -275,3 +275,34 @@ def test_remaining_budget_caps_each_socket_timeout(monkeypatch):
 
     assert calls, "the deadline must not pre-expire the whole probe"
     assert all(timeout <= 1.0 for (_m, _p, timeout) in calls)
+
+
+def test_git_fallback_deadline_expired_never_spawns_git(monkeypatch):
+    calls = []
+
+    def fake_run(*args, **kwargs):
+        calls.append(args)
+        raise AssertionError("an expired budget must not spawn a git subprocess")
+
+    monkeypatch.setattr(native_services.subprocess, "run", fake_run)
+    assert native_services.resolve_checkout_version(
+        "/opt/klipper", deadline=time.monotonic() - 1.0) == ""
+    assert calls == []
+
+
+def test_git_fallback_timeout_is_capped_by_remaining_budget(monkeypatch):
+    recorded = {}
+
+    class _Completed:
+        returncode = 0
+        stdout = "29d4ec2\n"
+        stderr = ""
+
+    def fake_run(*args, **kwargs):
+        recorded["timeout"] = kwargs.get("timeout")
+        return _Completed()
+
+    monkeypatch.setattr(native_services.subprocess, "run", fake_run)
+    assert native_services.resolve_checkout_version(
+        "/opt/klipper", deadline=time.monotonic() + 2.0) == "29d4ec2"
+    assert recorded["timeout"] is not None and recorded["timeout"] <= 2.0

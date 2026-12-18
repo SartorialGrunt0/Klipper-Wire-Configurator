@@ -1185,7 +1185,10 @@ def _send_klipper_request_safe(
         return None
     try:
         return _send_klipper_request(method, params, timeout=timeout)
-    except (FileNotFoundError, RuntimeError, TimeoutError, ValueError):
+    except (OSError, RuntimeError, ValueError):
+        # OSError covers FileNotFoundError/TimeoutError/ConnectionError;
+        # RuntimeError keeps today's wrapped-socket failures. Probe must
+        # never crash the route (degrade to absence of information).
         return None
 
 
@@ -1272,17 +1275,28 @@ def collect_deprecation_warnings(deadline: float | None = None) -> list[Any]:
     return list(configfile_status.get("warnings") or [])
 
 
-def resolve_checkout_version(checkout_path: str) -> str:
+def resolve_checkout_version(checkout_path: str, deadline: float | None = None) -> str:
     """``git describe`` of a checkout — klippy's exact build argv
     (scripts/buildcommands.py), so the fallback string is shaped identically
     to a reported version. Fallback ONLY (running info is authoritative);
-    failure yields '' (unknown), never a guessed version."""
+    failure yields '' (unknown), never a guessed version.
+
+    ``deadline`` (monotonic) caps the SUBPROCESS like the UDS probes: the
+    route-total budget must bound every read, not just gate this call's
+    start — a wedged git could otherwise run its full timeout on top of an
+    already-spent budget."""
+    timeout = 10.0
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return ""
+        timeout = min(10.0, remaining)
     try:
         completed = subprocess.run(
             ["git", "-C", str(checkout_path), "describe", "--always", "--tags", "--long", "--dirty"],
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=timeout,
             check=False,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired):

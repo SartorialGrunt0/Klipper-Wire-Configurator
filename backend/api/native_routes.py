@@ -578,8 +578,10 @@ def flash_target_firmware_status(
         # checkout's — the compared versions are KLIPPER's). Only while the
         # request budget has time left for a subprocess.
         resolved, _resolve_error = resolve_flash_target_checkout("klipper", None, persist=False)
-        if resolved is not None and time.monotonic() < deadline:
-            signals["host_version"] = resolve_checkout_version(str(resolved))
+        if resolved is not None:
+            # The deadline bounds the SUBPROCESS too (not just this call's
+            # start): a wedged git gets only the budget's remaining time.
+            signals["host_version"] = resolve_checkout_version(str(resolved), deadline=deadline)
     payload = build_firmware_status({
         **signals,
         "warnings": warnings,

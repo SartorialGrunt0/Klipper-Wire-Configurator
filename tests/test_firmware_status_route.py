@@ -41,9 +41,11 @@ def test_firmware_status_url_is_registered_no_shadow():
 def _wire(monkeypatch, *, signals=None, warnings=None, config_raises=None,
           checkout_version='', checkout=None):
     state = {"git_called": False, "checkout_version": checkout_version,
-             "resolver_requested": "NOT-CALLED"}
+             "resolver_requested": "NOT-CALLED",
+             "collector_deadline": "MISSING", "git_deadline": "MISSING"}
 
     def fake_live_versions(**kwargs):
+        state["collector_deadline"] = kwargs.get("deadline", "MISSING")
         return dict(signals or {
             "state": "ready", "state_message": "Printer is ready",
             "host_version": "29d4ec2-dirty", "mcu_versions": {},
@@ -52,8 +54,9 @@ def _wire(monkeypatch, *, signals=None, warnings=None, config_raises=None,
     def fake_warnings(**kwargs):
         return list(warnings or [])
 
-    def fake_checkout_version(checkout_path):
+    def fake_checkout_version(checkout_path, **kwargs):
         state["git_called"] = True
+        state["git_deadline"] = kwargs.get("deadline", "MISSING")
         return state["checkout_version"]
 
     def fake_load(base, seeds):
@@ -187,3 +190,26 @@ def test_unsupported_target_is_404_like_every_other_flash_route(monkeypatch):
     _wire(monkeypatch)
     response = client.get('/api/native/flash/moonraker/firmware-status')
     assert response.status_code == 404
+
+
+def test_route_threads_the_deadline_into_every_probe(monkeypatch):
+    # Round-2 review: a fake that swallows **kwargs would let 'deadline='
+    # vanish from the call sites with the suite green. Pin the threading:
+    # collectors AND the git fallback must receive the route budget.
+    import time as _time
+
+    state = _wire(monkeypatch,
+                  signals={"state": "ready", "state_message": "Printer is ready",
+                           "host_version": "", "mcu_versions": {}},
+                  checkout="/opt/klipper")
+
+    response = client.get("/api/native/flash/klipper/firmware-status",
+                          params=[("device", "/dev/ttyACM0")])
+
+    assert response.status_code == 200
+    budget = native_routes.FIRMWARE_STATUS_ROUTE_BUDGET
+    for key in ("collector_deadline", "git_deadline"):
+        value = state[key]
+        assert value != "MISSING", f"{key}: route dropped the deadline kwarg"
+        assert value is not None, f"{key}: collectors require a real deadline"
+        assert _time.monotonic() - 1.0 < value < _time.monotonic() + budget + 5.0, key
