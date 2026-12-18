@@ -88,6 +88,50 @@ export function deviceNeedsAttention(board: FirmwareBoardRow): boolean {
   return board.severity === 'red' || board.severity === 'yellow';
 }
 
+/**
+ * The Flash button's severity — the severity law's CALL-SITE ordering:
+ * 1. B-L1 first: an unreadable printer state labels the button Proceed
+ *    and stays GREEN (the guard callout tells the story);
+ * 2. a printer-global red outranks the selected board's row — klippy
+ *    won't start is a printer fact even when the culprit is another
+ *    board and THIS row reads neutral/up_to_date;
+ * 3. otherwise the selected board's own severity rides, then the
+ *    payload's; 4. no data at all keeps today's green (a check that
+ *    never ran must not repaint the button).
+ */
+export function firmwareButtonSeverity(
+  board: FirmwareBoardRow | null,
+  payload: FirmwareStatusPayload | null,
+  printGuardActive: boolean,
+): FirmwareSeverity {
+  if (printGuardActive) {
+    return 'green';
+  }
+  if (payload?.severity === 'red') {
+    return 'red';
+  }
+  return board?.severity ?? payload?.severity ?? 'green';
+}
+
+/**
+ * The backend's culprit list uses klipper's SHORT MCU names
+ * (mcu_name.split()[-1] — error_mcu.py). Users know boards by their
+ * detected device string, so map each culprit to the row whose object
+ * name's last token matches; an unmatched name stays the raw name
+ * (never silently dropped).
+ */
+export function culpritDisplayNames(payload: FirmwareStatusPayload | null): string[] {
+  if (!payload) {
+    return [];
+  }
+  return payload.culprit.map((name) => {
+    const row = payload.boards.find(
+      (board) => board.mcu_name.split(/\s+/).filter(Boolean).pop() === name || board.mcu_name === name,
+    );
+    return row ? row.device : name;
+  });
+}
+
 /** The board row for a card/device string — the join keys EXCLUSIVELY
  *  through normalizeDeviceKey (the CAN key mirror: a bare UUID ≡
  *  can0:<uuid>; a can1: spelling is a DIFFERENT device, per the

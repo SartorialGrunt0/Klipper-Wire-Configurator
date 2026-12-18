@@ -151,7 +151,8 @@ export function useFlashJob() {
       // Refresh law: the version verdicts are about to be WRONG (the
       // board just changed firmware, klippy is restarting) — refetch
       // once klippy is back, never show pre-flash verdicts as current.
-      void refreshFirmwareAfterFlash(target);
+      const rescans = [scanDevices('klipper', true), scanDevices('katapult', true)];
+      void refreshFirmwareAfterFlash(target, rescans);
     }
   }, []);
 
@@ -315,23 +316,40 @@ export function useFlashJob() {
  * Post-flash firmware re-check (plan refresh law): klippy restarts after
  * every flash, so poll klippy/status at 1 s x 20 — EARLY-EXIT on
  * state==='error' so a red version verdict renders immediately instead
- * of at try 20 — then refetch the verdicts for the CURRENT candidates.
- * Budget exhaustion is NOT unknown: the previous payload is kept and
- * tagged stale (Review-step Refresh affordance), never silently flipped.
+ * of at try 20 — wait for the post-flash device RESCANS, then refetch
+ * the verdicts for the CURRENT candidates. Budget exhaustion is never a
+ * silent pretend-fresh: the current facts are fetched AND the slice is
+ * tagged stale (Review-step Refresh affordance). beginJob cleared the
+ * pre-flash verdicts (refresh law), so "keep the previous payload" is
+ * not an available state here — honest current facts + the stale tag is
+ * the reconciliation of the two laws.
  */
-async function refreshFirmwareAfterFlash(target: FlashTargetKey): Promise<void> {
+async function refreshFirmwareAfterFlash(
+  target: FlashTargetKey,
+  rescans: Promise<unknown>[],
+): Promise<void> {
   const outcome = await pollKlipperAfterFlash(() => api.getKlipperStatus());
-  const store = useWizardStore.getState();
+  // Candidates must be the POST-flash ones: wait for the rescans finalize
+  // fired, or the fetch would join against stale device strings while the
+  // dialog's settled-flag effect never re-fires to correct them.
+  await Promise.allSettled(rescans);
+  const settled = useWizardStore.getState();
+  await settled.fetchFirmwareStatus(target, firmwareCandidateValues(settled.panels));
+  const after = useWizardStore.getState();
   if (outcome === 'exhausted') {
-    store.markFirmwareStale(target);
+    // Exhaustion vs the refresh law: beginJob already cleared the verdicts,
+    // so "keep the previous ones" is not an available state — instead the
+    // CURRENT facts are fetched (klippy-down rows honestly unknown) and the
+    // slice is tagged stale: the Review callout says "check went stale"
+    // with Refresh. Never a silent pretend-fresh.
+    after.markFirmwareStale(target);
     return;
   }
-  await store.fetchFirmwareStatus(target, firmwareCandidateValues(store.panels));
-  if (outcome === 'ready' && store.job?.origin === 'started' && store.job.target === target) {
+  if (outcome === 'ready' && after.job?.origin === 'started' && after.job.target === target) {
     // Job-identity law: only a job THIS wizard started may be reported
     // as the update — an adopted/reattached job gets the plain
     // completion message finalize already wrote, no sync claim.
-    store.updatePanel(target, (panel) => ({
+    after.updatePanel(target, (panel) => ({
       ...panel,
       message: 'Flash completed — board firmware is synced to the host version.',
       messageTone: 'success',

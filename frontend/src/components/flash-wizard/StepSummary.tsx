@@ -21,7 +21,7 @@ import {
   mergeDeviceCandidates,
 } from '../../utils/flashPanel';
 import { downloadableArtifacts, formatDeviceLabel } from '../../utils/flashWizard';
-import { findBoardRow, getFlashButtonClass } from '../../utils/flashFirmware';
+import { culpritDisplayNames, findBoardRow, firmwareButtonSeverity, getFlashButtonClass } from '../../utils/flashFirmware';
 import HelpPopover from '../firmware/HelpPopover';
 import type { WizardEngine } from './wizardEngine';
 import type { FirmwareSliceState, WizardPanelState } from '../../stores/wizardStore';
@@ -106,20 +106,23 @@ export default function StepSummary({
     // blocked those methods against StepParams' own contract.
     || (methodState.device_required && !device.trim());
 
-  // Severity law (services/firmware_status.py): the board row decides the
-  // button tint when it resolved; otherwise the payload-level verdict;
-  // no data at all keeps TODAY's green (no visual regression when the
-  // check hasn't run / can't run). The print-guard arm keeps B-L1: an
-  // unreadable printer state labels the button Proceed and stays GREEN —
-  // the guard callout above is what tells the story.
+  // Severity law (services/firmware_status.py) via the pure helper: the
+  // print guard keeps B-L1 (Proceed stays GREEN — the guard callout above
+  // is what tells the story); a printer-global red outranks the selected
+  // board's row (Klipper won't start even when another board is the
+  // culprit); otherwise the board row rides, then the payload, then
+  // today's green when no data exists.
   const firmwareBoard = findBoardRow(firmwareStatus.payload, device.trim());
-  const firmwareSeverity: 'red' | 'yellow' | 'green' | 'neutral' = printGuardNotice
-    ? 'green'
-    : firmwareBoard?.severity ?? firmwareStatus.payload?.severity ?? 'green';
+  const firmwareSeverity = firmwareButtonSeverity(
+    firmwareBoard,
+    firmwareStatus.payload,
+    Boolean(printGuardNotice),
+  );
   const firmwarePayload = firmwareStatus.payload;
-  const culpritText = firmwarePayload?.culprit.length
-    ? firmwarePayload.culprit.join(', ')
-    : 'a board';
+  // Culprits arrive as klipper SHORT names — mapped to the detected
+  // device strings the user actually sees (unmatched names stay raw).
+  const culpritNames = culpritDisplayNames(firmwarePayload);
+  const culpritText = culpritNames.length ? culpritNames.join(', ') : 'a board';
 
   async function saveCheckout() {
     const error = await engine.applyCheckoutPath(target, checkoutDraft.trim());
@@ -259,6 +262,21 @@ export default function StepSummary({
           <p className="text-xs text-[var(--color-danger-text)]">
             Klipper cannot reach {culpritText} — its version is unreadable while it&apos;s unresponsive.
             Reset or re-plug the board, then refresh the version check.
+          </p>
+        </div>
+      )}
+      {firmwareStatus.error && !firmwareStatus.payload && (
+        <div className="rounded-xl border border-[var(--color-bg-tertiary)] p-3">
+          <p className="text-xs text-[var(--color-text-secondary)]">
+            The version check could not complete: {firmwareStatus.error}
+            {' '}
+            <button
+              type="button"
+              onClick={onRefreshFirmware}
+              className="font-semibold text-[var(--color-accent)] hover:underline"
+            >
+              Try again
+            </button>
           </p>
         </div>
       )}

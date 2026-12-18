@@ -816,29 +816,50 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
 
   // ── firmware-version wiring (plan Task 3.3) ──────────────────────────
   const scanSettledAll = store.panels.klipper.devicesScanSettled && store.panels.katapult.devicesScanSettled;
+  const firmwareFetchSigRef = useRef('');
   useEffect(() => {
     // Fetch AFTER the mount scans settle — the route runs no scan of
     // its own (CLEAR_NODE_ID law), so the candidates ride as params.
+    // The signature guard makes the AUTO fetch idempotent: target flips
+    // and post-flash rescan settles that end at the SAME candidate set
+    // must not fire a second identical GET racing (and late-overwriting)
+    // the first. A real change — target or candidate set — changes the
+    // signature and fetches. Explicit Refresh is user intent and bypasses
+    // this ref by design.
     if (!scanSettledAll) {
+      // A scan is running — whatever was fetched before is about to be
+      // about a superseded device list; invalidate the signature so the
+      // next settle always re-fetches (otherwise a reopen that lands on
+      // the same candidates would silently skip the check).
+      firmwareFetchSigRef.current = '';
       return;
     }
     const state = useWizardStore.getState();
-    void state.fetchFirmwareStatus(state.target, firmwareCandidateValues(state.panels));
-  }, [scanSettledAll, store.target]);
+    const candidates = firmwareCandidateValues(state.panels);
+    const signature = `${state.target}|${candidates.join(',')}`;
+    if (signature === firmwareFetchSigRef.current) {
+      return;
+    }
+    firmwareFetchSigRef.current = signature;
+    void state.fetchFirmwareStatus(state.target, candidates);
+  }, [scanSettledAll, store.target, store.panels]);
 
   const handleFirmwareRefresh = useCallback(() => {
     const state = useWizardStore.getState();
     void state.fetchFirmwareStatus(state.target, firmwareCandidateValues(state.panels));
   }, []);
 
-  const handleFirmwareUpdate = useCallback(async (boardDevice: string) => {
-    // Task 4.1: NEVER a bare setStep(Review) — that would PUT the
-    // previous board's assignments. Select the card exactly like a
-    // card pick (fromCard law) and ride the existing handleTargetNext
-    // branch: profile applies → Review, no match → Params.
-    useWizardStore.getState().setDevice(boardDevice, { fromCard: true });
-    await handleTargetNext();
-  }, [handleTargetNext]);
+  function handleFirmwareUpdate(boardDevice: string) {
+    // Task 4.1: run the SAME handler a card click runs — beginTargetMutation
+    // + the device-inferred method sync (a bare setDevice would leave the
+    // PREVIOUS board's flashMethod in the panel, and the Params-Next save
+    // would persist it onto this board). Then ride the existing
+    // handleTargetNext branch: profile applies → Review, no match →
+    // Params. NEVER a bare setStep(Review) — that would PUT the wrong
+    // board's assignments.
+    handleDeviceChange(boardDevice, true);
+    void handleTargetNext();
+  }
 
   const handleParamsNext = useCallback(async () => {
     setParamsError(null);

@@ -11,7 +11,9 @@ import { describe, expect, it, vi, afterEach } from 'vitest';
 
 import {
   boardStatusChip,
+  culpritDisplayNames,
   findBoardRow,
+  firmwareButtonSeverity,
   firmwareCandidateValues,
   deviceNeedsAttention,
   deviceVersionLabel,
@@ -70,7 +72,7 @@ describe('deviceVersionLabel / syncAffordanceLabel / boardStatusChip', () => {
     const label = syncAffordanceLabel(row({ verdict: 'differs', mcu_version: '9a0b1c2', severity: 'yellow' }), '29d4ec2');
     expect(label).toContain('sync');
     expect(label).toContain('29d4ec2');
-    expect(label.toLowerCase()).not.toMatch(/newer|older|behind|ahead|behind/);
+    expect(label.toLowerCase()).not.toMatch(/newer|older|behind|ahead/);
   });
 
   it('the chip never claims newer or older — only differs / up to date', () => {
@@ -175,5 +177,81 @@ describe('findBoardRow / firmwareCandidateValues — the join + the payload cont
       },
     } as unknown as Parameters<typeof firmwareCandidateValues>[0];
     expect(firmwareCandidateValues(panels)).toEqual(['/dev/ttyACM0', 'can0:aabbccddeeff']);
+  });
+});
+
+
+describe('firmwareButtonSeverity — printer facts outrank board facts', () => {
+  const payloadWith = (severity: 'red' | 'yellow' | 'green' | 'neutral'): FirmwareStatusPayload => ({
+    host_version: '29d4ec2',
+    severity,
+    error: severity === 'red' ? 'connect' : null,
+    culprit: [],
+    boards: [],
+    target: 'klipper',
+    config_error: null,
+  });
+
+  it('a printer-global red outranks the selected board\'s healthy row', () => {
+    // "Klipper won't start" is the fact the button must tell — a neutral
+    // row on the SELECTED board (the culprit is some other board) may not
+    // mask the printer-wide red.
+    expect(firmwareButtonSeverity(row({ severity: 'neutral' }), payloadWith('red'), false)).toBe('red');
+    expect(firmwareButtonSeverity(null, payloadWith('red'), false)).toBe('red');
+  });
+
+  it('the print guard keeps B-L1: Proceed stays GREEN over everything', () => {
+    expect(firmwareButtonSeverity(row({ severity: 'red' }), payloadWith('red'), true)).toBe('green');
+  });
+
+  it('no data keeps today\'s green (no visual regression when the check never ran)', () => {
+    expect(firmwareButtonSeverity(null, null, false)).toBe('green');
+    expect(firmwareButtonSeverity(row({ severity: 'yellow', verdict: 'differs' }), null, false)).toBe('yellow');
+  });
+
+  it('board severity rides while the payload is not red', () => {
+    expect(firmwareButtonSeverity(row({ severity: 'yellow', verdict: 'differs' }), payloadWith('yellow'), false)).toBe('yellow');
+    expect(firmwareButtonSeverity(row({ severity: 'neutral', verdict: 'unknown' }), payloadWith('neutral'), false)).toBe('neutral');
+    expect(firmwareButtonSeverity(row({ severity: 'green' }), payloadWith('green'), false)).toBe('green');
+  });
+});
+
+
+describe('culpritDisplayNames — the callout must name what the user sees', () => {
+  // The backend names culprits with klipper's short MCU names
+  // (mcu_name.split()[-1] — error_mcu.py); users know the board by its
+  // DETECTED device string. Map short name -> row (last token of the
+  // row's object name), fall back to the raw name when no row matches.
+  const rowsPayload = (culprit: string[]): FirmwareStatusPayload => ({
+    host_version: '29d4ec2',
+    severity: 'red',
+    error: 'protocol',
+    culprit,
+    boards: [
+      row({ device: '/dev/ttyACM0', mcu_name: 'mcu' }),
+      row({ device: 'can0:11223344556677889900112233445566', mcu_name: 'mcu sb' }),
+    ],
+    target: 'klipper',
+    config_error: null,
+  });
+
+  it('a short culprit name maps to the matching board\'s device string', () => {
+    expect(culpritDisplayNames(rowsPayload(['sb']))).toEqual([
+      'can0:11223344556677889900112233445566',
+    ]);
+    expect(culpritDisplayNames(rowsPayload(['mcu']))).toEqual(['/dev/ttyACM0']);
+  });
+
+  it('all culprits map, and an unmatched name stays the raw name (never dropped)', () => {
+    expect(culpritDisplayNames(rowsPayload(['sb', 'mcu', 'risky']))).toEqual([
+      'can0:11223344556677889900112233445566',
+      '/dev/ttyACM0',
+      'risky',
+    ]);
+  });
+
+  it('no payload / no culprits yields nothing to name', () => {
+    expect(culpritDisplayNames(null)).toEqual([]);
+    expect(culpritDisplayNames(rowsPayload([]))).toEqual([]);
   });
 });
