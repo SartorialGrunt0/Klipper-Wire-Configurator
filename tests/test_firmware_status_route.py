@@ -125,7 +125,10 @@ def test_no_candidates_yields_empty_boards_and_host_severity_only(monkeypatch):
     body = client.get("/api/native/flash/klipper/firmware-status").json()
 
     assert body['boards'] == []
-    assert body['severity'] == 'green'  # host is healthy; no rows to claim
+    # Round-1 review: an all-clear claim needs an all-clear DETECTION —
+    # zero rows is "the check saw no boards", NOT green (vacuous green
+    # banned at every door, services/firmware_status.py severity law).
+    assert body['severity'] == 'neutral'
 
 
 def test_unreadable_config_degrades_rows_and_blocks_green(monkeypatch):

@@ -1222,6 +1222,13 @@ def collect_live_mcu_versions(deadline: float | None = None) -> dict[str, Any]:
     if list_response is not None:
         for name in (list_response.get("result", {}) or {}).get("objects", []) or []:
             name = str(name or "")
+            # Klipper MCU objects are 'mcu' and 'mcu <suffix>' (mcu.py
+            # registers one object per [mcu...] section). Prefix-only
+            # matching would drag in decoys klipper really registers —
+            # 'mcu_simulator' (extras/mcu_simulator.py), 'mcu_stats' —
+            # none of which carries mcu_version; querying them as item-
+            # lists adds nothing and risks a spurious query error.
+            # Pinned by decoy test.
             if name == "mcu" or name.startswith("mcu "):
                 mcu_object_names.append(name)
 

@@ -465,3 +465,16 @@ def test_deprecation_entry_names_the_short_mcu_name_and_tints_its_row():
     assert rows['/dev/ttyUSB1']['deprecations'] == ['Deprecated constant FREQ used by sb']
     assert rows['/dev/ttyACM0']['severity'] == 'green'
     assert rows['/dev/ttyACM0']['deprecations'] == []
+
+
+def test_firmware_status_no_rows_never_claims_green():
+    # Vacuous green banned at every door: ready + NO candidate rows (no
+    # device= params, or a scan that detected nothing) has checked nothing
+    # — an all-clear claim needs at least one all-clear board.
+    payload = build_firmware_status(_snapshot(
+        state="ready", state_message="Printer is ready",
+        host_version="29d4ec2", mcu_versions={},
+        config_mcus=[], candidates=[],
+    ))
+    assert payload["boards"] == []
+    assert payload["severity"] == "neutral"
