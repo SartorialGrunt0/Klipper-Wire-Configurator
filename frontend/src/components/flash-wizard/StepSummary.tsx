@@ -21,7 +21,7 @@ import {
   mergeDeviceCandidates,
 } from '../../utils/flashPanel';
 import { downloadableArtifacts, formatDeviceLabel } from '../../utils/flashWizard';
-import { culpritDisplayNames, findBoardRow, firmwareButtonSeverity, getFlashButtonClass } from '../../utils/flashFirmware';
+import { culpritDisplayNames } from '../../utils/flashFirmware';
 import HelpPopover from '../firmware/HelpPopover';
 import type { WizardEngine } from './wizardEngine';
 import type { FirmwareSliceState, WizardPanelState } from '../../stores/wizardStore';
@@ -106,18 +106,6 @@ export default function StepSummary({
     // blocked those methods against StepParams' own contract.
     || (methodState.device_required && !device.trim());
 
-  // Severity law (services/firmware_status.py) via the pure helper: the
-  // print guard keeps B-L1 (Proceed stays GREEN — the guard callout above
-  // is what tells the story); a printer-global red outranks the selected
-  // board's row (Klipper won't start even when another board is the
-  // culprit); otherwise the board row rides, then the payload, then
-  // today's green when no data exists.
-  const firmwareBoard = findBoardRow(firmwareStatus.payload, device.trim());
-  const firmwareSeverity = firmwareButtonSeverity(
-    firmwareBoard,
-    firmwareStatus.payload,
-    Boolean(printGuardNotice),
-  );
   const firmwarePayload = firmwareStatus.payload;
   // Culprits arrive as klipper SHORT names — mapped to the detected
   // device strings the user actually sees (unmatched names stay raw).
@@ -328,7 +316,7 @@ export default function StepSummary({
           type="button"
           onClick={() => onStart('flash')}
           disabled={flashDisabled}
-          className={`rounded-md px-4 py-2 text-xs font-semibold transition-colors ${getFlashButtonClass(firmwareBoard?.verdict ?? null, firmwareSeverity)} disabled:bg-[var(--color-bg-tertiary)] disabled:text-[var(--color-text-secondary)] disabled:hover:bg-[var(--color-bg-tertiary)]`}
+          className="rounded-md bg-[var(--color-success-strong)] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--color-success-hover)] disabled:bg-[var(--color-bg-tertiary)] disabled:text-[var(--color-text-secondary)] disabled:hover:bg-[var(--color-bg-tertiary)]"
         >
           {/* B-L1 law: while the print guard is unreadable the button is
               an explicit Proceed, never a quiet Flash. */}

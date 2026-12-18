@@ -8,14 +8,13 @@
  *   host version <X>" (directionally true — the flash makes
  *   mcu_version == host software_version either way);
  * - D7: an unresolvable version shows NOTHING version-wise;
- * - getFlashButtonClass returns COLOUR TOKENS ONLY (mirrors
- *   saveButtonClass.ts): the caller keeps its structural classes and its
+ * - the button helpers return COLOUR TOKENS ONLY (mirrors
+ *   saveButtonClass.ts): each caller keeps its structural classes and its
  *   disabled arm — appending here must never drop them.
  */
 import type { FirmwareBoardRow, FirmwareStatusPayload, FlashTargetKey, NativeFlashDeviceCandidate } from '../services/api';
 import { normalizeDeviceKey } from './flashWizard';
 
-type FirmwareVerdict = FirmwareBoardRow['verdict'];
 type FirmwareSeverity = FirmwareBoardRow['severity'];
 
 // The same palette saveButtonClass.ts established for the Save button —
@@ -28,17 +27,13 @@ const BUTTON_COLORS: Record<FirmwareSeverity, string> = {
 };
 
 /**
- * Flash-button colour from the board row's severity. `verdict` is part of
- * the plan's call signature but colours nothing: the severity law already
- * encodes it (a `differs` row can never carry `green`, and while klippy
- * is down nothing greens at all). Kept in the signature so call sites read
- * as the law they implement.
+ * The toolbar Flash button's status colour — the SAVE button's vocabulary
+ * (grey = nothing to report, green = healthy, yellow = warning, red =
+ * error), shared through the same BUTTON_COLORS map so the two buttons can
+ * never drift. Colour tokens only; the toolbar owns structure/disabled.
  */
-export function getFlashButtonClass(
-  _verdict: FirmwareVerdict | null,
-  severity: FirmwareSeverity,
-): string {
-  return BUTTON_COLORS[severity] || BUTTON_COLORS.neutral;
+export function getFirmwareStatusButtonClass(severity: FirmwareSeverity | null): string {
+  return severity ? BUTTON_COLORS[severity] || BUTTON_COLORS.neutral : BUTTON_COLORS.neutral;
 }
 
 /** The board's flashed version when it RESOLVED; '' for unknown (D7 —
@@ -89,28 +84,28 @@ export function deviceNeedsAttention(board: FirmwareBoardRow): boolean {
 }
 
 /**
- * The Flash button's severity — the severity law's CALL-SITE ordering:
- * 1. B-L1 first: an unreadable printer state labels the button Proceed
- *    and stays GREEN (the guard callout tells the story);
- * 2. a printer-global red outranks the selected board's row — klippy
- *    won't start is a printer fact even when the culprit is another
- *    board and THIS row reads neutral/up_to_date;
- * 3. otherwise the selected board's own severity rides, then the
- *    payload's; 4. no data at all keeps today's green (a check that
- *    never ran must not repaint the button).
+ * The toolbar button's severity: worst of the two panels' payload
+ * severities (red > yellow > green > neutral). Severity is the ONLY
+ * input — a degraded probe reads neutral backend-side and ranks lowest,
+ * so a panel with no facts never drowns one with facts, and `stale` (a
+ * slice tag that never edits the payload — wizardStore law) can never
+ * repaint the button: freshness belongs to the wizard's callouts.
  */
-export function firmwareButtonSeverity(
-  board: FirmwareBoardRow | null,
-  payload: FirmwareStatusPayload | null,
-  printGuardActive: boolean,
-): FirmwareSeverity {
-  if (printGuardActive) {
-    return 'green';
+export function firmwareToolbarSeverity(
+  klipper: FirmwareStatusPayload | null,
+  katapult: FirmwareStatusPayload | null,
+): FirmwareSeverity | null {
+  const rank: Record<FirmwareSeverity, number> = { neutral: 0, green: 1, yellow: 2, red: 3 };
+  let worst: FirmwareSeverity | null = null;
+  for (const payload of [klipper, katapult]) {
+    if (!payload) {
+      continue;
+    }
+    if (worst === null || rank[payload.severity] > rank[worst]) {
+      worst = payload.severity;
+    }
   }
-  if (payload?.severity === 'red') {
-    return 'red';
-  }
-  return board?.severity ?? payload?.severity ?? 'green';
+  return worst;
 }
 
 /**
@@ -170,6 +165,30 @@ export function firmwareCandidateValues(
     if (key && !seen.has(key)) {
       seen.add(key);
       values.push(candidate.value);
+    }
+  }
+  return values;
+}
+
+/**
+ * Same candidate law for the toolbar's BOOT probe, which holds raw scan
+ * responses instead of panel state: dedupe device strings across the two
+ * targets on the normalized key, drop blanks, and let a failed scan
+ * contribute nothing. Static candidates stay excluded for the firmware-
+ * candidateValues law's reason (keywords are not detected hardware).
+ */
+export function firmwareCandidateValuesFromScans(
+  responses: Array<{ candidates: NativeFlashDeviceCandidate[] } | null | undefined>,
+): string[] {
+  const seen = new Set<string>();
+  const values: string[] = [];
+  for (const response of responses) {
+    for (const candidate of response?.candidates ?? []) {
+      const key = normalizeDeviceKey(candidate.value);
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        values.push(candidate.value);
+      }
     }
   }
   return values;

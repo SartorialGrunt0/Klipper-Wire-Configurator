@@ -13,11 +13,12 @@ import {
   boardStatusChip,
   culpritDisplayNames,
   findBoardRow,
-  firmwareButtonSeverity,
   firmwareCandidateValues,
+  firmwareCandidateValuesFromScans,
+  firmwareToolbarSeverity,
+  getFirmwareStatusButtonClass,
   deviceNeedsAttention,
   deviceVersionLabel,
-  getFlashButtonClass,
   pollKlipperAfterFlash,
   syncAffordanceLabel,
 } from '../flashFirmware';
@@ -34,25 +35,32 @@ const row = (over: Partial<FirmwareBoardRow> = {}): FirmwareBoardRow => ({
   ...over,
 });
 
-describe('getFlashButtonClass — colour tokens only', () => {
-  it('maps the four severities to the palette the Save button uses', () => {
-    expect(getFlashButtonClass('up_to_date', 'green')).toContain('color-success-strong');
-    expect(getFlashButtonClass('differs', 'yellow')).toContain('color-warning');
-    expect(getFlashButtonClass(null, 'red')).toContain('color-danger-strong');
-    expect(getFlashButtonClass(null, 'neutral')).toContain('color-bg-tertiary');
+describe('getFirmwareStatusButtonClass — the Save button vocabulary, on the toolbar', () => {
+  it('maps severities to the EXACT classes the Save button uses', () => {
+    // One vocabulary, two buttons — the strings are the save button's, verbatim.
+    expect(getFirmwareStatusButtonClass('green')).toBe(
+      'bg-[var(--color-success-strong)] text-white hover:bg-[var(--color-success-hover)]',
+    );
+    expect(getFirmwareStatusButtonClass('yellow')).toBe(
+      'bg-[var(--color-warning)] text-[var(--color-on-warning)] hover:opacity-90',
+    );
+    expect(getFirmwareStatusButtonClass('red')).toBe(
+      'bg-[var(--color-danger-strong)] text-white hover:bg-[var(--color-danger-hover)]',
+    );
   });
 
-  it('never emits a disabled: or structural class', () => {
-    for (const severity of ['red', 'yellow', 'green', 'neutral'] as const) {
-      const cls = getFlashButtonClass('differs', severity);
+  it('a check that never ran is the Save button\'s resting grey — never green', () => {
+    expect(getFirmwareStatusButtonClass(null)).toContain('color-bg-tertiary');
+    expect(getFirmwareStatusButtonClass('neutral')).toContain('color-bg-tertiary');
+  });
+
+  it('emits colour tokens only — no structure, no disabled arm', () => {
+    for (const severity of ['red', 'yellow', 'green', 'neutral', null] as const) {
+      const cls = getFirmwareStatusButtonClass(severity);
       expect(cls).not.toContain('disabled:');
       expect(cls).not.toContain('px-');
       expect(cls).not.toContain('rounded');
     }
-  });
-
-  it('a differing verdict never greens the button (no ordering claims)', () => {
-    expect(getFlashButtonClass('differs', 'neutral')).not.toContain('color-success-strong');
   });
 });
 
@@ -181,41 +189,75 @@ describe('findBoardRow / firmwareCandidateValues — the join + the payload cont
 });
 
 
-describe('firmwareButtonSeverity — printer facts outrank board facts', () => {
-  const payloadWith = (severity: 'red' | 'yellow' | 'green' | 'neutral'): FirmwareStatusPayload => ({
+describe('firmwareToolbarSeverity — worst of the two panels, honest silence', () => {
+  const payloadWith = (
+    severity: 'red' | 'yellow' | 'green' | 'neutral',
+    over: Partial<FirmwareStatusPayload> = {},
+  ): FirmwareStatusPayload => ({
     host_version: '29d4ec2',
     severity,
-    error: severity === 'red' ? 'connect' : null,
+    error: null,
     culprit: [],
     boards: [],
     target: 'klipper',
     config_error: null,
+    ...over,
   });
 
-  it('a printer-global red outranks the selected board\'s healthy row', () => {
-    // "Klipper won't start" is the fact the button must tell — a neutral
-    // row on the SELECTED board (the culprit is some other board) may not
-    // mask the printer-wide red.
-    expect(firmwareButtonSeverity(row({ severity: 'neutral' }), payloadWith('red'), false)).toBe('red');
-    expect(firmwareButtonSeverity(null, payloadWith('red'), false)).toBe('red');
+  it('red outranks yellow outranks green outranks neutral', () => {
+    expect(firmwareToolbarSeverity(payloadWith('red'), payloadWith('green'))).toBe('red');
+    expect(firmwareToolbarSeverity(payloadWith('green'), payloadWith('yellow'))).toBe('yellow');
+    expect(firmwareToolbarSeverity(payloadWith('neutral'), payloadWith('green'))).toBe('green');
+    expect(firmwareToolbarSeverity(payloadWith('neutral'), payloadWith('neutral'))).toBe('neutral');
   });
 
-  it('the print guard keeps B-L1: Proceed stays GREEN over everything', () => {
-    expect(firmwareButtonSeverity(row({ severity: 'red' }), payloadWith('red'), true)).toBe('green');
+  it('a panel that never answered is silent, not alarming', () => {
+    expect(firmwareToolbarSeverity(null, payloadWith('green'))).toBe('green');
+    expect(firmwareToolbarSeverity(payloadWith('yellow'), null)).toBe('yellow');
+    expect(firmwareToolbarSeverity(null, null)).toBeNull();
   });
 
-  it('no data keeps today\'s green (no visual regression when the check never ran)', () => {
-    expect(firmwareButtonSeverity(null, null, false)).toBe('green');
-    expect(firmwareButtonSeverity(row({ severity: 'yellow', verdict: 'differs' }), null, false)).toBe('yellow');
-  });
-
-  it('board severity rides while the payload is not red', () => {
-    expect(firmwareButtonSeverity(row({ severity: 'yellow', verdict: 'differs' }), payloadWith('yellow'), false)).toBe('yellow');
-    expect(firmwareButtonSeverity(row({ severity: 'neutral', verdict: 'unknown' }), payloadWith('neutral'), false)).toBe('neutral');
-    expect(firmwareButtonSeverity(row({ severity: 'green' }), payloadWith('green'), false)).toBe('green');
+  it('a degraded panel never drowns out a panel with facts', () => {
+    // A backend-side probe failure reads neutral (the severity law keeps
+    // error facts out of the button's input); severity is the ONLY input.
+    expect(firmwareToolbarSeverity(payloadWith('neutral', { error: 'connect' }), payloadWith('green'))).toBe('green');
+    expect(firmwareToolbarSeverity(payloadWith('yellow'), payloadWith('neutral', { error: 'protocol' }))).toBe('yellow');
   });
 });
 
+describe('firmwareCandidateValuesFromScans — the boot probe candidates', () => {
+  it('dedupes device strings across targets by device key', () => {
+    const values = firmwareCandidateValuesFromScans([
+      { candidates: [{ value: 'can0:f3cc6f667348', label: 'can0:f3cc6f667348' }, { value: '/dev/serial/by-id/usb-A-if00', label: '/dev/serial/by-id/usb-A-if00' }] },
+      { candidates: [{ value: 'f3cc6f667348', label: 'f3cc6f667348' }, { value: 'can1:aa55aa55aa55', label: 'can1:aa55aa55aa55' }] },
+    ]);
+    // bare UUID ≡ can0: spelling (the key mirror); can1: is a DIFFERENT
+    // device and must stay.
+    expect(values).toEqual(['can0:f3cc6f667348', '/dev/serial/by-id/usb-A-if00', 'can1:aa55aa55aa55']);
+  });
+
+  it('a target whose scan failed contributes nothing and breaks nothing', () => {
+    const values = firmwareCandidateValuesFromScans([
+      null,
+      { candidates: [{ value: '/dev/serial/by-id/usb-B-if00', label: '/dev/serial/by-id/usb-B-if00' }] },
+    ]);
+    expect(values).toEqual(['/dev/serial/by-id/usb-B-if00']);
+  });
+
+  it('blank values are dropped', () => {
+    expect(firmwareCandidateValuesFromScans([{ candidates: [{ value: '  ', label: '  ' }] }])).toEqual([]);
+  });
+});
+
+describe('deviceNeedsAttention — the card label gate', () => {
+  it('flags exactly the red/yellow severities', () => {
+    expect(deviceNeedsAttention(row({ severity: 'red', verdict: 'differs' }))).toBe(true);
+    expect(deviceNeedsAttention(row({ severity: 'yellow', verdict: 'differs' }))).toBe(true);
+    expect(deviceNeedsAttention(row({ severity: 'green', verdict: 'up_to_date' }))).toBe(false);
+    expect(deviceNeedsAttention(row({ severity: 'neutral', verdict: 'unknown' }))).toBe(false);
+    expect(deviceNeedsAttention(row({ severity: 'neutral' }))).toBe(false);
+  });
+});
 
 describe('culpritDisplayNames — the callout must name what the user sees', () => {
   // The backend names culprits with klipper's short MCU names
