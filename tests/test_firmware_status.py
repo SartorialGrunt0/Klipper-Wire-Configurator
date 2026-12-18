@@ -394,3 +394,74 @@ def test_payload_names_the_error_kind_so_the_ui_picks_its_callout():
     assert connect['error'] == 'connect'
 
 
+
+
+# ── Round-1 review pins: per-row behaviour while klippy is hard down ──────
+
+def test_connect_error_two_boards_flags_only_the_unresponsive_row():
+    # Design pin (review round 1): while klippy cannot reach ONE board, the
+    # boards that DID identify keep their honest version verdicts — a
+    # healthy board's chip claiming "version mismatch" would be a lie. The
+    # printer-global red lives on the payload severity (unconditional on
+    # the connect signature); the per-row signal is the unreadable version.
+    payload = build_firmware_status(_snapshot(
+        state='error',
+        state_message='MCU error during connect\nError configuring printer',
+        config_mcus=[_section(name='', serial='/dev/ttyACM0'),
+                     _section(name='sb', canbus_uuid='4d426c524230')],
+        candidates=['/dev/ttyACM0', 'can0:4d426c524230'],
+        mcu_versions={'mcu': '29d4ec2'},
+    ))
+    assert payload['severity'] == 'red'
+    assert payload['error'] == 'connect'
+    assert payload['culprit'] == []  # connect errors name no boards
+    rows = {row['device']: row for row in payload['boards']}
+    assert rows['/dev/ttyACM0']['severity'] == 'neutral'
+    assert rows['/dev/ttyACM0']['verdict'] == 'up_to_date'
+    assert rows['/dev/ttyACM0']['note'] is None
+    assert rows['can0:4d426c524230']['severity'] == 'red'
+    assert rows['can0:4d426c524230']['note'] == 'unresponsive'
+
+
+def test_protocol_error_without_named_culprit_reds_unproven_rows():
+    # klippy prints the '<none>' placeholder when its update list is empty
+    # (error_mcu.py) — culprit attribution is then legitimately empty.
+    # Leaving EVERY row neutral while the printer sits protocol-erroring
+    # is useless: any row whose version does not PROVE a match is treated
+    # as implicated; a row that proves up_to_date keeps the honest fact.
+    msg = _protocol_error_message('29d4ec2-dirty', [], [('mcu', '29d4ec2')])
+    payload = build_firmware_status(_snapshot(
+        state='error', state_message=msg,
+        config_mcus=[_section(name='', serial='/dev/ttyACM0'),
+                     _section(name='sb', serial='/dev/ttyUSB1')],
+        candidates=['/dev/ttyACM0', '/dev/ttyUSB1'],
+        mcu_versions={'mcu': '29d4ec2'},  # sb never identified
+    ))
+    assert payload['severity'] == 'red'
+    assert payload['error'] == 'protocol'
+    assert payload['culprit'] == []
+    rows = {row['device']: row for row in payload['boards']}
+    assert rows['/dev/ttyACM0']['severity'] == 'neutral'
+    assert rows['/dev/ttyACM0']['verdict'] == 'up_to_date'
+    assert rows['/dev/ttyUSB1']['severity'] == 'red'
+    assert rows['/dev/ttyUSB1']['verdict'] == 'unknown'
+
+
+def test_deprecation_entry_names_the_short_mcu_name_and_tints_its_row():
+    # Klipper stores deprecations keyed by MCU.get_name() — the SHORT name
+    # ('sb', not 'mcu sb'): mcu.py strips the 'mcu ' prefix at init.
+    payload = build_firmware_status(_snapshot(
+        config_mcus=[_section(name='', serial='/dev/ttyACM0'),
+                     _section(name='sb', serial='/dev/ttyUSB1')],
+        candidates=['/dev/ttyACM0', '/dev/ttyUSB1'],
+        mcu_versions={'mcu': '29d4ec2', 'mcu sb': '29d4ec2'},
+        warnings=[{'type': 'deprecated_mcu_code', 'mcu': 'sb',
+                   'message': 'Deprecated constant FREQ used by sb',
+                   'feature': 'FREQ'}],
+    ))
+    assert payload['severity'] == 'yellow'
+    rows = {row['device']: row for row in payload['boards']}
+    assert rows['/dev/ttyUSB1']['severity'] == 'yellow'
+    assert rows['/dev/ttyUSB1']['deprecations'] == ['Deprecated constant FREQ used by sb']
+    assert rows['/dev/ttyACM0']['severity'] == 'green'
+    assert rows['/dev/ttyACM0']['deprecations'] == []

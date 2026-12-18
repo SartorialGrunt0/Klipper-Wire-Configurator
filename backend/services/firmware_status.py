@@ -272,14 +272,27 @@ def build_firmware_status(snapshot: dict[str, Any]) -> dict[str, Any]:
 
         note = None
         if error_kind == "protocol":
-            severity = "red" if short and short in culprit else "neutral"
+            if short and short in culprit:
+                severity = "red"
+            elif not culprit and verdict != "up_to_date":
+                # klippy's '<none>' arm (error_mcu.py) legitimately yields
+                # no named culprits — a row whose version does not PROVE a
+                # match is implicated; a row that proves up_to_date keeps
+                # the honest fact (printer-global red is the payload's).
+                severity = "red"
+            else:
+                severity = "neutral"
         elif error_kind == "connect":
-            severity = "neutral"
+            # Connect errors carry no per-board attribution (klippy's
+            # message names no boards), so the ONLY per-row signal is the
+            # unreadable version. Boards that DID identify keep their
+            # honest verdicts — tinting them would make a healthy board's
+            # chip lie; printer-global red lives on payload severity.
             if not mcu_version:
                 severity = "red"  # "not responding, version unreadable"
                 note = "unresponsive"
-            if short in culprit:
-                severity = "red"
+            else:
+                severity = "neutral"
         elif state == "ready":
             if deprecations or verdict == "differs":
                 severity = "yellow"

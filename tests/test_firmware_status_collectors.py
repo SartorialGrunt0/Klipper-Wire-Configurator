@@ -11,6 +11,7 @@ budget: no collector may burn the default 10 s), and git describe as
 FALLBACK only.
 """
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
@@ -70,7 +71,12 @@ def test_versions_are_queried_with_item_lists_not_whole_objects(monkeypatch):
     # pins the item-list form: {'mcu': ['mcu_version'], ...}.
     send, calls = _fake_sender({
         "info": INFO_READY,
-        "objects/list": _result({"objects": ["gcode_move", "toolhead", "mcu", "mcu sb", "configfile"]}),
+        # Decoys: 'mcu_stats' shares the 'mcu' prefix but is NOT an MCU
+        # object; a loose startswith filter would query it (current
+        # Klipper's webhooks resolves unknown names to an empty entry
+        # rather than failing — the filter is the only thing keeping the
+        # payload to real MCUs).
+        "objects/list": _result({"objects": ["gcode_move", "toolhead", "mcu", "mcu sb", "mcu_stats", "configfile"]}),
         "objects/query": _result({"status": {"mcu": {"mcu_version": "29d4ec2"}, "mcu sb": {}}}),
     })
     monkeypatch.setattr(native_services, "_send_klipper_request", send)
@@ -235,3 +241,37 @@ def test_glob_expansion_terminates_on_cycles(tmp_path):
     (tmp_path / "loop" / "a.cfg").write_text("[include ../printer.cfg]\n", encoding="utf-8")
     configs = native_services.load_project_with_glob_includes(tmp_path, ["printer.cfg"])
     assert "printer.cfg" in configs  # cycle: loaded once, no hang
+
+
+# ── route-total deadline (review round 1: budgets must not stack) ─────────
+
+def test_expired_route_budget_degrades_without_touching_the_socket(monkeypatch):
+    calls = []
+
+    def sender(method, params=None, timeout=10.0):
+        calls.append(method)
+        raise AssertionError("an expired budget must not touch the socket")
+
+    monkeypatch.setattr(native_services, "_send_klipper_request", sender)
+    expired = time.monotonic() - 1.0
+
+    signals = native_services.collect_live_mcu_versions(deadline=expired)
+    assert signals == {
+        "state": "", "state_message": "", "host_version": "", "mcu_versions": {},
+    }
+    assert native_services.collect_deprecation_warnings(deadline=expired) == []
+    assert calls == []
+
+
+def test_remaining_budget_caps_each_socket_timeout(monkeypatch):
+    send, calls = _fake_sender({
+        "info": INFO_READY,
+        "objects/list": _result({"objects": ["mcu"]}),
+        "objects/query": _result({"status": {"mcu": {"mcu_version": "29d4ec2"}}}),
+    })
+    monkeypatch.setattr(native_services, "_send_klipper_request", send)
+
+    native_services.collect_live_mcu_versions(deadline=time.monotonic() + 1.0)
+
+    assert calls, "the deadline must not pre-expire the whole probe"
+    assert all(timeout <= 1.0 for (_m, _p, timeout) in calls)

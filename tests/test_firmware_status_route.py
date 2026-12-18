@@ -40,15 +40,16 @@ def test_firmware_status_url_is_registered_no_shadow():
 
 def _wire(monkeypatch, *, signals=None, warnings=None, config_raises=None,
           checkout_version='', checkout=None):
-    state = {"git_called": False, "checkout_version": checkout_version}
+    state = {"git_called": False, "checkout_version": checkout_version,
+             "resolver_requested": "NOT-CALLED"}
 
-    def fake_live_versions():
+    def fake_live_versions(**kwargs):
         return dict(signals or {
             "state": "ready", "state_message": "Printer is ready",
             "host_version": "29d4ec2-dirty", "mcu_versions": {},
         })
 
-    def fake_warnings():
+    def fake_warnings(**kwargs):
         return list(warnings or [])
 
     def fake_checkout_version(checkout_path):
@@ -68,8 +69,11 @@ def _wire(monkeypatch, *, signals=None, warnings=None, config_raises=None,
     monkeypatch.setattr(native_routes, "collect_live_mcu_versions", fake_live_versions)
     monkeypatch.setattr(native_routes, "collect_deprecation_warnings", fake_warnings)
     monkeypatch.setattr(native_routes, "resolve_checkout_version", fake_checkout_version)
-    monkeypatch.setattr(native_routes, "resolve_flash_target_checkout",
-                        lambda target, requested=None, **kw: (checkout, None))
+    def fake_resolver(target, requested=None, **kw):
+        state["resolver_requested"] = requested
+        return (checkout, None)
+
+    monkeypatch.setattr(native_routes, "resolve_flash_target_checkout", fake_resolver)
     monkeypatch.setattr(native_routes, "load_project_with_glob_includes", fake_load)
     monkeypatch.setattr(native_routes, "scan_flash_target_devices", forbidden_scan)
     return state
@@ -163,10 +167,17 @@ def test_host_version_from_info_skips_the_checkout_describe(monkeypatch, tmp_pat
 def test_checkout_path_query_param_is_inert(monkeypatch):
     # The route declares NO checkout_path parameter; whatever the client
     # sends must not reach any collector (PR #48 round-4, GET-exempt arm).
-    _wire(monkeypatch)
+    # Force the git-fallback path so the resolver IS called: the tripwire
+    # then asserts it saw None — honouring a client-supplied path (the
+    # evil value above) would show up as a non-None request.
+    state = _wire(monkeypatch,
+                  signals={"state": "ready", "state_message": "Printer is ready",
+                           "host_version": "", "mcu_versions": {}},
+                  checkout="/opt/klipper")
     response = client.get("/api/native/flash/klipper/firmware-status",
                           params={"checkout_path": "/tmp/evil", "device": "/dev/ttyACM0"})
     assert response.status_code == 200
+    assert state["resolver_requested"] is None
 
 
 def test_unsupported_target_is_404_like_every_other_flash_route(monkeypatch):

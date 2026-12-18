@@ -11,6 +11,7 @@ import stat
 import platform
 import socket
 import subprocess
+import time
 import httpx
 from pathlib import Path
 from typing import Any, TypedDict
@@ -1154,41 +1155,62 @@ def query_klipper_status() -> dict:
 # ── Firmware-status signals (flash wizard version check) ─────────
 
 
-# Probe budget (plan 1.2): each collector gets its own short socket timeout
-# so a wedged klippy cannot sit on the default 10 s per call.
+# Probe budget (plan 1.2): each collector read gets its own short socket
+# timeout so a wedged klippy cannot sit on the default 10 s per call; a
+# ROUTE deadline additionally bounds the whole request — once it expires
+# the remaining reads degrade to None instead of stacking their budgets.
 _FIRMWARE_PROBE_TIMEOUT = 3.0
+FIRMWARE_STATUS_ROUTE_BUDGET = 10.0
 
 
-def _send_klipper_request_safe(method: str, params: dict[str, Any] | None = None) -> dict | None:
+def _probe_timeout(deadline: float | None) -> float:
+    if deadline is None:
+        return _FIRMWARE_PROBE_TIMEOUT
+    return max(0.0, min(_FIRMWARE_PROBE_TIMEOUT, deadline - time.monotonic()))
+
+
+def _send_klipper_request_safe(
+    method: str,
+    params: dict[str, Any] | None = None,
+    deadline: float | None = None,
+) -> dict | None:
     """A collector read that degrades to None instead of crashing the route.
 
     (Plan honesty law: every probe wrapped — a socket error is an ABSENCE of
-    information, never a 500 and never a defaulted claim.)
+    information, never a 500 and never a defaulted claim. An expired route
+    deadline is the same kind of absence: the read is skipped, not guessed.)
     """
+    timeout = _probe_timeout(deadline)
+    if timeout <= 0.0:
+        return None
     try:
-        return _send_klipper_request(method, params, timeout=_FIRMWARE_PROBE_TIMEOUT)
+        return _send_klipper_request(method, params, timeout=timeout)
     except (FileNotFoundError, RuntimeError, TimeoutError, ValueError):
         return None
 
 
-def collect_live_mcu_versions() -> dict[str, Any]:
+def collect_live_mcu_versions(deadline: float | None = None) -> dict[str, Any]:
     """``{state, state_message, host_version, mcu_versions}`` from klippy.
 
     - ``info`` carries the RUNNING host's ``software_version``
       (webhooks.py _handle_info_request) — the string the protocol error
       itself cites, so it is authoritative over any checkout describe.
-    - ``objects/list`` discovers which ``mcu``/``mcu <name>`` objects exist
-      (mirrors klippy.py lookup_objects; querying a non-existent object
-      fails the whole objects/query).
+    - ``objects/list`` discovers the ``mcu``/``mcu <name>`` objects (mirrors
+      klippy.py lookup_objects). Current Klipper resolves an unknown object
+      name in objects/query to an EMPTY entry rather than failing, so the
+      filter is a payload-and-correctness measure against loose prefixes
+      (``mcu_stats``-style names), not a query-survival requirement.
     - the query uses ITEM LISTS (``['mcu_version']``) — None fields would
       ship every MCU's ``mcu_constants``/``mcu_kconfig`` on each wizard open.
+    - ``deadline`` (monotonic, set by the route): each remaining read is
+      capped by what's left; once it expires the reads degrade to absent.
     """
     state = ""
     state_message = ""
     host_version = ""
     mcu_versions: dict[str, str] = {}
 
-    info_response = _send_klipper_request_safe("info")
+    info_response = _send_klipper_request_safe("info", deadline=deadline)
     if info_response is not None:
         info = info_response.get("result", {}) or {}
         state = str(info.get("state") or "")
@@ -1196,7 +1218,7 @@ def collect_live_mcu_versions() -> dict[str, Any]:
         host_version = str(info.get("software_version") or "")
 
     mcu_object_names: list[str] = []
-    list_response = _send_klipper_request_safe("objects/list")
+    list_response = _send_klipper_request_safe("objects/list", deadline=deadline)
     if list_response is not None:
         for name in (list_response.get("result", {}) or {}).get("objects", []) or []:
             name = str(name or "")
@@ -1206,7 +1228,8 @@ def collect_live_mcu_versions() -> dict[str, Any]:
     if mcu_object_names:
         status_response = _send_klipper_request_safe(
             "objects/query",
-            {"objects": {name: ["mcu_version"] for name in mcu_object_names}})
+            {"objects": {name: ["mcu_version"] for name in mcu_object_names}},
+            deadline=deadline)
         if status_response is not None:
             status = (status_response.get("result", {}) or {}).get("status", {}) or {}
             for name in mcu_object_names:
@@ -1224,7 +1247,7 @@ def collect_live_mcu_versions() -> dict[str, Any]:
     }
 
 
-def collect_deprecation_warnings() -> list[Any]:
+def collect_deprecation_warnings(deadline: float | None = None) -> list[Any]:
     """Raw ``configfile.warnings`` entries (configfile.py status_warnings).
 
     Includes the ``deprecated_mcu_code`` dicts — the "reflash recommended"
@@ -1232,7 +1255,7 @@ def collect_deprecation_warnings() -> list[Any]:
     type is the pure module's law; the collector passes entries through.
     """
     response = _send_klipper_request_safe(
-        "objects/query", {"objects": {"configfile": ["warnings"]}})
+        "objects/query", {"objects": {"configfile": ["warnings"]}}, deadline=deadline)
     if response is None:
         return []
     status = (response.get("result", {}) or {}).get("status", {}) or {}
@@ -1276,7 +1299,13 @@ def load_project_with_glob_includes(base: Path, seed_files: list[str]) -> dict:
     seeds = list(dict.fromkeys(seed_files))
     configs: dict = {}
     for _round in range(16):
-        configs, _raw_texts, _skipped = load_native_project(base, seeds)
+        if not seeds:
+            break
+        # Load ONLY the pending seeds: load_native_project walks each
+        # seed's full non-glob closure, so re-feeding the old seeds every
+        # round would re-read the whole tree per nesting level.
+        round_configs, _raw_texts, _skipped = load_native_project(base, seeds)
+        configs.update(round_configs)
         extra: list[str] = []
         for fn, parsed in configs.items():
             for include_spec in getattr(parsed, "includes", []) or []:
@@ -1286,6 +1315,10 @@ def load_project_with_glob_includes(base: Path, seed_files: list[str]) -> dict:
                 inc_dir = os.path.dirname(fn.replace("\\", "/"))
                 rel = os.path.normpath(os.path.join(inc_dir, spec) if inc_dir else spec)
                 if os.path.isabs(rel) or Path(rel).parts and Path(rel).parts[0] == "..":
+                    # Deliberate containment limitation (mirrors
+                    # load_native_project's own guard): absolute specs are
+                    # Klipper-honoured but load OUTSIDE the config root,
+                    # which this in-memory reader never walks anyway.
                     continue
                 if not glob.has_magic(rel):
                     continue
@@ -1296,8 +1329,5 @@ def load_project_with_glob_includes(base: Path, seed_files: list[str]) -> dict:
                         continue
                     if os.path.isfile(match) and match_rel not in configs and match_rel not in extra:
                         extra.append(match_rel)
-        extra = [entry for entry in extra if entry not in configs]
-        if not extra:
-            break
-        seeds = seeds + extra
+        seeds = [entry for entry in extra if entry not in configs]
     return configs

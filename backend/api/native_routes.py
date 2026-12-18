@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import glob
 import os
+import time
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
@@ -15,6 +16,7 @@ from parser.validator import validate_project_configs
 from services import api_keys, path_containment
 from services.board_detector import detect_board_from_config
 from services.native_services import (
+    FIRMWARE_STATUS_ROUTE_BUDGET,
     collect_deprecation_warnings,
     collect_live_mcu_versions,
     delete_flash_profile,
@@ -556,8 +558,11 @@ def flash_target_firmware_status(
     checkout fields are inert by law (PR #48 round-4).
     """
     normalized = _validated_target(target)
-    signals = collect_live_mcu_versions()
-    warnings = collect_deprecation_warnings()
+    # One monotonic budget for the WHOLE request (plan probe-budget law):
+    # four UDS reads stack per-call timeouts otherwise.
+    deadline = time.monotonic() + FIRMWARE_STATUS_ROUTE_BUDGET
+    signals = collect_live_mcu_versions(deadline=deadline)
+    warnings = collect_deprecation_warnings(deadline=deadline)
     config_error: str | None = None
     config_mcus: list[dict] = []
     try:
@@ -570,9 +575,10 @@ def flash_target_firmware_status(
     if not signals["host_version"]:
         # info is authoritative; only when the socket gave no version does
         # the klipper checkout's git describe stand in (never the katapult
-        # checkout's — the compared versions are KLIPPER's).
+        # checkout's — the compared versions are KLIPPER's). Only while the
+        # request budget has time left for a subprocess.
         resolved, _resolve_error = resolve_flash_target_checkout("klipper", None, persist=False)
-        if resolved is not None:
+        if resolved is not None and time.monotonic() < deadline:
             signals["host_version"] = resolve_checkout_version(str(resolved))
     payload = build_firmware_status({
         **signals,
