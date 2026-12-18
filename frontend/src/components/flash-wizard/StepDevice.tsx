@@ -32,13 +32,18 @@
  * mis-classify and then MOVE. The previous scan never unsets the flag
  * and useFlashJob keeps its candidate list until the new one arrives,
  * so a refresh reflows nothing.
- * The candidate list itself never renders a loading state — a refresh
- * leaves the known cards fully lit.
+ * The candidate list ALSO waits on the firmware-version check (Cliff,
+ * PR #59 dogfood): cards that paint before verdicts land just REPAINT
+ * a beat later with the yellow update rec, so while the check is
+ * outstanding (payload AND error both null) the step keeps its
+ * placeholder instead. First paint only — the fetch retains the payload
+ * while refetching, so a refresh still never re-holds: known cards stay
+ * fully lit.
  */
 import { useMemo, useState } from 'react';
 import type { FlashTargetKey, NativeFlashDeviceCandidate, NativeFlashProfileSummary } from '../../services/api';
 import { flashModeChip, mergeDeviceCandidates } from '../../utils/flashPanel';
-import { boardStatusChip, deviceNeedsAttention, deviceVersionLabel, findBoardRow, syncAffordanceLabel } from '../../utils/flashFirmware';
+import { boardStatusChip, deviceNeedsAttention, deviceVersionLabel, findBoardRow, firmwareVerdictsPending, syncAffordanceLabel } from '../../utils/flashFirmware';
 import { devicelessProfileLabel, devicelessProfiles, findProfileForDevice, formatDeviceLabel, normalizeDeviceKey, profileLabelForDevice, undetectedSavedProfiles } from '../../utils/flashWizard';
 import { TrashIcon } from '../icons';
 import type { WizardEngine } from './wizardEngine';
@@ -211,6 +216,10 @@ export default function StepDevice({
   const deviceless = useMemo(() => devicelessProfiles(profiles), [profiles]);
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const selectedKey = trimmedDevice ? normalizeDeviceKey(trimmedDevice) : '';
+  // Version-check WAIT law (header): while the check is outstanding the
+  // candidate area keeps its placeholder instead of cards that would
+  // repaint with verdicts a beat later.
+  const verdictsPending = firmwareVerdictsPending(firmwareStatus);
 
   return (
     <div className="space-y-4">
@@ -232,7 +241,14 @@ export default function StepDevice({
       </div>
 
       <div className="max-h-64 space-y-2 overflow-y-auto">
-        {candidates.map((candidate) => {
+        {candidates.length > 0 && verdictsPending ? (
+          <p className="text-xs text-[var(--color-text-secondary)]">
+            {devicesScanning || !devicesScanSettled
+              ? 'Scanning for devices…'
+              : 'Checking firmware versions…'}
+          </p>
+        ) : (
+        candidates.map((candidate) => {
           const selected = selectedKey !== '' && normalizeDeviceKey(candidate.value) === selectedKey;
           const chip = flashModeChip(candidate);
           // The card's profile (if any) owns the trash — detected boards
@@ -319,7 +335,8 @@ export default function StepDevice({
               )}
             </div>
           );
-        })}
+        })
+        )}
         {candidates.length === 0 && (
           <p className={`text-xs ${devicesScanError ? 'text-[var(--color-danger-text-faint)]' : 'text-[var(--color-text-secondary)]'}`}>
             {devicesScanning || !devicesScanSettled

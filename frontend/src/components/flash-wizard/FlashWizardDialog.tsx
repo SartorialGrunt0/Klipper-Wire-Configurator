@@ -837,12 +837,19 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     const state = useWizardStore.getState();
     const candidates = firmwareCandidateValues(state.panels);
     const signature = `${state.target}|${candidates.join(',')}`;
-    if (signature === firmwareFetchSigRef.current) {
+    // beginJob's retention law CLEARS the verdicts at job start without
+    // moving the signature — re-issue the check for a cleared slice (the
+    // Device step now waits on verdicts, and held cards would otherwise
+    // wait behind a fetch nobody starts). In-flight or settled counts as
+    // handled; explicit Refresh still bypasses this ref by design.
+    const slice = state.firmwareStatus[state.target];
+    const handled = slice.loading || slice.payload !== null || slice.error !== null;
+    if (signature === firmwareFetchSigRef.current && handled) {
       return;
     }
     firmwareFetchSigRef.current = signature;
     void state.fetchFirmwareStatus(state.target, candidates);
-  }, [scanSettledAll, store.target, store.panels]);
+  }, [scanSettledAll, store.target, store.panels, store.firmwareStatus]);
 
   const handleFirmwareRefresh = useCallback(() => {
     const state = useWizardStore.getState();

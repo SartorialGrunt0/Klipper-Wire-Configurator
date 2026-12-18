@@ -145,6 +145,18 @@ export function findBoardRow(
   return payload.boards.find((board) => normalizeDeviceKey(board.device) === key) || null;
 }
 
+/** Device-step WAIT law: candidate cards hold back until the version
+ *  verdicts SETTLE — a resolved payload or an honest error (an error
+ *  settles: the check ran and failed, so cards show with silent
+ *  verdicts rather than hide behind it, per the profiles-await idiom).
+ *  First-paint only — the fetch RETAINS the payload while refetching
+ *  and the stale mark keeps it too, so refreshes never re-hold. */
+export function firmwareVerdictsPending(
+  slice: { payload: FirmwareStatusPayload | null; error: string | null; loading?: boolean; stale?: boolean },
+): boolean {
+  return slice.payload === null && slice.error === null;
+}
+
 /** The device= payload for the firmware-status fetch: SCANNED candidate
  *  values from BOTH target panels, deduped on the normalized key (the
  *  backend folds spellings too, but never send the same board twice).

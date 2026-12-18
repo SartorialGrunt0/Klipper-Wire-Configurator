@@ -16,6 +16,7 @@ import {
   firmwareCandidateValues,
   firmwareCandidateValuesFromScans,
   firmwareToolbarSeverity,
+  firmwareVerdictsPending,
   getFirmwareStatusButtonClass,
   deviceNeedsAttention,
   deviceVersionLabel,
@@ -276,6 +277,27 @@ describe('deviceNeedsAttention — the card label gate', () => {
     expect(deviceNeedsAttention(row({ severity: 'green', verdict: 'up_to_date' }))).toBe(false);
     expect(deviceNeedsAttention(row({ severity: 'neutral', verdict: 'unknown' }))).toBe(false);
     expect(deviceNeedsAttention(row({ severity: 'neutral' }))).toBe(false);
+  });
+});
+
+describe('firmwareVerdictsPending — the Device step holds cards until verdicts settle', () => {
+  // The grey→yellow flash: candidates used to paint the moment the scan
+  // landed, then REPAINT a beat later when the version check resolved.
+  // The list now waits on the check, exactly like the saved-profile
+  // sections wait on the scan (Cliff, round-6 dogfood).
+  it('pends before the first check has any result at all', () => {
+    expect(firmwareVerdictsPending({ payload: null, error: null })).toBe(true);
+  });
+  it('pends for a scan-settled panel whose fetch has not landed', () => {
+    expect(firmwareVerdictsPending({ payload: null, error: null, loading: true })).toBe(true);
+  });
+  it('is NOT pending once a payload settles — even stale (refresh keeps cards lit)', () => {
+    const payload = { host_version: 'a', severity: 'yellow', error: null, culprit: [], boards: [], target: 'klipper', config_error: null } as FirmwareStatusPayload;
+    expect(firmwareVerdictsPending({ payload, error: null })).toBe(false);
+    expect(firmwareVerdictsPending({ payload, error: null, stale: true })).toBe(false);
+  });
+  it('is NOT pending on an honest error — the check ran and failed, show the cards', () => {
+    expect(firmwareVerdictsPending({ payload: null, error: 'Klipper API socket not found.' })).toBe(false);
   });
 });
 
