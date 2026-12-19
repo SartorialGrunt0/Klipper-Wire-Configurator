@@ -15,6 +15,8 @@ import time
 import httpx
 from pathlib import Path
 from typing import Any, TypedDict
+
+from services import stop_klipper_port_holder
 from urllib.parse import quote, unquote
 
 # Regex for extracting CAN bus UUIDs from canbus_query.py output
@@ -773,6 +775,41 @@ def klipper_service_stop_command() -> list[str] | None:
 def klipper_service_start_command() -> list[str] | None:
     """Return the start command; callers only invoke it after a stop ran."""
     return _klipper_service_command("start")
+
+
+# ── User-level Klipper (process holding a serial device) ─────────
+#
+# Hosts where Klipper is NOT a systemd service (manual klippy.py launches,
+# user-scoped units, dev boxes) still run a klippy that holds the serial
+# port flashtool needs. These plan-time helpers detect exactly that holder;
+# the kill/wait loop itself lives in stop_klipper_port_holder.py, which the
+# job runner executes as the plan's stop step (fresh discovery at run time,
+# never a planned PID).
+
+_STOP_PORT_HOLDER_SCRIPT = Path(__file__).resolve().parent / "stop_klipper_port_holder.py"
+
+
+def klipper_port_holder_report(device: str) -> dict[str, list[dict]] | None:
+    """Plan-time scan of a serial flash device's process holders.
+
+    None when `device` is not an existing /dev/tty path (CAN id, USB
+    VID:PID, absent device) — callers keep the service-only behavior for
+    those shapes. Otherwise {"klipper": [row...], "other": [row...]}.
+    Same-user holders only; a service-managed (other-user) klippy is the
+    systemctl path's job and shows here as no holder at all.
+    """
+    if not stop_klipper_port_holder.is_serial_device_path(device):
+        return None
+    holders = stop_klipper_port_holder.scan_port_holders(device)
+    return {
+        "klipper": [row for row in holders if row["is_klipper"]],
+        "other": [row for row in holders if not row["is_klipper"]],
+    }
+
+
+def klipper_port_stop_command(device: str) -> list[str]:
+    """The job-runner step that frees `device` from a user-level Klipper."""
+    return ["python3", str(_STOP_PORT_HOLDER_SCRIPT), device]
 
 
 def _klippy_log_candidates() -> list[Path]:
