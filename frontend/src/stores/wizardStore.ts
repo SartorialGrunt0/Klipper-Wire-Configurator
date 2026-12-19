@@ -13,8 +13,10 @@
  * navigation and dialog-local unmounts must not be able to eat it.
  */
 import { create } from 'zustand';
+import { getFirmwareStatus } from '../services/api';
 import type {
   FlashTargetKey,
+  FirmwareStatusPayload,
   NativeFlashCommandResult,
   NativeFlashField,
   NativeFlashJobStatus,
@@ -169,7 +171,41 @@ export interface FlashJobRef {
   jobId: string;
   kind: 'build' | 'flash';
   target: FlashTargetKey;
+  /** Job-identity law (plan Task 4.2): beginJob's shape alone cannot
+   *  tell a wizard-started job from an adopted/reattached one — the
+   *  Update success message may ONLY be reported for origin 'started'. */
+  origin: 'started' | 'adopted';
 }
+
+/** Firmware-version slice (plan Task 2.2). REFRESH LAW: beginJob clears
+ *  the slice (stale verdicts must not survive a job into the next
+ *  view), a failed fetch is an honest unknown (payload null + error),
+ *  and poll-BUDGET exhaustion tags the previous payload `stale` via
+ *  markFirmwareStale — never a silent flip to unknown. */
+export interface FirmwareSliceState {
+  payload: FirmwareStatusPayload | null;
+  loading: boolean;
+  error: string | null;
+  stale: boolean;
+}
+
+export const emptyFirmwareSlice = (): FirmwareSliceState => ({
+  payload: null,
+  loading: false,
+  error: null,
+  stale: false,
+});
+
+const emptyFirmwareStatus = (): Record<FlashTargetKey, FirmwareSliceState> => ({
+  klipper: emptyFirmwareSlice(),
+  katapult: emptyFirmwareSlice(),
+});
+
+// Stale-vs-fetch epoch (round-2 review): markFirmwareStale can land while
+// an earlier fetchFirmwareStatus is still awaiting the backend. Each
+// fetch records the epoch at issue; the success arm writes stale only if
+// the epoch moved beneath it — a late response never un-stales the slice.
+const firmwareStaleEpoch: Record<FlashTargetKey, number> = { klipper: 0, katapult: 0 };
 
 interface WizardState {
   stepIndex: number;
@@ -196,6 +232,8 @@ interface WizardState {
   /** D6 log slice — see file header law. */
   liveTail: string[] | null;
   finalLog: string | null;
+  /** Per-target firmware-version verdicts — see FirmwareSliceState law. */
+  firmwareStatus: Record<FlashTargetKey, FirmwareSliceState>;
 
   setStep: (index: number) => void;
   setDevice: (device: string, opts?: { fromCard?: boolean }) => void;
@@ -210,11 +248,16 @@ interface WizardState {
   setProfileNameDraft: (name: string | null) => void;
   /** New job starts HERE: log slice clears first (retention law). */
   beginJob: (job: FlashJobRef) => void;
+  /** Fetch the version verdicts for the DETECTED candidates (the route
+   *  runs no scan of its own — the caller passes its scan's devices). */
+  fetchFirmwareStatus: (target: FlashTargetKey, devices: string[]) => Promise<void>;
+  /** Poll-budget exhausted: keep the last verdicts, tag them stale. */
+  markFirmwareStale: (target: FlashTargetKey) => void;
   writeTail: (tail: string[]) => void;
   setJobStatus: (status: NativeFlashJobStatus | null) => void;
   finalizeJob: (status: NativeFlashJobStatus | null) => void;
   clearJob: () => void;
-  resetWizard: () => void;
+  resetWizard: (keepDetectionFacts?: boolean) => void;
 }
 
 function matchProfileName(
@@ -241,6 +284,7 @@ export const useWizardStore = create<WizardState>((set) => ({
   jobStatus: null,
   liveTail: null,
   finalLog: null,
+  firmwareStatus: emptyFirmwareStatus(),
 
   setStep: (index) => set((state) => ({
     stepIndex: index,
@@ -296,7 +340,61 @@ export const useWizardStore = create<WizardState>((set) => ({
   setProfileNameDraft: (profileNameDraft) => set({ profileNameDraft }),
   beginJob: (job) => {
     // Retention law: the PREVIOUS job's output dies exactly here.
-    set({ job, jobStatus: null, liveTail: null, finalLog: null });
+    // Refresh law: so do the firmware verdicts — a stale version chip
+    // surviving a flash into the next view would lie about the board.
+    // Epoch law (round-4): move BOTH targets' epochs with the clear, so
+    // an in-flight GET (issued before the job, e.g. the boot probe after
+    // slow scans) lands tagged stale — pre-flash facts may not pose as
+    // current just because the response arrives after the clear.
+    firmwareStaleEpoch.klipper += 1;
+    firmwareStaleEpoch.katapult += 1;
+    set({
+      job,
+      jobStatus: null,
+      liveTail: null,
+      finalLog: null,
+      firmwareStatus: emptyFirmwareStatus(),
+    });
+  },
+  fetchFirmwareStatus: async (target, devices) => {
+    const staleEpochAtIssue = firmwareStaleEpoch[target];
+    set((state) => ({
+      firmwareStatus: { ...state.firmwareStatus, [target]: { ...state.firmwareStatus[target], loading: true } },
+    }));
+    try {
+      const payload = await getFirmwareStatus(target, devices);
+      // A markFirmwareStale that landed while this request was in flight
+      // outranks this response — the facts it describes predate the flash.
+      const overwrittenByStaleMark = firmwareStaleEpoch[target] !== staleEpochAtIssue;
+      set((state) => ({
+        firmwareStatus: {
+          ...state.firmwareStatus,
+          [target]: { payload, loading: false, error: null, stale: overwrittenByStaleMark },
+        },
+      }));
+    } catch (exc) {
+      // Honest unknown: no payload, an error string the UI may surface.
+      set((state) => ({
+        firmwareStatus: {
+          ...state.firmwareStatus,
+          [target]: {
+            payload: null,
+            loading: false,
+            error: exc instanceof Error ? exc.message : String(exc),
+            stale: false,
+          },
+        },
+      }));
+    }
+  },
+  markFirmwareStale: (target) => {
+    firmwareStaleEpoch[target] += 1;
+    set((state) => ({
+      firmwareStatus: {
+        ...state.firmwareStatus,
+        [target]: { ...state.firmwareStatus[target], stale: true, loading: false },
+      },
+    }));
   },
   writeTail: (liveTail) => set({ liveTail }),
   setJobStatus: (jobStatus) => set({ jobStatus }),
@@ -305,18 +403,36 @@ export const useWizardStore = create<WizardState>((set) => ({
     finalLog: jobStatus?.result?.log ?? null,
   }),
   clearJob: () => set({ job: null }),
-  resetWizard: () => set({
-    stepIndex: 0,
-    maxVisited: 0,
-    device: '',
-    target: 'klipper',
-    profileName: null,
-    profileNameDraft: null,
-    selectedDevicelessName: null,
-    panels: {
+  resetWizard: (keepDetectionFacts = false) => set((state) => {
+    const emptyPanels: Record<FlashTargetKey, WizardPanelState> = {
       klipper: createEmptyWizardPanel('klipper'),
       katapult: createEmptyWizardPanel('katapult'),
-    },
+    };
+    // C-seeded reopen (Cliff, PR #59 dogfood): detection FACTS — scanned
+    // candidates, their settle flag, and the verdict slices — survive the
+    // blanking, because they are hardware facts the boot probe (or the
+    // previous open) already established, not wizard state. Navigation,
+    // selection and panel FIELD data blank as always; the open chain
+    // refreshes the kept facts in place (payload-retention law keeps
+    // that repaint-free, so nothing flickers).
+    const keepPanel = (target: FlashTargetKey): WizardPanelState => ({
+      ...emptyPanels[target],
+      scannedDeviceCandidates: state.panels[target].scannedDeviceCandidates,
+      devicesScanSettled: state.panels[target].devicesScanSettled,
+    });
+    return {
+      stepIndex: 0,
+      maxVisited: 0,
+      device: '',
+      target: 'klipper',
+      profileName: null,
+      profileNameDraft: null,
+      selectedDevicelessName: null,
+      panels: keepDetectionFacts
+        ? { klipper: keepPanel('klipper'), katapult: keepPanel('katapult') }
+        : emptyPanels,
+      firmwareStatus: keepDetectionFacts ? state.firmwareStatus : emptyFirmwareStatus(),
+    };
   }),
 }));
 

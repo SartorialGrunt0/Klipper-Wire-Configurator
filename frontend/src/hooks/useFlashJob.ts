@@ -15,6 +15,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import * as api from '../services/api';
 import type { FlashTargetKey, NativeFlashJobStatus } from '../services/api';
 import { builtArtifactName, scanErrorToMessage } from '../utils/flashWizard';
+import { firmwareCandidateValues, pollKlipperAfterFlash } from '../utils/flashFirmware';
 import { useWizardStore } from '../stores/wizardStore';
 
 const JOB_POLL_MS = 1500;
@@ -145,8 +146,14 @@ export function useFlashJob() {
       // USB enumeration changed after a flash — refresh candidates.
       // Round-2 B-8: BOTH targets, like the manual Refresh — a stale
       // devicesScanError on the other panel must not survive the flash.
-      void scanDevices('klipper', true);
-      void scanDevices('katapult', true);
+      // Round-2 review: exactly ONE pair of force-refresh scans — the
+      // awaited pair below also fulfills B-8; a second void pair would
+      // double the 60 s hardware probes AND race on the candidate lists.
+      // Refresh law: the version verdicts are about to be WRONG (the
+      // board just changed firmware, klippy is restarting) — refetch
+      // once klippy is back, never show pre-flash verdicts as current.
+      const rescans = [scanDevices('klipper', true), scanDevices('katapult', true)];
+      void refreshFirmwareAfterFlash(target, rescans);
     }
   }, []);
 
@@ -183,9 +190,9 @@ export function useFlashJob() {
     }
   }, []);
 
-  const adopt = useCallback((job: { job_id: string; kind: 'build' | 'flash' }, target: FlashTargetKey) => {
+  const adopt = useCallback((job: { job_id: string; kind: 'build' | 'flash' }, target: FlashTargetKey, origin: 'started' | 'adopted') => {
     const store = useWizardStore.getState();
-    store.beginJob({ jobId: job.job_id, kind: job.kind, target });
+    store.beginJob({ jobId: job.job_id, kind: job.kind, target, origin });
     store.updatePanel(target, (panel) => ({
       ...panel,
       status: job.kind === 'build' ? 'building' : 'flashing',
@@ -201,7 +208,9 @@ export function useFlashJob() {
     try {
       const active = await api.getActiveNativeFlashJob(resolved);
       if ('running' in active && active.running) {
-        adopt({ job_id: active.job_id, kind: active.kind }, resolved);
+        // Reattach never started this job — job-identity law: origin
+        // 'adopted' bars the Update success message below.
+        adopt({ job_id: active.job_id, kind: active.kind }, resolved, 'adopted');
         return true;
       }
     } catch {
@@ -227,7 +236,7 @@ export function useFlashJob() {
         }));
         return { started: false, failure: started };
       }
-      adopt({ job_id: started.job_id, kind: 'build' }, target);
+      adopt({ job_id: started.job_id, kind: 'build' }, target, 'started');
       return { started: true, jobId: started.job_id, kind: 'build' };
     } catch (error) {
       if (error instanceof api.ApiError && error.status === 409) {
@@ -263,7 +272,7 @@ export function useFlashJob() {
         }));
         return { started: false, failure: started };
       }
-      adopt({ job_id: started.job_id, kind: 'flash' }, target);
+      adopt({ job_id: started.job_id, kind: 'flash' }, target, 'started');
       return { started: true, jobId: started.job_id, kind: 'flash' };
     } catch (error) {
       if (error instanceof api.ApiError && error.status === 409) {
@@ -302,4 +311,49 @@ export function useFlashJob() {
   }, []);
 
   return { startBuild, startFlash, cancel, reattach, scanDevices, adopt };
+}
+
+/**
+ * Post-flash firmware re-check (plan refresh law): klippy restarts after
+ * every flash, so poll klippy/status at 1 s x 20 — EARLY-EXIT on
+ * state==='error' so a red version verdict renders immediately instead
+ * of at try 20 — wait for the post-flash device RESCANS, then refetch
+ * the verdicts for the CURRENT candidates. Budget exhaustion is never a
+ * silent pretend-fresh: the current facts are fetched AND the slice is
+ * tagged stale (Review-step Refresh affordance). beginJob cleared the
+ * pre-flash verdicts (refresh law), so "keep the previous payload" is
+ * not an available state here — honest current facts + the stale tag is
+ * the reconciliation of the two laws.
+ */
+async function refreshFirmwareAfterFlash(
+  target: FlashTargetKey,
+  rescans: Promise<unknown>[],
+): Promise<void> {
+  const outcome = await pollKlipperAfterFlash(() => api.getKlipperStatus());
+  // Candidates must be the POST-flash ones: wait for the rescans finalize
+  // fired, or the fetch would join against stale device strings while the
+  // dialog's settled-flag effect never re-fires to correct them.
+  await Promise.allSettled(rescans);
+  const settled = useWizardStore.getState();
+  await settled.fetchFirmwareStatus(target, firmwareCandidateValues(settled.panels));
+  const after = useWizardStore.getState();
+  if (outcome === 'exhausted') {
+    // Exhaustion vs the refresh law: beginJob already cleared the verdicts,
+    // so "keep the previous ones" is not an available state — instead the
+    // CURRENT facts are fetched (klippy-down rows honestly unknown) and the
+    // slice is tagged stale: the Review callout says "check went stale"
+    // with Refresh. Never a silent pretend-fresh.
+    after.markFirmwareStale(target);
+    return;
+  }
+  if (outcome === 'ready' && after.job?.origin === 'started' && after.job.target === target) {
+    // Job-identity law: only a job THIS wizard started may be reported
+    // as the update — an adopted/reattached job gets the plain
+    // completion message finalize already wrote, no sync claim.
+    after.updatePanel(target, (panel) => ({
+      ...panel,
+      message: 'Flash completed — board firmware is synced to the host version.',
+      messageTone: 'success',
+    }));
+  }
 }

@@ -22,6 +22,13 @@ import AcknowledgementsDialog from './dialogs/AcknowledgementsDialog';
 import ApiAccessDialog from './dialogs/ApiAccessDialog';
 import { useDialogMotion } from '../hooks/useDialogMotion';
 import { MOTION } from '../utils/motion';
+import * as api from '../services/api';
+import { useWizardStore } from '../stores/wizardStore';
+import {
+  firmwareCandidateValuesFromScans,
+  firmwareToolbarSeverity,
+  getFirmwareStatusButtonClass,
+} from '../utils/flashFirmware';
 
 interface ToolbarProps {
   showTextView: boolean;
@@ -170,6 +177,37 @@ export default function Toolbar({
   const showDiffButton = hasOriginals && !hiddenItems.diff;
   const showAiChatButton = !hiddenItems.aiChat;
   const showFlashButton = !hiddenItems.flash;
+
+  // Firmware-version status on the toolbar's Flash button, in the Save
+  // button's vocabulary (grey = nothing checked, green = synced, yellow =
+  // warning, red = a board is not on the host's Klipper). One boot probe:
+  // a passive device scan (canbus_query/lsusb — no flashtool, so the
+  // CLEAR_NODE_ID law stays satisfied) feeds detected candidates to the
+  // per-target status route; the wizard slice drives the tint from then
+  // on, so opening the wizard keeps the button in step with it.
+  const firmwareSeverity = useWizardStore((s) =>
+    firmwareToolbarSeverity(s.firmwareStatus.klipper.payload, s.firmwareStatus.katapult.payload),
+  );
+  useEffect(() => {
+    if (!showFlashButton) return;
+    let cancelled = false;
+    void (async () => {
+      const scans = await Promise.all([
+        api.scanNativeFlashDevices('klipper', undefined, true).catch(() => null),
+        api.scanNativeFlashDevices('katapult', undefined, true).catch(() => null),
+      ]);
+      if (cancelled) return;
+      const candidates = firmwareCandidateValuesFromScans(scans);
+      const store = useWizardStore.getState();
+      await Promise.allSettled([
+        store.fetchFirmwareStatus('klipper', candidates),
+        store.fetchFirmwareStatus('katapult', candidates),
+      ]);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [showFlashButton]);
   const showComponentButton = Boolean(onToggleAddMenu) && !hiddenItems.component;
   const showMacroButton = Boolean(onOpenMacroDesigner) && !hiddenItems.macro;
 
@@ -427,7 +465,7 @@ export default function Toolbar({
       {showFlashButton && (
         <button
           onClick={() => setShowFlash(true)}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] transition-colors"
+          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${getFirmwareStatusButtonClass(firmwareSeverity)}`}
         >
           {/* Firmware flash: lightning bolt. The previous glyph (staggered wire
               traces) read as a near-duplicate of the Text View toggle's
