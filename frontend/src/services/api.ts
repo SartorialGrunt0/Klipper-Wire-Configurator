@@ -750,6 +750,44 @@ export async function scanNativeFlashDevices(
   });
 }
 
+/** One DETECTED board's version row (backend services/firmware_status.py).
+ *  Single-enum law: verdict is up_to_date|differs|unknown — the payload
+ *  carries NO ordering (behind/ahead are banned end to end). */
+export interface FirmwareBoardRow {
+  device: string;
+  mcu_name: string;
+  verdict: 'up_to_date' | 'differs' | 'unknown';
+  mcu_version: string;
+  severity: 'red' | 'yellow' | 'green' | 'neutral';
+  note: string | null;
+  deprecations: string[];
+}
+
+export interface FirmwareStatusPayload {
+  host_version: string;
+  severity: 'red' | 'yellow' | 'green' | 'neutral';
+  error: 'protocol' | 'connect' | null;
+  culprit: string[];
+  boards: FirmwareBoardRow[];
+  target: string;
+  config_error: string | null;
+}
+
+/** GET /native/flash/{target}/firmware-status. Detected candidates ride
+ *  as repeated device= query params (GET + body is illegal on this
+ *  fetch client) — the backend deliberately runs NO scan of its own. */
+export async function getFirmwareStatus(
+  target: FlashTargetKey,
+  devices: string[] = [],
+): Promise<FirmwareStatusPayload> {
+  const params = new URLSearchParams();
+  for (const device of devices) {
+    params.append('device', device);
+  }
+  const q = params.toString() ? `?${params.toString()}` : '';
+  return request(`/native/flash/${encodeURIComponent(target)}/firmware-status${q}`);
+}
+
 export async function previewNativeFlashConfig(
   target: FlashTargetKey,
   assignments: Array<{ symbol: string; value: string }>,

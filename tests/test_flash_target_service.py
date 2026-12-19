@@ -44,6 +44,9 @@ def _neutralize_live_can_probes(monkeypatch):
     probe -> empty, config-derived -> empty. Individual tests override."""
     monkeypatch.setattr(flash_targets, '_query_moonraker_klippy_state', lambda timeout=1.0: None)
     monkeypatch.setattr(flash_targets, 'klipper_service_state', lambda: '')
+    # The user-level port-holder scan must never read the real /proc in a
+    # plan test — individual tests inject their own report.
+    monkeypatch.setattr(flash_targets, 'klipper_port_holder_report', lambda device: None)
     monkeypatch.setattr(flash_targets, 'query_canbus_uuids',
                         lambda interface='can0': {'uuids': [], 'applications': {},
                                                   'interface': interface, 'error': None})
@@ -2356,3 +2359,93 @@ def test_derive_flash_steps_unknown_shapes_default_into_flashing_board():
 
     assert _row_ids(steps) == ['flashing_board']
     assert steps[0]['command_count'] == 2
+
+
+# ---------------------------------------------------------------------------
+# User-level Klipper: when no Klipper SERVICE is active but a klippy.py
+# process holds the serial flash device, the plan must insert the
+# stop_klipper_port_holder step (no cleanup start — KWC cannot restart a
+# process it did not start), refuse to kill foreign holders, and stay
+# untouched when the service path controls the stop.
+# ---------------------------------------------------------------------------
+
+def _klipper_report():
+    return {'klipper': [{'pid': 4242, 'cmdline': 'python klippy.py printer.cfg', 'is_klipper': True}],
+            'other': []}
+
+
+def test_plan_serial_flashtool_stops_user_level_klipper(monkeypatch, tmp_path):
+    monkeypatch.setattr('services.flash_targets.klipper_port_holder_report',
+                        lambda device: _klipper_report())
+
+    planned = _flashtool_plan(monkeypatch, tmp_path, '/dev/serial/by-id/usb-Klipper_x-if00')
+
+    assert planned['immediate'] is False
+    assert planned['commands'][0][0] == 'python3'
+    assert planned['commands'][0][1].endswith('stop_klipper_port_holder.py')
+    assert planned['commands'][0][2] == '/dev/serial/by-id/usb-Klipper_x-if00'
+    # No service exists to restart the process — no cleanup start row.
+    assert planned['cleanup_commands'] == []
+    assert any('restart Klipper' in warning for warning in planned['plan_warnings'])
+
+
+def test_plan_refuses_to_stop_non_klipper_port_holder(monkeypatch, tmp_path):
+    monkeypatch.setattr('services.flash_targets.klipper_port_holder_report',
+                        lambda device: {'klipper': [], 'other': [
+                            {'pid': 99, 'cmdline': '/usr/bin/picocom /dev/ttyACM0', 'is_klipper': False}]})
+
+    result = _flashtool_plan(monkeypatch, tmp_path, '/dev/ttyACM0')
+
+    assert result['immediate'] is True
+    assert result['result']['success'] is False
+    assert '99' in result['result']['error'] and 'picocom' in result['result']['error']
+
+
+def test_plan_serial_flashtool_without_holder_or_service_is_unchanged(monkeypatch, tmp_path):
+    planned = _flashtool_plan(monkeypatch, tmp_path, '/dev/serial/by-id/usb-Klipper_x-if00')
+
+    assert planned['immediate'] is False
+    assert not any('stop_klipper_port_holder.py' in token
+                   for command in planned['commands'] for token in command)
+
+
+def test_plan_service_active_never_consults_port_holder_scan(monkeypatch, tmp_path):
+    def _never(*args, **kwargs):
+        raise AssertionError('service-controlled stop must not reach the port-holder scan')
+
+    # _flashtool_plan's setup patches klipper_service_stop_command -> None;
+    # run it once for the scaffolding, then override the service trio and
+    # re-plan so the SERVICE branch is the one under test.
+    _flashtool_plan(monkeypatch, tmp_path, '/dev/serial/by-id/usb-Klipper_x-if00')
+    monkeypatch.setattr('services.flash_targets.klipper_service_stop_command',
+                        lambda: ['sudo', '-n', 'systemctl', 'stop', 'klipper'])
+    monkeypatch.setattr('services.flash_targets.klipper_service_start_command',
+                        lambda: ['sudo', '-n', 'systemctl', 'start', 'klipper'])
+    monkeypatch.setattr('services.flash_targets.klipper_service_can_control', lambda: True)
+    monkeypatch.setattr('services.flash_targets.klipper_port_holder_report', _never)
+
+    planned = plan_flash_flash_job('klipper', str(tmp_path), '/dev/serial/by-id/usb-Klipper_x-if00',
+                                   _FLASH_METHOD_FLASHTOOL)
+
+    assert planned['commands'][0] == ['sudo', '-n', 'systemctl', 'stop', 'klipper']
+    assert planned['cleanup_commands'] == [['sudo', '-n', 'systemctl', 'start', 'klipper']]
+
+
+def test_plan_can_flashtool_without_service_skips_port_holder_scan(monkeypatch, tmp_path):
+    # CAN holders are raw CAN sockets, not fds — the /proc scan cannot see
+    # them, so a CAN plan must not run the serial scan at all. Restore the
+    # REAL report (autouse neutralized it) and trip if it reaches the scan.
+    from services import native_services
+
+    def _never(*args, **kwargs):
+        raise AssertionError('CAN flash devices must not reach the /proc scan')
+
+    monkeypatch.setattr('services.flash_targets.klipper_port_holder_report',
+                        native_services.klipper_port_holder_report)
+    monkeypatch.setattr('services.native_services.stop_klipper_port_holder.scan_port_holders', _never)
+
+    planned = _flashtool_plan(monkeypatch, tmp_path, 'aabbccddeeff')
+
+    assert planned['immediate'] is False
+    assert not any('stop_klipper_port_holder.py' in token
+                   for command in planned['commands'] for token in command)

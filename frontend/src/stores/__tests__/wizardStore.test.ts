@@ -3,12 +3,18 @@
  * Component rendering is deliberately NOT tested here (deferred per
  * project test policy — pure utils and the zustand store first).
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { roadmapStates } from '../../components/flash-wizard/StepRoadmap';
 import { cancellableFromRows, rowSublabel } from '../../components/flash-wizard/StepProgress';
 import { createEmptyWizardPanel, useWizardStore, wizardLoadedPanel } from '../../stores/wizardStore';
 import type { WizardStep } from '../../utils/flashWizard';
-import type { NativeFlashField, NativeFlashState } from '../../services/api';
+import * as api from '../../services/api';
+import type { FirmwareStatusPayload, NativeFlashField, NativeFlashState } from '../../services/api';
+
+vi.mock('../../services/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../services/api')>()),
+  getFirmwareStatus: vi.fn(),
+}));
 
 const STEPS: WizardStep[] = [
   { id: 'device', label: 'Device', skipped: false },
@@ -102,7 +108,7 @@ describe('wizardStore laws', () => {
     after.setStep(2);
     expect(useWizardStore.getState().finalLog).toBe('FULL LOG');
     // A new job start DOES clear it (both halves).
-    useWizardStore.getState().beginJob({ jobId: 'j2', kind: 'flash', target: 'klipper' });
+    useWizardStore.getState().beginJob({ jobId: 'j2', kind: 'flash', target: 'klipper', origin: 'started' });
     expect(useWizardStore.getState().finalLog).toBeNull();
     expect(useWizardStore.getState().liveTail).toBeNull();
   });
@@ -327,5 +333,206 @@ describe('device-scan settle flag — saved profiles wait for detection', () => 
     useWizardStore.getState().resetWizard();
     expect(useWizardStore.getState().panels.klipper.devicesScanSettled).toBe(false);
     expect(useWizardStore.getState().panels.katapult.devicesScanSettled).toBe(false);
+  });
+});
+
+
+// ── firmware-status slice (plan Task 2.2 refresh law) ──────────────────
+
+const FIRMWARE_PAYLOAD: FirmwareStatusPayload = {
+  host_version: '29d4ec2-dirty',
+  severity: 'yellow',
+  error: null,
+  culprit: [],
+  boards: [{
+    device: '/dev/ttyACM0',
+    mcu_name: 'mcu',
+    verdict: 'differs',
+    mcu_version: '9a0b1c2',
+    severity: 'yellow',
+    note: null,
+    deprecations: [],
+  }],
+  target: 'klipper',
+  config_error: null,
+};
+
+const emptyFirmware = () => ({
+  payload: null, loading: false, error: null, stale: false,
+});
+
+describe('firmware-status slice — refresh law pins', () => {
+  beforeEach(() => {
+    vi.mocked(api.getFirmwareStatus).mockReset();
+  });
+
+  it('defaults quiet for both targets', () => {
+    const slice = useWizardStore.getState().firmwareStatus;
+    expect(slice.klipper).toEqual(emptyFirmware());
+    expect(slice.katapult).toEqual(emptyFirmware());
+  });
+
+  it('fetch forwards the detected candidates and stores the payload', async () => {
+    vi.mocked(api.getFirmwareStatus).mockResolvedValue(FIRMWARE_PAYLOAD);
+    await useWizardStore.getState().fetchFirmwareStatus('klipper', ['/dev/ttyACM0']);
+    expect(api.getFirmwareStatus).toHaveBeenCalledWith('klipper', ['/dev/ttyACM0']);
+    const slice = useWizardStore.getState().firmwareStatus.klipper;
+    expect(slice.payload).toEqual(FIRMWARE_PAYLOAD);
+    expect(slice.loading).toBe(false);
+    expect(slice.stale).toBe(false);
+    expect(slice.error).toBeNull();
+  });
+
+  it('a failed fetch is an honest unknown — error set, NO payload kept', async () => {
+    vi.mocked(api.getFirmwareStatus).mockResolvedValue(FIRMWARE_PAYLOAD);
+    await useWizardStore.getState().fetchFirmwareStatus('klipper', []);
+    vi.mocked(api.getFirmwareStatus).mockRejectedValue(new Error('backend down'));
+    await useWizardStore.getState().fetchFirmwareStatus('klipper', []);
+    const slice = useWizardStore.getState().firmwareStatus.klipper;
+    expect(slice.payload).toBeNull();
+    expect(slice.error).toContain('backend down');
+    expect(slice.stale).toBe(false);
+  });
+
+  it('beginJob CLEARS firmware status (refresh law: stale verdicts must not survive a job)', () => {
+    useWizardStore.setState((state) => ({
+      firmwareStatus: { ...state.firmwareStatus, klipper: { payload: FIRMWARE_PAYLOAD, loading: false, error: null, stale: false } },
+    }));
+    useWizardStore.getState().beginJob({ jobId: 'job-1', kind: 'flash', target: 'klipper', origin: 'started' });
+    expect(useWizardStore.getState().firmwareStatus.klipper).toEqual(emptyFirmware());
+  });
+
+  it('markFirmwareStale keeps the LAST verdicts and tags them (budget exhaustion ≠ unknown)', () => {
+    useWizardStore.setState((state) => ({
+      firmwareStatus: { ...state.firmwareStatus, klipper: { payload: FIRMWARE_PAYLOAD, loading: false, error: null, stale: false } },
+    }));
+    useWizardStore.getState().markFirmwareStale('klipper');
+    const slice = useWizardStore.getState().firmwareStatus.klipper;
+    expect(slice.payload).toEqual(FIRMWARE_PAYLOAD);
+    expect(slice.stale).toBe(true);
+  });
+
+  it('resetWizard clears the slice', () => {
+    useWizardStore.setState((state) => ({
+      firmwareStatus: { ...state.firmwareStatus, katapult: { payload: FIRMWARE_PAYLOAD, loading: true, error: 'x', stale: true } },
+    }));
+    useWizardStore.getState().resetWizard();
+    expect(useWizardStore.getState().firmwareStatus.katapult).toEqual(emptyFirmware());
+  });
+});
+
+
+describe('firmware-status slice — stale-vs-fetch epoch (round-2 review)', () => {
+  beforeEach(() => {
+    vi.mocked(api.getFirmwareStatus).mockReset();
+    useWizardStore.getState().resetWizard();
+  });
+
+  it('a stale mark landing while a fetch is in flight survives the response', async () => {
+    // The poll-budget markFirmwareStale can land WHILE an earlier fetch
+    // (effect or manual Refresh) is still awaiting the backend. That
+    // response must not silently un-stale the slice — pretending facts
+    // older than the flash are fresh is exactly what the refresh law bans.
+    let release!: (value: FirmwareStatusPayload) => void;
+    vi.mocked(api.getFirmwareStatus).mockReturnValueOnce(
+      new Promise<FirmwareStatusPayload>((resolve) => {
+        release = resolve;
+      }),
+    );
+    const inFlight = useWizardStore.getState().fetchFirmwareStatus('klipper', ['/dev/ttyACM0']);
+    useWizardStore.getState().markFirmwareStale('klipper');
+    release(FIRMWARE_PAYLOAD);
+    await inFlight;
+    const slice = useWizardStore.getState().firmwareStatus.klipper;
+    expect(slice.payload).toEqual(FIRMWARE_PAYLOAD);
+    expect(slice.stale).toBe(true);
+  });
+
+  for (const target of ['klipper', 'katapult'] as const) {
+    it(`beginJob during an in-flight GET tags that response stale (pre-flash facts, ${target})`, async () => {
+      // Round-4 warning / round-5 pin: the boot probe's GET can still be
+      // in flight when a flash starts (scans delay its issue by seconds)
+      // — for EITHER target's panel. beginJob clears the slice, so BOTH
+      // epochs must move too; a response describing the board BEFORE the
+      // flash may never land untagged as current.
+      let release!: (value: FirmwareStatusPayload) => void;
+      vi.mocked(api.getFirmwareStatus).mockReturnValueOnce(
+        new Promise<FirmwareStatusPayload>((resolve) => {
+          release = resolve;
+        }),
+      );
+      const inFlight = useWizardStore.getState().fetchFirmwareStatus(target, ['/dev/ttyACM0']);
+      useWizardStore.getState().beginJob({ jobId: 'job-1', kind: 'flash', target: 'klipper', origin: 'started' });
+      release(FIRMWARE_PAYLOAD);
+      await inFlight;
+      const slice = useWizardStore.getState().firmwareStatus[target];
+      expect(slice.payload).toEqual(FIRMWARE_PAYLOAD);
+      expect(slice.stale).toBe(true);
+    });
+  }
+
+  it('a success with no newer stale mark clears staleness', async () => {
+    useWizardStore.getState().markFirmwareStale('klipper');
+    vi.mocked(api.getFirmwareStatus).mockResolvedValue(FIRMWARE_PAYLOAD);
+    await useWizardStore.getState().fetchFirmwareStatus('klipper', ['/dev/ttyACM0']);
+    const slice = useWizardStore.getState().firmwareStatus.klipper;
+    expect(slice.payload).toEqual(FIRMWARE_PAYLOAD);
+    expect(slice.stale).toBe(false);
+  });
+});
+
+describe('resetWizard(true) — a reopen keeps detection facts (C-seeded open)', () => {
+  const seedFacts = () => {
+    useWizardStore.setState((s) => ({
+      firmwareStatus: {
+        ...s.firmwareStatus,
+        klipper: { payload: FIRMWARE_PAYLOAD, loading: false, error: null, stale: false },
+        katapult: { payload: FIRMWARE_PAYLOAD, loading: false, error: null, stale: false },
+      },
+      panels: {
+        ...s.panels,
+        klipper: {
+          ...s.panels.klipper,
+          scannedDeviceCandidates: [{ value: '/dev/ttyACM0', label: '' }],
+          devicesScanSettled: true,
+        },
+        katapult: { ...s.panels.katapult, devicesScanSettled: true },
+      },
+      stepIndex: 3,
+      device: '/dev/ttyACM0',
+      target: 'katapult',
+    }));
+  };
+  // Cliff (PR #59 dogfood): the boot probe already answered every question
+  // the open chain is about to re-ask — blanking those facts makes the user
+  // WATCH the re-derivation (the progressive load). resetWizard(true) keeps
+  // the facts so the dialog paints fully populated once, while the open
+  // chain refreshes in place.
+  it('keeps verdict slices, scanned candidates and the settle flag', () => {
+    seedFacts();
+    useWizardStore.getState().resetWizard(true);
+    const s = useWizardStore.getState();
+    expect(s.firmwareStatus.klipper.payload).toEqual(FIRMWARE_PAYLOAD);
+    expect(s.firmwareStatus.katapult.payload).toEqual(FIRMWARE_PAYLOAD);
+    expect(s.panels.klipper.scannedDeviceCandidates).toHaveLength(1);
+    expect(s.panels.klipper.devicesScanSettled).toBe(true);
+    expect(s.panels.katapult.devicesScanSettled).toBe(true);
+  });
+  it('still blanks navigation, selection and panel data', () => {
+    seedFacts();
+    useWizardStore.getState().resetWizard(true);
+    const s = useWizardStore.getState();
+    expect(s.stepIndex).toBe(0);
+    expect(s.device).toBe('');
+    expect(s.target).toBe('klipper');
+    expect(s.panels.klipper.loaded).toBe(false);
+  });
+  it('the default call still wipes everything (existing mount law unchanged)', () => {
+    seedFacts();
+    useWizardStore.getState().resetWizard();
+    const s = useWizardStore.getState();
+    expect(s.firmwareStatus.klipper).toEqual(emptyFirmware());
+    expect(s.panels.klipper.scannedDeviceCandidates).toEqual([]);
+    expect(s.panels.klipper.devicesScanSettled).toBe(false);
   });
 });

@@ -24,6 +24,7 @@ import {
   PreviewEpoch,
   resolveMethodDefaultDevice,
 } from '../../utils/flashPanel';
+import { firmwareCandidateValues, firmwareVerdictsPending } from '../../utils/flashFirmware';
 import {
   buildWizardProfilePayload,
   findProfileForDevice,
@@ -646,7 +647,11 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     // D6), so an OPENED dialog re-seeds navigation on mount instead of
     // on close: closing mid-exit-animation must not blank the dying
     // panel (PR #50 A3 content-retention law).
-    useWizardStore.getState().resetWizard();
+    // C-seeded open (Cliff, PR #59 dogfood): blank the WIZARD, keep the
+    // hardware FACTS — boot-probe (or previous-open) verdicts and scanned
+    // candidates carry across, so the body paints once, populated, while
+    // the chain below refreshes them in place.
+    useWizardStore.getState().resetWizard(true);
     TARGETS.forEach((target) => {
       void loadState(target).then(() => {
         void job.scanDevices(target);
@@ -812,6 +817,60 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     }
     setStep(2);
   }, [applyProfileToPanel, setStep]);
+
+  // ── firmware-version wiring (plan Task 3.3) ──────────────────────────
+  const scanSettledAll = store.panels.klipper.devicesScanSettled && store.panels.katapult.devicesScanSettled;
+  const firmwareFetchSigRef = useRef('');
+  useEffect(() => {
+    // Fetch AFTER the mount scans settle — the route runs no scan of
+    // its own (CLEAR_NODE_ID law), so the candidates ride as params.
+    // The signature guard makes the AUTO fetch idempotent: target flips
+    // and post-flash rescan settles that end at the SAME candidate set
+    // must not fire a second identical GET racing (and late-overwriting)
+    // the first. A real change — target or candidate set — changes the
+    // signature and fetches. Explicit Refresh is user intent and bypasses
+    // this ref by design.
+    if (!scanSettledAll) {
+      // A scan has not settled yet (mount/reopen window) — invalidate the
+      // signature so the first settle always fetches. Manual RESCANS keep
+      // the settled flag true by law, so they zero the signature at their
+      // call site instead (the onScan link, round-2 nit).
+      firmwareFetchSigRef.current = '';
+      return;
+    }
+    const state = useWizardStore.getState();
+    const candidates = firmwareCandidateValues(state.panels);
+    const signature = `${state.target}|${candidates.join(',')}`;
+    // beginJob's retention law CLEARS the verdicts at job start without
+    // moving the signature — re-issue the check for a cleared slice (the
+    // Device step now waits on verdicts, and held cards would otherwise
+    // wait behind a fetch nobody starts). In-flight or settled counts as
+    // handled; explicit Refresh still bypasses this ref by design.
+    const slice = state.firmwareStatus[state.target];
+    const handled = slice.loading || slice.payload !== null || slice.error !== null;
+    if (signature === firmwareFetchSigRef.current && handled) {
+      return;
+    }
+    firmwareFetchSigRef.current = signature;
+    void state.fetchFirmwareStatus(state.target, candidates);
+  }, [scanSettledAll, store.target, store.panels, store.firmwareStatus]);
+
+  const handleFirmwareRefresh = useCallback(() => {
+    const state = useWizardStore.getState();
+    void state.fetchFirmwareStatus(state.target, firmwareCandidateValues(state.panels));
+  }, []);
+
+  function handleFirmwareUpdate(boardDevice: string) {
+    // Task 4.1: run the SAME handler a card click runs — beginTargetMutation
+    // + the device-inferred method sync (a bare setDevice would leave the
+    // PREVIOUS board's flashMethod in the panel, and the Params-Next save
+    // would persist it onto this board). Then ride the existing
+    // handleTargetNext branch: profile applies → Review, no match →
+    // Params. NEVER a bare setStep(Review) — that would PUT the wrong
+    // board's assignments.
+    handleDeviceChange(boardDevice, true);
+    void handleTargetNext();
+  }
 
   const handleParamsNext = useCallback(async () => {
     setParamsError(null);
@@ -1000,7 +1059,25 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     cancelJob: job.cancel,
   }), [loadState, job, schedulePreview, previewNow, persistConfig, autoSaveProfile, applyProfileToPanel, runJob, loadFieldHelp, applyCheckoutPath]);
 
-  const stepBody = (() => {
+  // ONE-PAINT gate (Cliff): the body shows once this open's facts have
+  // settled — panel state, both device scans, and both verdict sets
+  // (success OR error: settle always frees the gate, the same law the
+  // profiles wait and the scan flag follow). A seeded open satisfies it
+  // on frame one; an unseeded one (first click before the boot probe
+  // lands) holds a single spinner for the ~300ms the facts take. The
+  // latch is per-mount — the dialog unmounts on close, so every open
+  // re-arms it, and a mid-session verdict clear (beginJob's retention
+  // law) can never hide an already-shown body.
+  const factsSettledNow =
+    store.panels.klipper.loaded && store.panels.katapult.loaded &&
+    store.panels.klipper.devicesScanSettled && store.panels.katapult.devicesScanSettled &&
+    !firmwareVerdictsPending(store.firmwareStatus.klipper) &&
+    !firmwareVerdictsPending(store.firmwareStatus.katapult);
+  const bodyShownRef = useRef(false);
+  if (!bodyShownRef.current && factsSettledNow) {
+    bodyShownRef.current = true;
+  }
+  const stepBody = bodyShownRef.current ? (() => {
     switch (store.stepIndex) {
       case 0:
         return (
@@ -1017,8 +1094,16 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             onDeviceChange={handleDeviceChange}
             onSelectDeviceless={handleSelectDeviceless}
             onDeleteProfile={handleDeleteProfile}
+            firmwareStatus={store.firmwareStatus[store.target]}
+            onFirmwareUpdate={(board) => void handleFirmwareUpdate(board)}
             error={deviceError}
             onScan={() => {
+              // Manual rescan link (round-2 nit): devicesScanSettled
+              // deliberately stays true through a refresh, so the effect's
+              // invalidation arm cannot fire here — zero the signature
+              // instead and the next settle re-runs the version check even
+              // when the candidate set lands unchanged.
+              firmwareFetchSigRef.current = '';
               TARGETS.forEach((target) => void job.scanDevices(target, true));
             }}
             engine={engine}
@@ -1074,6 +1159,8 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
             onStart={(kind) => void handleStart(kind)}
             busy={startBusy || anyPanelBusy}
             startError={startError}
+            firmwareStatus={store.firmwareStatus[store.target]}
+            onRefreshFirmware={handleFirmwareRefresh}
             engine={engine}
           />
         );
@@ -1094,7 +1181,12 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
           />
         );
     }
-  })();
+  })() : (
+    <div className="flex items-center justify-center gap-3 py-10">
+      <span className="h-6 w-6 animate-spin rounded-full border-2 border-[var(--color-accent)] border-t-transparent" aria-hidden />
+      <span className="text-xs text-[var(--color-text-secondary)]">Checking devices and firmware versions…</span>
+    </div>
+  );
 
   const footerLeft = (() => {
     if (store.stepIndex === 0) {

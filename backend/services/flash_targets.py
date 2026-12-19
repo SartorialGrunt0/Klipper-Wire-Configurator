@@ -19,6 +19,8 @@ from typing import Any
 from services.flash_log import logger
 from services.native_services import (
     get_default_config_path,
+    klipper_port_holder_report,
+    klipper_port_stop_command,
     klipper_service_can_control,
     klipper_service_start_command,
     klipper_service_state,
@@ -100,6 +102,10 @@ _TRISTATE_VALUE_NAMES = {
 _FLASH_METHOD_MAKE_FLASH = "make_flash"
 _FLASH_METHOD_DFU_UTIL = "dfu_util"
 _FLASH_METHOD_FLASHTOOL = "flashtool"
+
+# Basename of the user-level Klipper stop step (native_services builds the
+# command from its own file location; the cross-check test pins the two).
+_STOP_PORT_HOLDER_SCRIPT_NAME = "stop_klipper_port_holder.py"
 
 # Positive success marker for a real flashtool upload. flashtool.py exits 0 in
 # several NON-upload outcomes too ("Device is not Katapult, exiting...", a
@@ -823,6 +829,11 @@ def _print_recheck_before_stop() -> tuple[str | None, str | None]:
 
 
 def _is_klipper_stop_command(command: list[str]) -> bool:
+    # The user-level stop step (stop_klipper_port_holder.py) is a Klipper
+    # stop too — the pre-stop print recheck and the stopping_klipper row
+    # must fire for it exactly as for the systemctl shape.
+    if any(Path(str(token)).name == _STOP_PORT_HOLDER_SCRIPT_NAME for token in command):
+        return True
     # The unit name is env-configurable (KWC_KLIPPER_SERVICE), so match the
     # bare unit or a dotted instance spelling — an override like
     # 'klipper.service' must not silently disable the pre-stop recheck.
@@ -2122,6 +2133,10 @@ def _wizard_step_for_command(command: list[str]) -> str:
     if len(parts) > 1 and _is_klipper_stop_command(parts):
         # _is_klipper_stop_command already requires "stop"; the explicit
         # branch keeps the intent readable if the classifier ever widens.
+        # The port-holder script carries no bare "stop" token, so it routes
+        # by script name.
+        if any(Path(str(token)).name == _STOP_PORT_HOLDER_SCRIPT_NAME for token in parts):
+            return "stopping_klipper"
         return "stopping_klipper" if "stop" in parts else "starting_klipper"
     if parts[0] == "make" or Path(str(parts[0])).name == "make":
         # `make flash` compiles INSIDE the recipe (no separate -j row) —
@@ -2668,6 +2683,35 @@ def plan_flash_flash_job(
             klipper_start = klipper_service_start_command()
             if klipper_start is not None:
                 cleanup_commands.append(klipper_start)
+        else:
+            # No controllable Klipper SERVICE — but Klipper may still run as
+            # a USER-LEVEL process (manual klippy.py, user-scoped unit, dev
+            # host) holding the port, which would leave flashtool dying on
+            # "Serial device ... in use". Stop exactly the Klipper holder;
+            # foreign holders are reported, never killed. KWC cannot restart
+            # a process it did not start, so there is no cleanup start —
+            # the plan warning says so out loud.
+            holder_report = klipper_port_holder_report(resolved_device)
+            if holder_report is not None and holder_report["other"]:
+                names = ", ".join(
+                    f"PID {row['pid']} ({row['cmdline']})" for row in holder_report["other"]
+                )
+                return immediate(_command_result(
+                    normalized_target,
+                    False,
+                    f"The flash device is held by {names}, which is not Klipper and will not "
+                    "be stopped automatically. Stop that process, then flash again.",
+                    "",
+                    resolved_path,
+                    resolved_device,
+                    resolved_method,
+                ))
+            if holder_report is not None and holder_report["klipper"]:
+                commands.insert(0, klipper_port_stop_command(resolved_device))
+                plan_warnings.append(
+                    "Klipper runs as a user-level process and will be stopped for the flash; "
+                    "KWC cannot restart it automatically — restart Klipper after the flash finishes."
+                )
 
     return {
         "immediate": False,

@@ -21,9 +21,10 @@ import {
   mergeDeviceCandidates,
 } from '../../utils/flashPanel';
 import { downloadableArtifacts, formatDeviceLabel } from '../../utils/flashWizard';
+import { culpritDisplayNames } from '../../utils/flashFirmware';
 import HelpPopover from '../firmware/HelpPopover';
 import type { WizardEngine } from './wizardEngine';
-import type { WizardPanelState } from '../../stores/wizardStore';
+import type { FirmwareSliceState, WizardPanelState } from '../../stores/wizardStore';
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -45,6 +46,8 @@ export default function StepSummary({
   onStart,
   busy,
   startError,
+  firmwareStatus,
+  onRefreshFirmware,
   engine,
 }: {
   target: FlashTargetKey;
@@ -61,6 +64,12 @@ export default function StepSummary({
   onStart: (kind: 'build' | 'flash') => void;
   busy: boolean;
   startError: string | null;
+  /** Firmware verdicts (Task 3.2): the Flash button's COLOUR follows the
+   *  severity law; the error/stale facts render as callouts HERE (D4 —
+   *  all callouts live on Review, once). */
+  firmwareStatus: FirmwareSliceState;
+  /** Re-run the version check (stale tag / manual retry). */
+  onRefreshFirmware: () => void;
   engine: WizardEngine;
 }) {
   const [editingCheckout, setEditingCheckout] = useState(false);
@@ -96,6 +105,12 @@ export default function StepSummary({
     // law. The blanket no-device gate (round-2 finding C-2) over-
     // blocked those methods against StepParams' own contract.
     || (methodState.device_required && !device.trim());
+
+  const firmwarePayload = firmwareStatus.payload;
+  // Culprits arrive as klipper SHORT names — mapped to the detected
+  // device strings the user actually sees (unmatched names stay raw).
+  const culpritNames = culpritDisplayNames(firmwarePayload);
+  const culpritText = culpritNames.length ? culpritNames.join(', ') : 'a board';
 
   async function saveCheckout() {
     const error = await engine.applyCheckoutPath(target, checkoutDraft.trim());
@@ -214,6 +229,65 @@ export default function StepSummary({
         <div className="rounded-xl border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10 p-3">
           <p className="text-xs text-[var(--color-warning-text)]">
             Flashing over CAN requires the Katapult bootloader on the board. If it isn&apos;t installed, install Katapult first — the job will otherwise fail.
+          </p>
+        </div>
+      )}
+      {/* Firmware-version callouts (Task 3.2) — named by the payload's
+          error kind, so the copy matches the actual failure. Never says
+          newer/older: the single-enum law ends at the payload. */}
+      {firmwarePayload?.error === 'protocol' && (
+        <div className="rounded-xl border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 p-3">
+          <p className="text-xs text-[var(--color-danger-text)]">
+            Klipper is in an error state: {culpritText} {firmwarePayload.culprit.length > 1 ? 'are' : 'is'} not on the
+            host&apos;s Klipper version{firmwarePayload.host_version ? ` (${firmwarePayload.host_version})` : ''}.
+            Flash {firmwarePayload.culprit.length > 1 ? 'those boards' : 'that board'} to sync its firmware — the printer
+            stays in error until then.
+          </p>
+        </div>
+      )}
+      {firmwarePayload?.error === 'connect' && (
+        <div className="rounded-xl border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 p-3">
+          <p className="text-xs text-[var(--color-danger-text)]">
+            Klipper cannot reach {culpritText} — its version is unreadable while it&apos;s unresponsive.
+            Reset or re-plug the board, then refresh the version check.
+          </p>
+        </div>
+      )}
+      {firmwareStatus.error && !firmwareStatus.payload && (
+        <div className="rounded-xl border border-[var(--color-bg-tertiary)] p-3">
+          <p className="text-xs text-[var(--color-text-secondary)]">
+            The version check could not complete: {firmwareStatus.error}
+            {' '}
+            <button
+              type="button"
+              onClick={onRefreshFirmware}
+              className="font-semibold text-[var(--color-accent)] hover:underline"
+            >
+              Try again
+            </button>
+          </p>
+        </div>
+      )}
+      {firmwareStatus.stale && (
+        <div className="rounded-xl border border-[var(--color-warning)]/40 bg-[var(--color-warning)]/10 p-3">
+          <p className="text-xs text-[var(--color-warning-text)]">
+            The version check went stale — Klipper did not report back within 20 s of the last flash.
+            {' '}
+            <button
+              type="button"
+              onClick={onRefreshFirmware}
+              className="font-semibold text-[var(--color-accent)] hover:underline"
+            >
+              Refresh
+            </button>
+          </p>
+        </div>
+      )}
+      {firmwarePayload?.config_error && (
+        <div className="rounded-xl border border-[var(--color-bg-tertiary)] p-3">
+          <p className="text-xs text-[var(--color-text-secondary)]">
+            The printer config could not be read, so version verdicts may be incomplete
+            (<span className="font-mono text-[11px]">{firmwarePayload.config_error}</span>).
           </p>
         </div>
       )}

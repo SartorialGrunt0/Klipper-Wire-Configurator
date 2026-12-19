@@ -619,6 +619,33 @@ def test_stop_command_records_the_blind_proceed_in_the_job_log(tmp_path, monkeyp
     assert 'could not be read' in status['raw_result']['log']
 
 
+def test_user_level_stop_script_gets_the_same_print_recheck(tmp_path, monkeypatch):
+    """R10: the stopping_klipper rail has TWO command shapes — the systemctl
+    stop (pinned above) and the user-level stop_klipper_port_holder.py step.
+    The recheck is a safety property, not a predicate unit test: a runner
+    refactor that routes only systemctl-shaped commands through the gate must
+    turn THIS test red (upload would run while a print started after
+    confirmation, klippy killed mid-print by the step the matcher missed)."""
+    _stub_recheck(monkeypatch,
+                  'A print started after the flash was confirmed - aborting before Klipper is stopped.', None)
+    runner = FlashJobRunner(log_dir=tmp_path / 'logs')
+    upload = _py(['print("upload-ran")'])
+    # python -c 'pass' ignores the trailing argv; the gate classifies by the
+    # path token's basename, exactly as the planner emits it.
+    port_stop = [sys.executable, '-c', 'pass',
+                 '/opt/kwc/backend/services/stop_klipper_port_holder.py',
+                 '/dev/serial/by-id/usb-Klipper_x-if00']
+
+    job_id = runner.start('klipper', 'flash', [port_stop, upload], str(tmp_path),
+                          success_markers=_markers_for(upload))
+
+    assert _wait_until(lambda: not runner.status(job_id)['running'])
+    status = runner.status(job_id)
+    assert status['raw_result']['success'] is False
+    assert 'print started after the flash was confirmed' in status['raw_result']['error']
+    assert 'upload-ran' not in status['raw_result']['log']
+
+
 def test_recheck_never_fires_on_non_stop_commands(tmp_path, monkeypatch):
     def explode():
         raise AssertionError('_print_recheck_before_stop must only run before a klipper stop')

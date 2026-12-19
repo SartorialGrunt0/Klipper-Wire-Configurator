@@ -32,16 +32,22 @@
  * mis-classify and then MOVE. The previous scan never unsets the flag
  * and useFlashJob keeps its candidate list until the new one arrives,
  * so a refresh reflows nothing.
- * The candidate list itself never renders a loading state — a refresh
- * leaves the known cards fully lit.
+ * The candidate list ALSO waits on the firmware-version check (Cliff,
+ * PR #59 dogfood): cards that paint before verdicts land just REPAINT
+ * a beat later with the yellow update rec, so while the check is
+ * outstanding (payload AND error both null) the step keeps its
+ * placeholder instead. First paint only — the fetch retains the payload
+ * while refetching, so a refresh still never re-holds: known cards stay
+ * fully lit.
  */
 import { useMemo, useState } from 'react';
 import type { FlashTargetKey, NativeFlashDeviceCandidate, NativeFlashProfileSummary } from '../../services/api';
 import { flashModeChip, mergeDeviceCandidates } from '../../utils/flashPanel';
+import { boardStatusChip, deviceNeedsAttention, deviceVersionLabel, findBoardRow, firmwareVerdictsPending, syncAffordanceLabel } from '../../utils/flashFirmware';
 import { devicelessProfileLabel, devicelessProfiles, findProfileForDevice, formatDeviceLabel, normalizeDeviceKey, profileLabelForDevice, undetectedSavedProfiles } from '../../utils/flashWizard';
 import { TrashIcon } from '../icons';
 import type { WizardEngine } from './wizardEngine';
-import type { WizardPanelState } from '../../stores/wizardStore';
+import type { FirmwareSliceState, WizardPanelState } from '../../stores/wizardStore';
 
 /** The per-card delete affordance (Cliff: EVERY saved profile must be
  *  reachable AND deletable from the Device step, however its device
@@ -107,10 +113,12 @@ export default function StepDevice({
   devicesScanning,
   devicesScanSettled,
   devicesScanError,
+  firmwareStatus,
   onDeviceChange,
   onSelectDeviceless,
   onDeleteProfile,
   onScan,
+  onFirmwareUpdate,
   error,
 }: {
   device: string;
@@ -136,6 +144,14 @@ export default function StepDevice({
    *  profile, and not-detected card lists all route here. */
   onDeleteProfile: (name: string) => void;
   onScan: () => void;
+  /** Firmware-version verdicts for the detected boards (plan Task 3.1):
+   *  a resolved row shows the board's version + a differs chip/sync
+   *  affordance; unknown rows and profile-only cards show NOTHING. */
+  firmwareStatus: FirmwareSliceState;
+  /** One-click Update (Task 4): selecting the board + riding the
+   *  handleTargetNext branch is the dialog's job — this step only
+   *  surfaces the affordance and never hides it on a surfaced row. */
+  onFirmwareUpdate: (device: string) => void;
   /** Device-step action error (select/delete) — renders HERE because
    *  paramsError is invisible on this step (B-2, round-2 review). */
   error?: string | null;
@@ -200,6 +216,10 @@ export default function StepDevice({
   const deviceless = useMemo(() => devicelessProfiles(profiles), [profiles]);
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const selectedKey = trimmedDevice ? normalizeDeviceKey(trimmedDevice) : '';
+  // Version-check WAIT law (header): while the check is outstanding the
+  // candidate area keeps its placeholder instead of cards that would
+  // repaint with verdicts a beat later.
+  const verdictsPending = firmwareVerdictsPending(firmwareStatus);
 
   return (
     <div className="space-y-4">
@@ -221,7 +241,14 @@ export default function StepDevice({
       </div>
 
       <div className="max-h-64 space-y-2 overflow-y-auto">
-        {candidates.map((candidate) => {
+        {candidates.length > 0 && verdictsPending ? (
+          <p className="text-xs text-[var(--color-text-secondary)]">
+            {devicesScanning || !devicesScanSettled
+              ? 'Scanning for devices…'
+              : 'Checking firmware versions…'}
+          </p>
+        ) : (
+        candidates.map((candidate) => {
           const selected = selectedKey !== '' && normalizeDeviceKey(candidate.value) === selectedKey;
           const chip = flashModeChip(candidate);
           // The card's profile (if any) owns the trash — detected boards
@@ -229,6 +256,15 @@ export default function StepDevice({
           // dogfood: every saved profile must be reachable AND deletable
           // from this step). div+inner button, never button-in-button.
           const matched = findProfileForDevice(profiles, candidate.value);
+          // Firmware-version facts (Task 3.1): only DETECTED cards with a
+          // RESOLVED row show anything version-wise (D7) — unknown rows
+          // and profile-only lists stay silent. The attention tint reuses
+          // the kwc-error/kwc-warning container idiom (HardwareNode).
+          const boardRow = findBoardRow(firmwareStatus.payload, candidate.value);
+          const versionChip = boardRow && boardRow.verdict !== 'unknown' ? boardStatusChip(boardRow) : null;
+          const attentionClass = boardRow && deviceNeedsAttention(boardRow)
+            ? boardRow.severity === 'red' ? 'kwc-error' : 'kwc-warning'
+            : '';
           return (
             <div
               key={`${candidate.value}:${candidate.label}`}
@@ -236,7 +272,7 @@ export default function StepDevice({
                 selected
                   ? 'border-[var(--color-accent)] bg-[var(--color-accent)]/5'
                   : 'border-[var(--color-bg-tertiary)] hover:border-[var(--color-accent)]/50'
-              }`}
+              } ${attentionClass}`}
             >
               <div className="flex items-start gap-2 p-3">
                 <button
@@ -273,9 +309,34 @@ export default function StepDevice({
                   />
                 )}
               </div>
+              {/* Version footer — OUTSIDE the select button (never
+                  button-in-button). Resolved rows only (D7); the sync
+                  affordance rides the handleTargetNext branch (Task 4)
+                  and is NEVER hidden on a surfaced differs row. */}
+              {boardRow && boardRow.verdict !== 'unknown' && (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-[var(--color-bg-tertiary)] px-3 py-1.5">
+                  <span className="font-mono text-[10px] text-[var(--color-text-secondary)]">
+                    board {deviceVersionLabel(boardRow)}
+                  </span>
+                  {versionChip && (
+                    <span className={`text-[10px] font-semibold ${versionChip.tone}`}>{versionChip.label}</span>
+                  )}
+                  {boardRow.verdict === 'differs' && (
+                    <button
+                      type="button"
+                      onClick={() => onFirmwareUpdate(candidate.value)}
+                      className="rounded-md bg-[var(--color-bg-tertiary)] px-3 py-1.5 text-xs font-medium text-[var(--color-text-primary)] transition-colors hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]"
+                      title={syncAffordanceLabel(boardRow, firmwareStatus.payload?.host_version || '') || 'sync board to host'}
+                    >
+                      Update
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           );
-        })}
+        })
+        )}
         {candidates.length === 0 && (
           <p className={`text-xs ${devicesScanError ? 'text-[var(--color-danger-text-faint)]' : 'text-[var(--color-text-secondary)]'}`}>
             {devicesScanning || !devicesScanSettled
