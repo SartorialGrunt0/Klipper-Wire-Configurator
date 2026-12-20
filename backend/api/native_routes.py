@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import glob
 import os
+import stat
 import time
 from pathlib import Path
 
@@ -331,7 +332,19 @@ class ApplyRequest(BaseModel):
 
 @router.post("/apply")
 def apply_config(data: ApplyRequest):
-    """Write config files back to the host filesystem."""
+    """Write config files back to the host filesystem.
+
+    Every request-supplied path — writes AND deletes — is validated
+    BEFORE anything touches disk: a 400 means nothing was applied.
+    Containment honors the same roots as the read routes (config dir +
+    KWC_EXTRA_CONFIG_DIRS), so the documented escape hatch fixes saves
+    too. A file whose resolved target sits OUTSIDE every root is
+    refused as a mutation primitive, with one exception: installer-
+    symlinked files (moonraker-obico's include_cfgs, mainsail-config)
+    are re-sent unchanged by every whole-project save, so when the
+    bytes are identical to what is already at the target, the write is
+    a no-op and gets SKIPPED, not failed.
+    """
     if data.config_path:
         config_path = _contained(data.config_path)
     else:
@@ -341,32 +354,58 @@ def apply_config(data: ApplyRequest):
     if not base.is_dir():
         raise HTTPException(status_code=400, detail=f"Config directory does not exist: {config_path}")
     base_resolved = base.resolve(strict=False)
+    roots = [base_resolved] + [p.expanduser().resolve(strict=False)
+                               for p in path_containment.extra_config_dirs()]
 
-    # Validate the DELETE list BEFORE the write loop: a mixed request
-    # that wrote files and then 400'd on one escaping delete left the
-    # writes applied (round-2). All-or-nothing on containment.
+    def _in_roots(resolved: Path) -> bool:
+        return any(path_containment.within(root, resolved) for root in roots)
+
+    def _escape_detail(rel_path: str) -> str:
+        return (f"File '{rel_path}' resolves outside the config "
+                "directory (symlink escape). Nothing was written; "
+                "replace the symlink with a regular copy of the file, "
+                "or add its directory to "
+                f"{path_containment.EXTRA_DIRS_ENV}.")
+
+    # Validation pre-pass: deletes first (ROUND-2 fix), then the write
+    # map — which had the same partial-application hole: an escaping
+    # symlink 400'd the save AFTER earlier payload files were written.
     for rel_path in data.deleted:
-        if not path_containment.within(
-                base_resolved, (base / rel_path).resolve(strict=False)):
-            raise HTTPException(
-                status_code=400,
-                detail=f"File '{rel_path}' resolves outside the config "
-                       "directory (symlink escape)")
+        if '..' in rel_path or rel_path.startswith('/'):
+            raise HTTPException(status_code=400, detail=f"Invalid filename: {rel_path}")
+        if not _in_roots((base / rel_path).resolve(strict=False)):
+            raise HTTPException(status_code=400, detail=_escape_detail(rel_path))
 
-    written = []
-    errors = []
+    staged = []
+    skipped = []
     for filename, content in data.files.items():
         # Validate path is safe (no traversal, don't resolve symlinks)
         if '..' in filename or filename.startswith('/'):
             raise HTTPException(status_code=400, detail=f"Invalid filename: {filename}")
-        # A pre-existing symlink inside the config dir must not turn the
-        # write into a primitive against its outside target.
-        if not path_containment.within(
-                base_resolved, (base / filename).resolve(strict=False)):
-            raise HTTPException(
-                status_code=400,
-                detail=f"File '{filename}' resolves outside the config "
-                       "directory (symlink escape)")
+        resolved = (base / filename).resolve(strict=False)
+        if _in_roots(resolved):
+            staged.append((filename, content))
+            continue
+        # A pre-existing symlink inside the config dir that points OUT
+        # must not turn the write into a primitive against its outside
+        # target — but re-sending IDENTICAL bytes mutates nothing, so
+        # an untouched installer symlink skips instead of poisoning
+        # every save of an otherwise-legitimate install. Only a REGULAR
+        # file is compared (opening a symlinked FIFO/device would block
+        # the request); anything else counts as a mutation.
+        try:
+            is_regular = stat.S_ISREG(resolved.stat().st_mode)
+            current = resolved.read_bytes() if is_regular else None
+        except OSError:
+            current = None  # missing/unreadable counts as a mutation
+        if current == content.encode("utf-8"):
+            skipped.append(filename)
+            continue
+        raise HTTPException(status_code=400, detail=_escape_detail(filename))
+
+    written = []
+    errors = []
+    for filename, content in staged:
         try:
             write_config_file(str(base / filename), content)
             written.append(filename)
@@ -377,17 +416,8 @@ def apply_config(data: ApplyRequest):
 
     removed = []
     for filename in data.deleted:
-        if '..' in filename or filename.startswith('/'):
-            raise HTTPException(status_code=400, detail=f"Invalid filename: {filename}")
-        # The write branch above refuses symlink escapes; the delete
-        # branch must too — (base/filename).unlink() through an in-root
-        # symlinked directory deletes OUTSIDE the root (PR #48 B-04).
-        if not path_containment.within(
-                base_resolved, (base / filename).resolve(strict=False)):
-            raise HTTPException(
-                status_code=400,
-                detail=f"File '{filename}' resolves outside the config "
-                       "directory (symlink escape)")
+        # Contained up front above; unlink() removes the LINK when the
+        # name itself is a symlink, never the target bytes (PR #48 B-04).
         target = base / filename
         try:
             if target.is_file():
@@ -401,7 +431,8 @@ def apply_config(data: ApplyRequest):
     if errors and not written and not removed:
         raise HTTPException(status_code=500, detail="Failed to write files: " + "; ".join(errors))
 
-    result = {"status": "applied", "files": written, "removed": removed, "config_path": config_path}
+    result = {"status": "applied", "files": written, "removed": removed,
+              "skipped": skipped, "config_path": config_path}
     if errors:
         result["warnings"] = errors
     return result
