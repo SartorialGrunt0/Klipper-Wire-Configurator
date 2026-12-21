@@ -48,7 +48,11 @@ class ConfigUpdate(BaseModel):
         # model edge: every consumer of this field inherits the guarantee.
         parts = PurePosixPath(v).parts
         if not v or "\x00" in v or PurePosixPath(v).is_absolute() \
-                or ".." in parts or not parts:
+                or ".." in parts or not parts \
+                or any(seg == "" for seg in v.split("/")):
+            # any() also catches trailing/double slashes: pathlib silently
+            # DROPS empty segments ('sub/' -> 'sub'), which would either
+            # write a file named 'sub' or 500 on an existing directory.
             raise ValueError(
                 "filename must be a relative path inside its directory")
         return v

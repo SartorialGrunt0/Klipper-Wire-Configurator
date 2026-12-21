@@ -483,7 +483,12 @@ def test_project_save_rejects_escaping_filenames(monkeypatch, tmp_path):
                 str(tmp_path / 'abs.cfg'),      # absolute join replaces base
                 'sub/../../escaped2.cfg',
                 'a\x00b.cfg',                   # was a 500 via write_text
-                ''):
+                '',
+                'sub/',                         # trailing slash: writes file
+                                                # named 'sub', or 500s via
+                                                # IsADirectoryError when a
+                                                # crafted save made it a dir
+                'a//b.cfg'):                    # empty interior segment
         resp = client.post('/api/projects/save',
                            json=_project_save_payload(bad))
         assert resp.status_code == 422, bad
@@ -498,13 +503,20 @@ def test_project_save_allows_plain_and_nested_filenames(monkeypatch, tmp_path):
     payload = {
         'name': 'p',
         'config_files': [_config_update(filename='printer.cfg'),
-                         _config_update(filename='calib/shell.cfg')],
+                         _config_update(filename='calib/shell.cfg'),
+                         _config_update(filename='a..b.cfg'),
+                         _config_update(filename='./nested/x.cfg')],
         'graph_layout': {'nodes': [], 'edges': []},
     }
     resp = client.post('/api/projects/save', json=payload)
     assert resp.status_code == 200
     assert (tmp_path / 'p' / 'printer.cfg').is_file()
     assert (tmp_path / 'p' / 'calib' / 'shell.cfg').is_file()
+    # '..' as a name SUBSTRING stays legal (pathlib only treats it as a
+    # parent ref when it's a whole segment); './' prefix is dot-stripped.
+    assert (tmp_path / 'p' / 'a..b.cfg').is_file()
+    assert (tmp_path / 'p' / 'nested' / 'x.cfg').is_file()
+    assert not (tmp_path / 'p' / '..').exists()
 
 
 def test_save_project_invalid_name(monkeypatch, tmp_path):
