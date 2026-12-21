@@ -138,3 +138,29 @@ def test_ablation_gates_never_get_the_observation(monkeypatch, env):
                      {'printer.cfg': {'content': TRACE_MACRO}}, env=env)
     assert not [t for t in _system_texts(prepared)
                 if 'Runtime error trace' in t]
+
+
+def test_observation_budget_caps_the_match_listing(monkeypatch):
+    """B-L5 budget arm (integrity audit: never executed by any test —
+    a generic rendered line matching >5 macros never occurred). Seven
+    macros render the failing command: the observation shows exactly
+    five bullets and names the remainder, never all seven."""
+    context = {
+        f'blink_{i}.cfg': {'content': (
+            '[printer]\nkinematics: cartesian\n\n'
+            f'[gcode_macro BLINK_{i}]\ndescription: b\n'
+            'gcode:\n    SET_LED LED=c RED={params.RED|default("")}\n'
+        )}
+        for i in range(7)
+    }
+    prepared = _prep(monkeypatch, [{'role': 'user', 'content': ERROR_MSG}], context)
+    observations = [t for t in _system_texts(prepared)
+                    if 'Runtime error trace' in t]
+    assert len(observations) == 1, 'exactly one trace observation'
+    text = observations[0]
+    assert text.count('- `blink_') == 5, \
+        'the injection must cap at five bullets — the whole budget point'
+    assert '(… 2 more matches truncated' in text
+    shown = {name for name in (f'BLINK_{i}' for i in range(7)) if name in text}
+    assert len(shown) == 5
+    assert 'candidate set is larger than shown' in text

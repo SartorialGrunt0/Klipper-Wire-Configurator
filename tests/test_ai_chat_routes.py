@@ -2830,6 +2830,28 @@ def test_t48a_runaway_ceiling(monkeypatch):
     assert body['content'] == 'Stopped.'
 
 
+@pytest.mark.usefixtures('_t48_stubs')
+def test_t48a_tool_calls_in_one_response_capped_per_message(monkeypatch):
+    """One response may DECLARE many tool calls at once (fenced batch or
+    native parallel-call array). The per-message cap executes the first
+    MAX_TOOL_CALLS_PER_MESSAGE and abandons the declared tail — without
+    the slice, a single response executes an unbounded batch (integrity
+    audit: the cap arm never ran in any test; default 10 unpinned)."""
+    executed = _recording_execute(monkeypatch)
+    rid = 't48a-msgcap'
+    flood = '\n\n'.join(_fence(args={'query': f'q{i}'}) for i in range(11))
+    _script(monkeypatch, [flood, 'Done.'])
+    resp = client.post('/ai/chat', json=_body(rid, editTools=False))
+    assert resp.status_code == 200
+    body = resp.json()
+    assert executed == ['search_klipper_docs'] * ai_routes.MAX_TOOL_CALLS_PER_MESSAGE, \
+        'the cap overflow (11th declared call) must not execute'
+    assert len(executed) == 10, \
+        'the search-path cap constant drifted from 10 — reconcile the '\
+        'edit-cap sibling (20) and functional_test_plan if intentional'
+    assert len(body['toolCalls']) == 10
+
+
 # ── 7. malformed fence re-prompt (5888-5925) ─────────────────────────
 
 _MALFORMED = '```tool\n{"name": "search_klipper_docs", "arguments": \n'

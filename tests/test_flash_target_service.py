@@ -2933,3 +2933,24 @@ def test_flash_flash_target_cleanup_error_paths(monkeypatch, tmp_path):
     assert finalized[-1]['success'] is False
     assert finalized[-1]['error'].startswith('Flash completed but cleanup failed:')
 
+
+
+def test_bootloader_flash_device_ids_normalizes_filters_and_survives_probe_crash(monkeypatch):
+    """The boot-mode id gate decides when a flash job waits for the
+    bootloader device — case/space noise from lsusb must normalize, a
+    foreign id must not qualify, and a missing probe binary must never
+    crash the job (integrity audit: function had ZERO tests)."""
+    monkeypatch.setattr(
+        flash_targets, '_dfu_flash_device_candidates',
+        lambda: [{'value': ' 2E8A:0003 '}, {'value': 'dead:beef'}, {}],
+    )
+    monkeypatch.setattr(
+        flash_targets, '_rp2040_usb_flash_device_candidates',
+        lambda: [{'value': '0483:DF11'}, {'value': None}],
+    )
+    assert flash_targets._bootloader_flash_device_ids() == {'2e8a:0003', '0483:df11'}
+
+    def boom():
+        raise OSError('lsusb missing')
+    monkeypatch.setattr(flash_targets, '_dfu_flash_device_candidates', boom)
+    assert flash_targets._bootloader_flash_device_ids() == set()
