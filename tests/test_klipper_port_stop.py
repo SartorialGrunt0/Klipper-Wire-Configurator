@@ -229,3 +229,139 @@ def test_systemctl_stop_still_classified_and_make_flash_is_not():
     assert _is_klipper_stop_command(['systemctl', 'stop', 'klipper.service']) is True
     assert _is_klipper_stop_command(['make', 'flash', 'NOSUDO=1']) is False
     assert _is_klipper_stop_command(['python3', '/x/flashtool.py', '-f', 'out/klipper.bin']) is False
+
+# ── main() CLI in-process (pytest-cov does not measure subprocesses) ──
+
+def test_main_missing_wait_seconds_value_exits_2(capsys):
+    assert port_stop.main(['--wait-seconds']) == 2
+    assert 'missing value for --wait-seconds' in capsys.readouterr().err
+
+
+def test_main_invalid_wait_seconds_exits_2(capsys):
+    assert port_stop.main(['/dev/ttyACM0', '--wait-seconds', 'nope']) == 2
+    assert 'invalid --wait-seconds value: nope' in capsys.readouterr().err
+
+
+def test_main_missing_proc_root_value_exits_2(capsys):
+    assert port_stop.main(['--proc-root']) == 2
+    assert 'missing value for --proc-root' in capsys.readouterr().err
+
+
+def test_main_unexpected_argument_exits_2(capsys):
+    assert port_stop.main(['/dev/ttyACM0', '/dev/ttyUSB0']) == 2
+    assert 'unexpected argument: /dev/ttyUSB0' in capsys.readouterr().err
+
+
+def test_main_without_device_prints_usage_exits_2(capsys):
+    assert port_stop.main([]) == 2
+    assert 'usage: stop_klipper_port_holder.py' in capsys.readouterr().err
+
+
+def test_main_forwards_options_and_returns_stop_status(monkeypatch, capsys):
+    calls = []
+    def fake_stop(device, proc_root='/proc', wait_seconds=15.0):
+        calls.append((device, proc_root, wait_seconds))
+        return False, ['/dev/ttyACM0 is still held.']
+
+    monkeypatch.setattr(port_stop, 'stop_klipper_port_holder', fake_stop)
+    rc = port_stop.main(['/dev/ttyACM0', '--wait-seconds', '2', '--proc-root', '/fake/proc'])
+    assert rc == 1
+    assert calls == [('/dev/ttyACM0', '/fake/proc', 2.0)]
+    assert '/dev/ttyACM0 is still held.' in capsys.readouterr().out
+
+    monkeypatch.setattr(port_stop, 'stop_klipper_port_holder', lambda *a, **k: (True, ['free']))
+    assert port_stop.main(['/dev/ttyACM0']) == 0
+    assert 'free' in capsys.readouterr().out
+
+
+# ── stop_klipper_port_holder branches ────────────────────────────
+
+@_LINUX_ONLY
+def test_stop_handles_process_already_exited_and_frees(monkeypatch, tmp_path):
+    proc, device = _fake_proc(tmp_path, [])
+    holder = {'pid': 9001, 'cmdline': 'python klippy.py', 'is_klipper': True}
+    scans = iter([[holder], []])
+
+    monkeypatch.setattr(port_stop, 'scan_port_holders', lambda device, proc_root='/proc': next(scans))
+    def gone(pid, sig):
+        raise ProcessLookupError
+    monkeypatch.setattr(port_stop.os, 'kill', gone)
+    ticks = iter([0.0, 0.5])
+    monkeypatch.setattr(port_stop.time, 'monotonic', lambda: next(ticks))
+
+    ok, lines = port_stop.stop_klipper_port_holder(str(device), proc_root=str(proc), wait_seconds=1.0)
+
+    assert ok is True
+    assert any('had already exited' in line for line in lines)
+    assert any('is free.' in line for line in lines)
+
+
+@_LINUX_ONLY
+def test_stop_times_out_when_holder_persists(monkeypatch, tmp_path):
+    proc, device = _fake_proc(tmp_path, [])
+    holder = {'pid': 9002, 'cmdline': 'python klippy.py', 'is_klipper': True}
+    killed = []
+
+    monkeypatch.setattr(port_stop, 'scan_port_holders', lambda device, proc_root='/proc': [holder])
+    monkeypatch.setattr(port_stop.os, 'kill', lambda pid, sig: killed.append((pid, sig)))
+    ticks = iter([0.0, 0.5, 1.0])
+    monkeypatch.setattr(port_stop.time, 'monotonic', lambda: next(ticks))
+    sleeps = []
+    monkeypatch.setattr(port_stop.time, 'sleep', lambda seconds: sleeps.append(seconds))
+
+    ok, lines = port_stop.stop_klipper_port_holder(str(device), proc_root=str(proc), wait_seconds=1.0)
+
+    assert ok is False
+    assert killed == [(9002, port_stop.signal.SIGTERM)]
+    assert sleeps == [port_stop._POLL_INTERVAL_SECONDS]
+    joined = '\n'.join(lines)
+    assert 'Sent SIGTERM to Klipper process PID 9002' in joined
+    assert 'still held after 1s by PID 9002' in joined
+    assert 'supervised' in joined
+
+
+# ── _read_cmdline / _holds_device edge cases ─────────────────────
+
+def test_read_cmdline_missing_file_is_empty(tmp_path):
+    assert port_stop._read_cmdline(str(tmp_path / 'nope')) == []
+
+
+def test_holds_device_handles_deleted_suffix_and_unreadable_fds(tmp_path):
+    device = tmp_path / 'ttyACM0'
+    device.write_bytes(b'')
+    pid_dir = tmp_path / 'proc' / '5000'
+    fd_dir = pid_dir / 'fd'
+    fd_dir.mkdir(parents=True)
+    # A plain file in fd/ (readlink raises OSError) is skipped.
+    (fd_dir / '1').write_text('not a symlink')
+    # A symlink to something else is ignored.
+    other = tmp_path / 'other'
+    other.write_bytes(b'')
+    (fd_dir / '2').symlink_to(other)
+    # A symlink carrying the kernel's " (deleted)" suffix matches once stripped.
+    (fd_dir / '3').symlink_to(f'{device} (deleted)')
+
+    assert port_stop._holds_device(str(pid_dir), os.path.realpath(str(device))) is True
+    assert port_stop._holds_device(str(tmp_path / 'proc' / '5001'), os.path.realpath(str(device))) is False
+
+
+def test_scan_skips_own_pid_and_non_numeric_entries_and_falls_back_to_pid_cmdline(tmp_path):
+    proc, device = _fake_proc(tmp_path, [
+        (6001, [], True),
+        (6002, ['/usr/bin/python3', '/x/klippy.py'], True),
+    ])
+    # Non-numeric entry is ignored.
+    (proc / 'self').mkdir()
+    # Our own pid appears to hold the device but must be excluded.
+    own = proc / str(os.getpid())
+    (own / 'fd').mkdir(parents=True)
+    (own / 'cmdline').write_bytes(b'\0python\0')
+    (own / 'fd' / '3').symlink_to(device)
+
+    holders = port_stop.scan_port_holders(str(device), proc_root=str(proc))
+
+    assert [row['pid'] for row in holders] == [6001, 6002]
+    assert holders[0]['cmdline'] == 'PID 6001'
+    assert holders[0]['is_klipper'] is False
+    assert holders[1]['is_klipper'] is True
+
