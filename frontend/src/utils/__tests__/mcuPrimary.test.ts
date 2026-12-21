@@ -1,11 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import {
+  applyGroupChildRenames,
+  applyMcuRenameToFiles,
+  applyNodeUpdates,
+  applyRenames,
   demotedConfigFilename,
   mcuHeaderFor,
-  renameMcuSections,
-  applyMcuRenameToFiles,
   planPrimarySwap,
+  renameMcuSections,
   type PlanNode,
+  type PrimarySwapPlan,
 } from '../mcuPrimary';
 import type { ConfigFile } from '../../types/config';
 
@@ -211,5 +215,68 @@ describe('planPrimarySwap', () => {
       nodes: [...nodes, standalone as unknown as PlanNode],
     });
     expect(plan.nodeUpdates).toContainEqual({ nodeId: 'standalone1', configFile: 'mainboard.cfg' });
+  });
+});
+
+describe('applying a PrimarySwapPlan', () => {
+  const plan: PrimarySwapPlan = {
+    renames: [
+      { from: 'printer.cfg', to: 'mainboard.cfg' },
+      { from: 'toolhead_board.cfg', to: 'printer.cfg' },
+    ],
+    nodeUpdates: [
+      { nodeId: 'mainboard', configFile: 'mainboard.cfg' },
+      { nodeId: 'toolhead', configFile: 'printer.cfg' },
+    ],
+    groupChildRenames: [
+      { nodeId: 'group1', from: 'printer.cfg', to: 'mainboard.cfg' },
+      { nodeId: 'missing-group', from: 'printer.cfg', to: 'mainboard.cfg' },
+      { nodeId: 'no-children', from: 'printer.cfg', to: 'mainboard.cfg' },
+    ],
+  };
+
+  it('applyRenames invokes the rename callback per planned rename in order', () => {
+    const calls: Array<[string, string]> = [];
+    applyRenames(plan, (from, to) => calls.push([from, to]));
+    expect(calls).toEqual([
+      ['printer.cfg', 'mainboard.cfg'],
+      ['toolhead_board.cfg', 'printer.cfg'],
+    ]);
+  });
+
+  it('applyNodeUpdates invokes the update callback per planned node update', () => {
+    const calls: Array<{ nodeId: string; configFile: string }> = [];
+    applyNodeUpdates(plan, (nodeId, data) => calls.push({ nodeId, configFile: data.configFile }));
+    expect(calls).toEqual([
+      { nodeId: 'mainboard', configFile: 'mainboard.cfg' },
+      { nodeId: 'toolhead', configFile: 'printer.cfg' },
+    ]);
+  });
+
+  it('applyGroupChildRenames repoints matching children and skips missing/non-array groups', () => {
+    const calls: Array<{ nodeId: string; children: unknown }> = [];
+    const nodes: PlanNode[] = [
+      {
+        id: 'group1',
+        type: 'group',
+        data: {
+          children: [
+            { sectionHeader: 'bed_mesh', configFile: 'printer.cfg' },
+            { sectionHeader: 'z_tilt', configFile: 'other.cfg' },
+          ],
+        },
+      },
+      { id: 'no-children', type: 'group', data: { children: 'oops' } },
+    ];
+
+    applyGroupChildRenames(plan, nodes, (nodeId, data) => calls.push({ nodeId, children: data.children }));
+
+    expect(calls).toEqual([{
+      nodeId: 'group1',
+      children: [
+        { sectionHeader: 'bed_mesh', configFile: 'mainboard.cfg' },
+        { sectionHeader: 'z_tilt', configFile: 'other.cfg' },
+      ],
+    }]);
   });
 });
