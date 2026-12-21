@@ -59,6 +59,8 @@ AUTOMATED_SUITES = (
             "tests/test_delta_validation.py",
             "tests/test_warning_acknowledgments.py",
             "tests/test_save_config_handling.py",
+            "tests/test_config_writer.py",
+            "tests/test_ai_draft_apply.py",
         ),
     ),
     SuiteDefinition(
@@ -140,6 +142,7 @@ AUTOMATED_SUITES = (
         description="Strict pass/fail validation of the embedded MCP server: DocIndex search engine, all tool handlers, argument coercion, and the JSON-RPC protocol surface.",
         selectors=(
             "tests/test_mcp_server_tools.py",
+            "tests/test_macro_sim.py",
         ),
     ),
     SuiteDefinition(

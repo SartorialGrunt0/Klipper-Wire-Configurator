@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
 from parser.config_parser import parse_config
 from parser.validator import validate_config, validate_project_configs
+import services.warning_acknowledgments as wa
 from services.warning_acknowledgments import acknowledge_warning_for_section
 
 
@@ -805,3 +806,276 @@ def test_cross_file_duplicate_warning_can_be_acknowledged_per_type():
                 ), f'{filename} still flags the acknowledged duplicate'
         finally:
             del os.environ['KWC_LAYOUT_DIR']
+
+# ── Store helpers: canonicalization, atomic writes, removal ──────────
+
+def test_canonicalize_section_keeps_multiline_values_and_skips_comments():
+    config = parse_config(
+        '[custom_plugin demo]\n'
+        'managed_services:\n'
+        '  moonraker-obico\n'
+        '  klipper\n'
+        'x: 1\n'
+        '# note line\n'
+        '#y: 2\n',
+        'printer.cfg',
+    )
+    snippet = wa.canonicalize_section(config.sections[0])
+    # Continuation lines keep their exact indentation; the param's leading
+    # blank line is preserved verbatim by the parser, so the header line shows
+    # a trailing space after the colon.
+    assert snippet == (
+        '[custom_plugin demo]\n'
+        'managed_services: \n'
+        '  moonraker-obico\n'
+        '  klipper\n'
+        'x: 1'
+    )
+
+
+def test_section_ack_roundtrip_idempotent_and_removal(monkeypatch, tmp_path):
+    monkeypatch.setenv('KWC_LAYOUT_DIR', str(tmp_path))
+    first = parse_config('[custom_plugin one]\nfoo: bar\n', 'printer.cfg').sections[0]
+    second = parse_config('[custom_plugin two]\nbaz: qux\n', 'printer.cfg').sections[0]
+
+    path_str = wa.acknowledge_warning_for_section(first)
+    assert path_str.endswith('acknowledged_warnings.cfg')
+    wa.acknowledge_warning_for_section(first)  # idempotent
+    wa.acknowledge_warning_for_section(second)
+
+    loaded = wa.load_acknowledged_warning_sections()
+    assert loaded == {
+        '[custom_plugin one]\nfoo: bar',
+        '[custom_plugin two]\nbaz: qux',
+    }
+    assert Path(path_str).read_text(encoding='utf-8').count('[custom_plugin one]') == 1
+
+    assert wa.remove_acknowledged_warning_section('[custom_plugin one]\nfoo: bar') == 1
+    assert wa.load_acknowledged_warning_sections() == {'[custom_plugin two]\nbaz: qux'}
+    assert wa.remove_acknowledged_warning_section('missing') == 0
+    assert wa.remove_acknowledged_warning_section('') == 0
+
+
+def test_section_ack_prefixes_existing_file_without_trailing_newline(monkeypatch, tmp_path):
+    monkeypatch.setenv('KWC_LAYOUT_DIR', str(tmp_path))
+    store = tmp_path / 'acknowledged_warnings.cfg'
+    store.write_text('[existing]\nx: 1', encoding='utf-8')  # no trailing newline
+
+    section = parse_config('[custom_plugin one]\nfoo: bar\n', 'printer.cfg').sections[0]
+    wa.acknowledge_warning_for_section(section)
+
+    text = store.read_text(encoding='utf-8')
+    assert text.endswith('[custom_plugin one]\nfoo: bar\n')
+    assert '[existing]' in text
+    assert wa.load_acknowledged_warning_sections() >= {'[existing]\nx: 1'}
+
+
+def test_section_store_loaders_tolerate_oserror_and_skip_commented(monkeypatch, tmp_path):
+    monkeypatch.setenv('KWC_LAYOUT_DIR', str(tmp_path))
+    assert wa.load_acknowledged_warning_sections() == set()
+    assert wa.load_acknowledged_duplicate_section_types() == set()
+    assert wa.load_acknowledged_warning_identities() == set()
+
+    store = tmp_path / 'acknowledged_warnings.cfg'
+    store.write_text('#[commented]\na: 1\n[include other.cfg]\n[good]\nx: 1\n', encoding='utf-8')
+    assert wa.load_acknowledged_warning_sections() == {'[good]\nx: 1'}
+
+    def boom(self, *args, **kwargs):
+        raise OSError('unreadable')
+    monkeypatch.setattr(Path, 'read_text', boom)
+    assert wa.load_acknowledged_warning_sections() == set()
+    assert wa.load_acknowledged_duplicate_section_types() == set()
+    assert wa.load_acknowledged_warning_identities() == set()
+    assert wa.remove_acknowledged_warning_section('[good]\nx: 1') == 0
+    assert wa._rewrite_lines(store, lambda entry: True) == 0
+
+
+def test_duplicate_type_ack_roundtrip_comments_and_removal(monkeypatch, tmp_path):
+    monkeypatch.setenv('KWC_LAYOUT_DIR', str(tmp_path))
+    path_str = wa.acknowledge_duplicate_section_type('  virtual_sdcard  ')
+    assert path_str.endswith('acknowledged_duplicate_sections.txt')
+    wa.acknowledge_duplicate_section_type('virtual_sdcard')  # idempotent
+    wa.acknowledge_duplicate_section_type('fan')
+    assert wa.acknowledge_duplicate_section_type('   ').endswith('.txt')
+
+    store = Path(path_str)
+    store.write_text('# comment\n\n' + store.read_text(encoding='utf-8') + '\n', encoding='utf-8')
+    assert wa.load_acknowledged_duplicate_section_types() == {'virtual_sdcard', 'fan'}
+
+    assert wa.remove_acknowledged_duplicate_section_type('virtual_sdcard') == 1
+    assert wa.remove_acknowledged_duplicate_section_type('   ') == 0
+    assert wa.remove_acknowledged_duplicate_section_type('missing') == 0
+    assert wa.load_acknowledged_duplicate_section_types() == {'fan'}
+
+
+def test_atomic_write_creates_preserves_mode_and_cleans_temp_on_failure(monkeypatch, tmp_path):
+    target = tmp_path / 'store.txt'
+    wa._atomic_write(target, 'hello\n')
+    assert target.read_text(encoding='utf-8') == 'hello\n'
+
+    os.chmod(target, 0o640)
+    wa._atomic_write(target, 'updated\n')
+    assert target.read_text(encoding='utf-8') == 'updated\n'
+    assert (os.stat(target).st_mode & 0o777) == 0o640
+
+    def fail_replace(src, dst):
+        raise RuntimeError('replace failed')
+    monkeypatch.setattr(wa.os, 'replace', fail_replace)
+    try:
+        wa._atomic_write(target, 'never\n')
+        assert False, 'expected failure'
+    except RuntimeError:
+        pass
+    leftovers = [p for p in tmp_path.iterdir() if p.name.startswith('store.txt.')]
+    assert leftovers == []
+    assert target.read_text(encoding='utf-8') == 'updated\n'
+
+
+def test_rewrite_lines_filters_entries_and_handles_missing_files(monkeypatch, tmp_path):
+    monkeypatch.setenv('KWC_LAYOUT_DIR', str(tmp_path))
+    missing = tmp_path / 'nope.txt'
+    assert wa._rewrite_lines(missing, lambda entry: True) == 0
+
+    store = tmp_path / 'store.txt'
+    store.write_text('# header\n\nalpha\nbeta\ngamma\n', encoding='utf-8')
+    assert wa._rewrite_lines(store, lambda entry: entry != 'beta') == 1
+    assert store.read_text(encoding='utf-8') == 'alpha\ngamma\n'
+
+    before = store.read_text(encoding='utf-8')
+    assert wa._rewrite_lines(store, lambda entry: True) == 0
+    assert store.read_text(encoding='utf-8') == before
+
+
+def test_identity_ack_store_append_read_remove_and_clear(monkeypatch, tmp_path):
+    monkeypatch.setenv('KWC_LAYOUT_DIR', str(tmp_path))
+    path_str = wa.acknowledge_warning_identities([
+        ' printer.cfg|unknown_option|sec|p| ',
+        '',
+        'printer.cfg|unknown_gcode_command|macro|gcode|MY_CMD',
+    ])
+    store = Path(path_str)
+    assert store.read_text(encoding='utf-8').splitlines() == [
+        'printer.cfg|unknown_option|sec|p|',
+        'printer.cfg|unknown_gcode_command|macro|gcode|MY_CMD',
+    ]
+    assert wa.load_acknowledged_warning_identities() == {
+        'printer.cfg|unknown_option|sec|p|',
+        'printer.cfg|unknown_gcode_command|macro|gcode|MY_CMD',
+    }
+    # Idempotent second call does not grow the file
+    wa.acknowledge_warning_identities(['printer.cfg|unknown_option|sec|p|'])
+    assert len(store.read_text(encoding='utf-8').splitlines()) == 2
+
+    # Existing file without trailing newline gets a separator newline
+    store.write_text('printer.cfg|unknown_option|sec|p|', encoding='utf-8')
+    wa.acknowledge_warning_identities(['new|code|sec|p|'])
+    assert store.read_text(encoding='utf-8') == (
+        'printer.cfg|unknown_option|sec|p|\nnew|code|sec|p|\n'
+    )
+
+    assert wa.remove_acknowledged_warning_identity('new|code|sec|p|') == 1
+    assert wa.remove_acknowledged_warning_identity('  ') == 0
+    assert wa.load_acknowledged_warning_identities() == {'printer.cfg|unknown_option|sec|p|'}
+
+    # Clear reports per-store counts and empties every file
+    section = parse_config('[custom_plugin one]\nfoo: bar\n', 'printer.cfg').sections[0]
+    wa.acknowledge_warning_for_section(section)
+    wa.acknowledge_duplicate_section_type('fan')
+    counts = wa.clear_all_acknowledgements()
+    assert counts == {'sections': 1, 'duplicate_section_types': 1, 'identities': 1}
+    assert wa.clear_all_acknowledgements() == {
+        'sections': 0, 'duplicate_section_types': 0, 'identities': 0,
+    }
+    assert wa.load_acknowledged_warning_sections() == set()
+    assert wa.load_acknowledged_duplicate_section_types() == set()
+    assert wa.load_acknowledged_warning_identities() == set()
+
+
+def test_finding_identity_discriminators():
+    assert wa.warning_identity(' f ', 'c', ' s ', ' p ', 'a|b') == 'f|c|s|p|a_b'
+    assert wa.finding_identity(
+        'printer.cfg', 'unknown_gcode_command', '[gcode_macro X]', 'gcode', '  my_cmd ',
+    ) == 'printer.cfg|unknown_gcode_command|[gcode_macro X]|gcode|MY_CMD'
+    assert wa.finding_identity(
+        'printer.cfg', 'unknown_option', 'sec', 'p', 'ignored',
+    ) == 'printer.cfg|unknown_option|sec|p|'
+    assert wa.finding_identity(
+        'printer.cfg', 'missing_include', 'include fallback.cfg', '', 'ignored',
+    ) == 'printer.cfg|missing_include|include fallback.cfg||fallback.cfg'
+    assert wa.finding_identity(
+        'printer.cfg', 'missing_include', 'plain-section', '', '',
+    ) == 'printer.cfg|missing_include|plain-section||plain-section'
+
+
+def test_acknowledge_duplicate_section_type_appends_separator_newline(monkeypatch, tmp_path):
+    monkeypatch.setenv('KWC_LAYOUT_DIR', str(tmp_path))
+    store = tmp_path / 'acknowledged_duplicate_sections.txt'
+    store.write_text('virtual_sdcard', encoding='utf-8')  # no trailing newline, non-empty
+    wa.acknowledge_duplicate_section_type('fan')
+    assert store.read_text(encoding='utf-8') == 'virtual_sdcard\nfan\n'
+
+
+def test_section_ack_writes_empty_store_file_and_is_ignored_on_load(monkeypatch, tmp_path):
+    monkeypatch.setenv('KWC_LAYOUT_DIR', str(tmp_path))
+    store = tmp_path / 'acknowledged_warnings.cfg'
+    store.write_text('[include only.cfg]\n', encoding='utf-8')
+    assert wa.load_acknowledged_warning_sections() == set()
+    assert wa.remove_acknowledged_warning_section('[include only.cfg]') == 0
+
+def test_acknowledge_paths_tolerate_unreadable_existing_files(monkeypatch, tmp_path):
+    monkeypatch.setenv('KWC_LAYOUT_DIR', str(tmp_path))
+    store = tmp_path / 'acknowledged_warnings.cfg'
+    store.write_text('[existing]\nx: 1\n', encoding='utf-8')
+    identities = tmp_path / 'acknowledged_warning_identities.txt'
+    identities.write_text('old|code|sec|p|\n', encoding='utf-8')
+
+    def boom(self, *args, **kwargs):
+        raise OSError('unreadable')
+    monkeypatch.setattr(Path, 'read_text', boom)
+
+    section = parse_config('[custom_plugin one]\nfoo: bar\n', 'printer.cfg').sections[0]
+    assert wa.acknowledge_warning_for_section(section).endswith('acknowledged_warnings.cfg')
+    assert b'[custom_plugin one]' in store.read_bytes()  # appended, treating current as empty
+    assert wa.acknowledge_warning_identities(['new|code|sec|p|']).endswith(
+        'acknowledged_warning_identities.txt'
+    )
+
+
+def test_acknowledge_warning_for_section_skips_empty_snippet(monkeypatch, tmp_path):
+    monkeypatch.setenv('KWC_LAYOUT_DIR', str(tmp_path))
+    monkeypatch.setattr(wa, 'canonicalize_section', lambda section: '')
+    section = parse_config('[custom_plugin one]\nfoo: bar\n', 'printer.cfg').sections[0]
+    path_str = wa.acknowledge_warning_for_section(section)
+    assert path_str.endswith('acknowledged_warnings.cfg')
+    assert not (tmp_path / 'acknowledged_warnings.cfg').exists()
+
+
+def test_loaders_tolerate_unreadable_existing_files(monkeypatch, tmp_path):
+    monkeypatch.setenv('KWC_LAYOUT_DIR', str(tmp_path))
+    (tmp_path / 'acknowledged_duplicate_sections.txt').write_text('fan\n', encoding='utf-8')
+    (tmp_path / 'acknowledged_warning_identities.txt').write_text('a|b|c|d|\n', encoding='utf-8')
+
+    def boom(self, *args, **kwargs):
+        raise OSError('unreadable')
+    monkeypatch.setattr(Path, 'read_text', boom)
+    assert wa.load_acknowledged_duplicate_section_types() == set()
+    assert wa.load_acknowledged_warning_identities() == set()
+
+
+def test_atomic_write_failure_ignores_unlink_errors(monkeypatch, tmp_path):
+    target = tmp_path / 'store.txt'
+
+    def fail_replace(src, dst):
+        raise RuntimeError('replace failed')
+
+    def fail_unlink(path):
+        raise OSError('cannot unlink')
+    monkeypatch.setattr(wa.os, 'replace', fail_replace)
+    monkeypatch.setattr(wa.os, 'unlink', fail_unlink)
+    try:
+        wa._atomic_write(target, 'data\n')
+        assert False, 'expected failure'
+    except RuntimeError:
+        pass
+
+

@@ -2449,3 +2449,487 @@ def test_plan_can_flashtool_without_service_skips_port_holder_scan(monkeypatch, 
     assert planned['immediate'] is False
     assert not any('stop_klipper_port_holder.py' in token
                    for command in planned['commands'] for token in command)
+
+# ── Task 4.9: checkout identity, assignments, CAN config, runners ────
+
+# Captured at import time: the autouse fixture below replaces the module
+# attribute with a no-arg empty lambda; tests that exercise the real reader
+# restore this reference.
+_REAL_CONFIG_CAN_UUID_CANDIDATES = flash_targets._config_can_uuid_candidates
+
+def _make_checkout(root: Path) -> Path:
+    (root / 'src').mkdir(parents=True, exist_ok=True)
+    (root / 'src' / 'Kconfig').write_text('mainmenu "Klipper"\n', encoding='utf-8')
+    kclib = root / 'lib' / 'kconfiglib'
+    kclib.mkdir(parents=True, exist_ok=True)
+    (kclib / 'kconfiglib.py').write_text('# stub\n', encoding='utf-8')
+    (root / 'Makefile').write_text(
+        'export KCONFIG_CONFIG := .config\nout/klipper.bin: target\n'
+        '    $(MAKE) -C src\n',
+        encoding='utf-8',
+    )
+    return root
+
+
+def test_is_flash_target_checkout_identity_checks(tmp_path):
+    good = _make_checkout(tmp_path / 'good')
+    assert flash_targets._is_flash_target_checkout('klipper', good) is True
+
+    # Missing directory
+    assert flash_targets._is_flash_target_checkout('klipper', tmp_path / 'missing') is False
+
+    # Symlinked checkout path is rejected
+    link = tmp_path / 'link'
+    link.symlink_to(good)
+    assert flash_targets._is_flash_target_checkout('klipper', link) is False
+
+    # Missing src/
+    no_src = tmp_path / 'no_src'
+    _make_checkout(no_src)
+    import shutil
+    shutil.rmtree(no_src / 'src')
+    assert flash_targets._is_flash_target_checkout('klipper', no_src) is False
+
+    # Missing required file (vendored kconfiglib)
+    no_lib = tmp_path / 'no_lib'
+    _make_checkout(no_lib)
+    (no_lib / 'lib' / 'kconfiglib' / 'kconfiglib.py').unlink()
+    assert flash_targets._is_flash_target_checkout('klipper', no_lib) is False
+
+    # Kconfig without mainmenu
+    no_menu = tmp_path / 'no_menu'
+    _make_checkout(no_menu)
+    (no_menu / 'src' / 'Kconfig').write_text('config FOO\n    bool "foo"\n', encoding='utf-8')
+    assert flash_targets._is_flash_target_checkout('klipper', no_menu) is False
+
+    # Makefile without the Kconfig project shape
+    stub_make = tmp_path / 'stub_make'
+    _make_checkout(stub_make)
+    (stub_make / 'Makefile').write_text('all:\n\techo hi\n', encoding='utf-8')
+    assert flash_targets._is_flash_target_checkout('klipper', stub_make) is False
+
+
+def test_is_flash_target_checkout_tolerates_missing_kconfig_and_makefile(monkeypatch, tmp_path):
+    checkout = _make_checkout(tmp_path / 'tree')
+    real_read_text = Path.read_text
+
+    def boom_for_kconfig(self, *args, **kwargs):
+        if self.name == 'Kconfig':
+            raise OSError('unreadable')
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'read_text', boom_for_kconfig)
+    assert flash_targets._is_flash_target_checkout('klipper', checkout) is False
+    monkeypatch.undo()
+
+    (checkout / 'Makefile').unlink()
+    assert flash_targets._is_flash_target_checkout('klipper', checkout) is False
+
+
+def test_persist_checkout_path_writes_only_on_change(monkeypatch, tmp_path):
+    saved = []
+    settings = {}
+    monkeypatch.setattr(flash_targets, 'load_settings', lambda: dict(settings))
+    monkeypatch.setattr(flash_targets, 'save_settings', lambda data: saved.append(dict(data)))
+
+    flash_targets._persist_checkout_path('klipper', tmp_path / 'k')
+    assert saved == [{'klipper_path': str(tmp_path / 'k')}]
+
+    # Same stored value -> early return, no write.
+    settings['klipper_path'] = str(tmp_path / 'k')
+    flash_targets._persist_checkout_path('klipper', tmp_path / 'k')
+    assert len(saved) == 1
+
+    # Unrelated keys preserved.
+    flash_targets._persist_checkout_path('katapult', tmp_path / 'kt')
+    assert saved[-1] == {'klipper_path': str(tmp_path / 'k'), 'katapult_path': str(tmp_path / 'kt')}
+
+
+def test_apply_assignments_to_kconfig_ordering_dedupe_and_issues(monkeypatch, tmp_path):
+    class TypeLib:
+        BOOL, TRISTATE, STRING, INT, HEX = range(5)
+
+    class FakeKconf:
+        def __init__(self, syms):
+            self.syms = syms
+            self.loaded = None
+
+        def load_config(self, path):
+            from pathlib import Path as _P
+            self.loaded = _P(path).read_text(encoding='utf-8').splitlines()
+
+    lib = TypeLib()
+    kconf = FakeKconf({
+        'LOW_LEVEL_OPTIONS': SimpleNamespace(orig_type=lib.TRISTATE),
+        'ENABLE_X': SimpleNamespace(orig_type=lib.BOOL),
+        'DISABLE': SimpleNamespace(orig_type=lib.BOOL),
+        'NAME': SimpleNamespace(orig_type=lib.STRING),
+        'COUNT': SimpleNamespace(orig_type=lib.INT),
+    })
+    assert flash_targets._apply_assignments_to_kconfig(lib, kconf, []) == []
+
+    issues = flash_targets._apply_assignments_to_kconfig(lib, kconf, [
+        ('COUNT', '5'),
+        ('NAME', '"abc"'),
+        ('ENABLE_X', 'yes'),
+        ('DISABLE', '0'),
+        ('LOW_LEVEL_OPTIONS', 'module'),
+        ('UNKNOWN_SYMBOL', '1'),
+        ('COUNT', '7'),  # last value wins
+    ])
+    assert issues == ['Unknown symbol: UNKNOWN_SYMBOL']
+    assert kconf.loaded == [
+        'CONFIG_LOW_LEVEL_OPTIONS=m',
+        '# CONFIG_DISABLE is not set',
+        'CONFIG_ENABLE_X=y',
+        'CONFIG_COUNT=7',
+        'CONFIG_NAME="abc"',
+    ]
+
+    # Only unknown symbols -> no temp file load attempted.
+    kconf2 = FakeKconf({})
+    assert flash_targets._apply_assignments_to_kconfig(lib, kconf2, [('NOPE', '1')]) == [
+        'Unknown symbol: NOPE',
+    ]
+    assert kconf2.loaded is None
+
+
+def test_config_can_uuid_candidates_reads_sections_and_skips_bad(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        flash_targets, '_config_can_uuid_candidates', _REAL_CONFIG_CAN_UUID_CANDIDATES,
+    )
+    (tmp_path / 'printer.cfg').write_text(
+        '[mcu]\n'
+        'canbus_uuid: f3cc6f667348\n'
+        'canbus_interface: can1\n'
+        '\n'
+        '[mcu secondary]\n'
+        'canbus_uuid: 001122334455\n'
+        '\n'
+        '[mcu bad]\n'
+        'canbus_uuid: not-hex\n'
+        '\n'
+        '[mcu zero]\n'
+        'canbus_uuid: 000000000000\n'
+        '\n'
+        '[mcu commented]\n'
+        '#canbus_interface: can2\n'
+        'canbus_uuid: aabbccddeeff\n'
+        '\n'
+        '#[mcu off]\n'
+        'canbus_uuid: 111122223333\n'
+        '\n'
+        '[printer]\n'
+        'kinematics: cartesian\n',
+        encoding='utf-8',
+    )
+    (tmp_path / 'broken.cfg').write_text('[mcu]\n', encoding='utf-8')
+
+    real_parse = flash_targets.parse_config_file
+
+    def fake_parse(path):
+        if path.name == 'broken.cfg':
+            raise RuntimeError('unparseable')
+        return real_parse(path)
+
+    monkeypatch.setattr(flash_targets, 'parse_config_file', fake_parse)
+
+    candidates = flash_targets._config_can_uuid_candidates(tmp_path)
+    assert [c['value'] for c in candidates] == [
+        'can1:f3cc6f667348',
+        '001122334455',
+        'aabbccddeeff',
+    ]
+    first = candidates[0]
+    assert first == {
+        'value': 'can1:f3cc6f667348',
+        'label': 'CAN UUID: f3cc6f667348 (can1, Klipper (config))',
+        'transport': 'can_uuid',
+        'interface': 'can1',
+        'preferred_flash_method': _FLASH_METHOD_FLASHTOOL,
+    }
+    assert 'mode' not in first
+    # Default interface appears in label, value stays bare.
+    assert candidates[1]['label'] == 'CAN UUID: 001122334455 (can0, Klipper (config))'
+    assert candidates[2]['interface'] == 'can0'
+
+
+def test_config_can_uuid_candidates_settings_fallback_and_oserror(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        flash_targets, '_config_can_uuid_candidates', _REAL_CONFIG_CAN_UUID_CANDIDATES,
+    )
+    (tmp_path / 'a.cfg').write_text('[mcu]\ncanbus_uuid: f3cc6f667348\n', encoding='utf-8')
+    monkeypatch.setattr(flash_targets, 'load_settings', lambda: {'config_path': str(tmp_path)})
+    assert [c['value'] for c in flash_targets._config_can_uuid_candidates()] == ['f3cc6f667348']
+
+    monkeypatch.setattr(flash_targets, 'load_settings', lambda: {})
+    monkeypatch.setattr(flash_targets, 'get_default_config_path', lambda: str(tmp_path))
+    assert [c['value'] for c in flash_targets._config_can_uuid_candidates()] == ['f3cc6f667348']
+
+    def boom(self, *args, **kwargs):
+        raise OSError('glob failed')
+    monkeypatch.setattr(Path, 'glob', boom)
+    assert flash_targets._config_can_uuid_candidates(tmp_path) == []
+
+
+def test_resolve_dfu_util_flash_command_subprocess_errors(monkeypatch, tmp_path):
+    def run_raises(exc):
+        def fake_run(cmd, **kwargs):
+            raise exc
+        monkeypatch.setattr(flash_targets.subprocess, 'run', fake_run)
+
+    run_raises(FileNotFoundError('no make'))
+    assert flash_targets._resolve_dfu_util_flash_command(tmp_path, 'dev') == (
+        None, 'The `make` command is not available on this SBC.', '',
+    )
+
+    run_raises(flash_targets.subprocess.TimeoutExpired(['make'], 30))
+    assert flash_targets._resolve_dfu_util_flash_command(tmp_path, 'dev') == (
+        None, 'Timed out while resolving the dfu-util flash command.', '',
+    )
+
+
+def test_resolve_dfu_util_flash_command_parses_and_falls_back(monkeypatch, tmp_path):
+    import subprocess as _sp
+
+    def fake_fallback(checkout, device, artifact, log):
+        return ['FALLBACK', device], None, 'fb-log:' + log
+
+    monkeypatch.setattr(flash_targets, '_try_dfu_util_fallback', fake_fallback)
+
+    def completed(stdout, stderr='', rc=0):
+        return _sp.CompletedProcess(['make'], rc, stdout, stderr)
+
+    monkeypatch.setattr(
+        flash_targets.subprocess, 'run',
+        lambda cmd, **kw: completed('make: nothing\n', rc=2),
+    )
+    command, err, log = flash_targets._resolve_dfu_util_flash_command(tmp_path, 'dev')
+    assert command == ['FALLBACK', 'dev']
+    assert err is None
+    assert 'fb-log:' in log
+
+    monkeypatch.setattr(
+        flash_targets.subprocess, 'run',
+        lambda cmd, **kw: completed(
+            'dfu-util=bad\n'
+            'dfu-util "unterminated\n'
+            'line without tool\n'
+            'dfu-util -d ,0483:df11 -R -a 0 -s 0x8000000:leave -D out/firmware.bin\n',
+        ),
+    )
+    command, err, log = flash_targets._resolve_dfu_util_flash_command(tmp_path, 'dev')
+    assert command == [
+        'dfu-util', '-d', ',0483:df11', '-R', '-a', '0', '-s', '0x8000000:leave',
+        '-D', 'out/firmware.bin',
+    ]
+    assert err is None
+
+    # Output with no usable dfu-util command -> fallback.
+    monkeypatch.setattr(
+        flash_targets.subprocess, 'run',
+        lambda cmd, **kw: completed('just make noise\n'),
+    )
+    command, err, log = flash_targets._resolve_dfu_util_flash_command(tmp_path, 'dev')
+    assert command == ['FALLBACK', 'dev']
+
+
+def test_run_commands_handles_missing_make_and_timeouts(monkeypatch, tmp_path):
+    def fake_run(cmd, **kwargs):
+        raise FileNotFoundError('make missing')
+    monkeypatch.setattr(flash_targets.subprocess, 'run', fake_run)
+
+    result = flash_targets._run_commands(
+        'klipper', tmp_path, [['make', 'flash']], timeout=5,
+        plan_warnings=['plan note'],
+    )
+    assert result['success'] is False
+    assert result['error'] == 'The `make` command is not available on this SBC.'
+    assert 'plan note' in result['log']
+
+    def fake_timeout(cmd, **kwargs):
+        raise flash_targets.subprocess.TimeoutExpired(cmd, 5)
+    monkeypatch.setattr(flash_targets.subprocess, 'run', fake_timeout)
+    result = flash_targets._run_commands('klipper', tmp_path, [['make', 'flash']], timeout=5)
+    assert result['success'] is False
+    assert result['error'] == 'Klipper command timed out.'
+
+
+def test_run_commands_exit_code_dfu_marker_and_klipper_recheck(monkeypatch, tmp_path):
+    import subprocess as _sp
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[0] == 'sudo':
+            return _sp.CompletedProcess(cmd, 0, 'stopped', '')
+        return _sp.CompletedProcess(cmd, 0, 'ok', '')
+
+    monkeypatch.setattr(flash_targets.subprocess, 'run', fake_run)
+    monkeypatch.setattr(flash_targets, '_print_recheck_before_stop', lambda: (None, 'recheck note'))
+
+    result = flash_targets._run_commands(
+        'klipper', tmp_path,
+        [['sudo', '-n', 'systemctl', 'stop', 'klipper'], ['make', 'flash']],
+        timeout=5,
+    )
+    assert result['success'] is True
+    assert 'recheck note' in result['log']
+
+    # Recheck error aborts before running the stop command.
+    monkeypatch.setattr(flash_targets, '_print_recheck_before_stop', lambda: ('print started', 'log'))
+    calls.clear()
+    result = flash_targets._run_commands(
+        'klipper', tmp_path, [['sudo', '-n', 'systemctl', 'stop', 'klipper']], timeout=5,
+    )
+    assert result['success'] is False
+    assert result['error'] == 'print started'
+    assert calls == []
+
+    # Non-zero exit without dfu marker fails with exit code in message.
+    monkeypatch.setattr(flash_targets.subprocess, 'run',
+                        lambda cmd, **kw: _sp.CompletedProcess(cmd, 3, 'out', 'err'))
+    result = flash_targets._run_commands('klipper', tmp_path, [['make', 'flash']], timeout=5)
+    assert result['error'] == 'make flash failed with exit code 3.'
+
+    # dfu-util non-zero success marker continues to the next command.
+    monkeypatch.setattr(flash_targets, '_is_dfu_util_success', lambda *a, **k: True)
+    cmds = [['dfu-util', '-D', 'fw.bin'], ['make', 'post']]
+
+    def fake_dfu(cmd, **kwargs):
+        return _sp.CompletedProcess(cmd, 1 if cmd[0] == 'dfu-util' else 0, 'Downloaded!' if cmd[0] == 'dfu-util' else 'ok', '')
+
+    monkeypatch.setattr(flash_targets.subprocess, 'run', fake_dfu)
+    result = flash_targets._run_commands('klipper', tmp_path, cmds, timeout=5)
+    assert result['success'] is True
+
+
+def test_plan_flash_flash_job_immediate_rejection_branches(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        flash_targets, 'resolve_flash_target_checkout', lambda *a, **k: (None, 'no checkout'),
+    )
+    planned = flash_targets.plan_flash_flash_job('klipper')
+    assert planned['immediate'] is True
+    assert planned['result']['error'] == 'no checkout'
+
+    checkout = _make_checkout(tmp_path / 'k')
+    monkeypatch.setattr(
+        flash_targets, 'resolve_flash_target_checkout', lambda *a, **k: (checkout, None),
+    )
+    monkeypatch.setattr(
+        flash_targets, '_query_moonraker_print_status',
+        lambda timeout=2.0: {'is_printing': False, 'print_state': None, 'print_filename': None},
+    )
+    monkeypatch.setattr(flash_targets, '_print_guard_value', lambda status: 'clear')
+
+    monkeypatch.setattr(
+        flash_targets, 'get_flash_target_state',
+        lambda *a, **k: {'flash_supported': False, 'flash_reason': 'board not configured'},
+    )
+    planned = flash_targets.plan_flash_flash_job('klipper')
+    assert planned['result']['error'] == 'board not configured'
+
+    monkeypatch.setattr(
+        flash_targets, 'get_flash_target_state',
+        lambda *a, **k: {
+            'flash_supported': True, 'flash_reason': None,
+            'flash_method_candidates': [], 'default_flash_device': '',
+            'default_flash_method': 'make_flash', 'flash_device_candidates': [],
+        },
+    )
+    planned = flash_targets.plan_flash_flash_job('klipper')
+    assert planned['result']['error'] == 'A supported flash method must be selected for the current target.'
+
+    monkeypatch.setattr(
+        flash_targets, 'get_flash_target_state',
+        lambda *a, **k: {
+            'flash_supported': True, 'flash_reason': None,
+            'flash_method_candidates': [{'value': 'make_flash', 'default_device': ''}],
+            'default_flash_device': '', 'default_flash_method': 'make_flash',
+            'flash_device_candidates': [],
+        },
+    )
+    monkeypatch.setattr(flash_targets, '_flash_device_unsafe_error', lambda device: 'unsafe device')
+    planned = flash_targets.plan_flash_flash_job('klipper', flash_method='make_flash')
+    assert planned['immediate'] is True
+    assert planned['result']['error'] == 'unsafe device'
+
+
+def test_build_flash_target_immediate_and_delegates(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        flash_targets, 'plan_build_flash_job',
+        lambda target, checkout_path=None: {'immediate': True, 'result': {'success': False, 'error': 'none'}},
+    )
+    assert flash_targets.build_flash_target('klipper') == {'success': False, 'error': 'none'}
+
+    calls = {}
+    monkeypatch.setattr(
+        flash_targets, 'plan_build_flash_job',
+        lambda target, checkout_path=None: {
+            'immediate': False, 'checkout_path': str(tmp_path),
+            'commands': [['make', 'olddefconfig'], ['make', '-j4']],
+        },
+    )
+
+    def fake_run(target, checkout, commands, timeout, **kwargs):
+        calls['run'] = (target, checkout, commands, timeout)
+        return {'success': True, 'log': 'built', 'primary_artifact': {'name': 'klipper.bin'}}
+
+    monkeypatch.setattr(flash_targets, '_run_commands', fake_run)
+
+    def fake_finalize(raw, target, kind, checkout_path):
+        calls['finalize'] = (raw, target, kind, checkout_path)
+        return {'success': True, 'primary_artifact': {'name': 'klipper.bin'}}
+
+    monkeypatch.setattr(flash_targets, 'finalize_flash_job_result', fake_finalize)
+
+    result = flash_targets.build_flash_target('klipper')
+    assert result['success'] is True
+    assert calls['run'][0] == 'klipper'
+    assert calls['run'][1] == tmp_path
+    assert calls['run'][3] == 900
+    assert calls['finalize'][2] == 'build'
+
+
+def test_flash_flash_target_cleanup_error_paths(monkeypatch, tmp_path):
+    import subprocess as _sp
+
+    monkeypatch.setattr(
+        flash_targets, 'plan_flash_flash_job',
+        lambda *a, **k: {
+            'immediate': False, 'checkout_path': str(tmp_path),
+            'commands': [['make', 'flash']], 'success_markers': None,
+            'plan_warnings': [], 'flash_device': 'dev', 'flash_method': 'make_flash',
+            'cleanup_commands': [['sudo', '-n', 'systemctl', 'start', 'klipper']],
+        },
+    )
+    monkeypatch.setattr(
+        flash_targets, '_run_commands',
+        lambda *a, **k: {'success': True, 'log': 'done', 'error': None},
+    )
+    finalized = []
+    monkeypatch.setattr(
+        flash_targets, 'finalize_flash_job_result',
+        lambda raw, target, kind, checkout_path, flash_device='', flash_method='': (
+            finalized.append(raw) or raw
+        ),
+    )
+
+    # Cleanup FileNotFoundError is swallowed and the flash result stands.
+    monkeypatch.setattr(
+        flash_targets.subprocess, 'run',
+        lambda cmd, **kw: (_ for _ in ()).throw(FileNotFoundError('no systemctl')),
+    )
+    result = flash_targets.flash_flash_target('klipper')
+    assert result['success'] is True
+    assert finalized[-1]['success'] is True
+
+    # Cleanup non-zero exit turns the result into a failure and stops.
+    monkeypatch.setattr(
+        flash_targets.subprocess, 'run',
+        lambda cmd, **kw: _sp.CompletedProcess(cmd, 2, '', 'fail'),
+    )
+    flash_targets.flash_flash_target('klipper')
+    assert finalized[-1]['success'] is False
+    assert finalized[-1]['error'].startswith('Flash completed but cleanup failed:')
+

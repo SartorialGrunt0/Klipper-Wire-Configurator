@@ -1,8 +1,20 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Connection } from '@xyflow/react';
 import type { AppNode, AppEdge } from '@/types/graph';
+import type { ConfigFile, ConfigSection } from '@/types/config';
 import { useGraphStore } from '@/stores/graphStore';
 import { useConfigStore } from '@/stores/configStore';
+import {
+  CHILD_LEFT_X,
+  CHILD_NODE_Z_INDEX,
+  CHILD_RIGHT_X,
+  CHILD_SLOT_HEIGHT,
+  COLLAPSED_HEIGHT,
+  COLLAPSED_WIDTH,
+  CONTAINER_HEADER_HEIGHT,
+  CONTAINER_WIDTH,
+  HARDWARE_Z_INDEX,
+} from '@/constants/graphLayout';
 
 function makeHwNode(id: string, overrides: Record<string, unknown> = {}): AppNode {
   return {
@@ -853,3 +865,661 @@ describe('graphStore configuration edge redraw/delete', () => {
     expect(snappedSmall!.position.y).not.toBe(110 + 40);
   });
 });
+
+describe('graphStore structure actions', () => {
+  function section(overrides: Partial<ConfigSection> = {}): ConfigSection {
+    return {
+      section_type: 'probe', section_name: '', full_header: 'probe',
+      line_number: 1, params: [], header_comments: [], trailing_comments: [],
+      is_commented_out: false,
+      ...overrides,
+    };
+  }
+
+  function cfgFile(filename: string, sections: ConfigSection[] = []): ConfigFile {
+    return {
+      filename, sections, includes: [], header_comments: [], raw_text: '',
+    };
+  }
+
+  it('removeNodeFromGraph removes descendants at any depth and their edges', () => {
+    const nodes: AppNode[] = [
+      makeHwNode('hw1'),
+      makeChildNode('c1', 'hw1', 'probe'),
+      { ...makeChildNode('g1', 'c1', 'bed_mesh'), type: 'subComponent' } as AppNode,
+      makeHwNode('hw2'),
+      makeHwNode('other'),
+    ];
+    useGraphStore.setState({
+      nodes,
+      edges: [
+        makeEdge('e1', 'c1', 'hw1'),
+        makeEdge('e2', 'g1', 'other'),
+        makeEdge('e3', 'other', 'hw2'),
+      ],
+    });
+    useGraphStore.getState().removeNodeFromGraph('hw1');
+    expect(useGraphStore.getState().nodes.map((n) => n.id)).toEqual(['hw2', 'other']);
+    expect(useGraphStore.getState().edges.map((e) => e.id)).toEqual(['e3']);
+  });
+
+  it('onConnect ignores connections with missing endpoints, unknown nodes or child→hardware edges', () => {
+    useGraphStore.getState().addNode(makeHwNode('hw1'));
+    useGraphStore.getState().addNode(makeChildNode('c1', 'hw1', 'probe'));
+
+    useGraphStore.getState().onConnect({ source: '', target: 'hw1', sourceHandle: null, targetHandle: null });
+    useGraphStore.getState().onConnect({ source: 'hw1', target: '', sourceHandle: null, targetHandle: null });
+    useGraphStore.getState().onConnect({ source: 'nope', target: 'hw1', sourceHandle: null, targetHandle: null });
+    useGraphStore.getState().onConnect({ source: 'c1', target: 'hw1', sourceHandle: null, targetHandle: null });
+    expect(useGraphStore.getState().edges).toHaveLength(0);
+  });
+
+  it('onConnect between an SBC and hardware creates a communication edge from detected comm type', () => {
+    const cases: Array<{ params: Array<{ key: string; value: string; is_commented_out?: boolean }>; expected: string }> = [
+      { params: [{ key: 'canbus_uuid', value: 'abc' }], expected: 'canbus' },
+      { params: [{ key: 'serial', value: '/dev/ttyUSB0' }], expected: 'uart' },
+      { params: [{ key: 'serial', value: '/dev/serial/by-id/usb-1' }], expected: 'usb' },
+      { params: [{ key: 'serial', value: '/tmp/klipper_host_mcu' }], expected: 'usb' },
+      { params: [], expected: 'usb' },
+    ];
+    for (const testCase of cases) {
+      useConfigStore.setState({
+        configFiles: {
+          'printer.cfg': cfgFile('printer.cfg', [
+            section({
+              section_type: 'mcu', section_name: 'mainboard', full_header: 'mcu mainboard',
+              line_number: 2,
+              params: testCase.params.map((p) => ({ ...p, is_commented_out: p.is_commented_out ?? false, comment: '', separator: ':' })),
+            }),
+          ]),
+        },
+      });
+      useGraphStore.setState({
+        nodes: [
+          makeHwNode('sbc', { hardwareType: 'sbc', configFile: 'sbc.cfg', mcuName: 'host' }),
+          makeHwNode('main', { hardwareType: 'mainboard', configFile: 'printer.cfg', mcuName: 'mainboard' }),
+        ],
+        edges: [],
+      });
+
+      useGraphStore.getState().onConnect({
+        source: 'sbc', target: 'main', sourceHandle: 'out', targetHandle: 'in',
+      });
+      const edges = useGraphStore.getState().edges;
+      expect(edges).toHaveLength(1);
+      expect(edges[0].type).toBe('communication');
+      expect(edges[0].source).toBe('sbc');
+      expect(edges[0].target).toBe('main');
+      expect(edges[0].sourceHandle).toBe('out');
+      expect(edges[0].targetHandle).toBe('in');
+      expect(edges[0].data).toMatchObject({ edgeType: 'communication', commType: testCase.expected });
+    }
+  });
+
+  it('onConnect falls back to usb when the mcu section or config file is missing', () => {
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('sbc', { hardwareType: 'sbc', configFile: 'sbc.cfg' }),
+        makeHwNode('main', { hardwareType: 'mainboard', configFile: 'gone.cfg' }),
+      ],
+      edges: [],
+    });
+    useGraphStore.getState().onConnect({ source: 'sbc', target: 'main', sourceHandle: null, targetHandle: null });
+    expect(useGraphStore.getState().edges[0].data).toMatchObject({ commType: 'usb' });
+    expect(useGraphStore.getState().edges[0].sourceHandle).toBeUndefined();
+  });
+
+  it('onConnect between non-hardware nodes creates a plain configuration edge', () => {
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('hw1'),
+        { ...makeChildNode('f1', 'hw1', 'probe'), type: 'feature' } as AppNode,
+        makeChildNode('c1', 'hw1', 'fan'),
+      ],
+      edges: [],
+    });
+    useGraphStore.getState().onConnect({ source: 'f1', target: 'c1', sourceHandle: null, targetHandle: null });
+    const edges = useGraphStore.getState().edges;
+    expect(edges).toHaveLength(1);
+    expect(edges[0]).toMatchObject({
+      source: 'f1', target: 'c1', type: 'configuration',
+      data: { edgeType: 'configuration', sourceHardwareType: 'other' },
+    });
+    expect(typeof (edges[0].data as Record<string, unknown>).color).toBe('string');
+  });
+
+  it('addHardwareNode sizes the container and honours position/mcuName arguments', () => {
+    const id = useGraphStore.getState().addHardwareNode('mainboard', 'Mainboard', 'printer.cfg');
+    const node = useGraphStore.getState().nodes.find((n) => n.id === id)!;
+    expect(node.type).toBe('hardware');
+    expect(node.zIndex).toBe(HARDWARE_Z_INDEX);
+    expect(node.style).toMatchObject({ width: CONTAINER_WIDTH, height: 160 });
+    expect(node.position.x).toBeGreaterThanOrEqual(0);
+    expect(node.data).toMatchObject({
+      label: 'Mainboard', hardwareType: 'mainboard', configFile: 'printer.cfg',
+      mcuName: '', sections: [], hasErrors: false, validationStatus: 'valid',
+    });
+
+    const placed = useGraphStore.getState().addHardwareNode('toolhead', 'Toolhead', 'toolhead.cfg', { x: 12, y: 34 }, 'ebbtool');
+    const placedNode = useGraphStore.getState().nodes.find((n) => n.id === placed)!;
+    expect(placedNode.position).toEqual({ x: 12, y: 34 });
+    expect(placedNode.data.mcuName).toBe('ebbtool');
+  });
+
+  it('addSubComponentNode attaches to the parent, stacks in the right column and grows the parent', () => {
+    const hw = useGraphStore.getState().addHardwareNode('mainboard', 'MB', 'printer.cfg', { x: 0, y: 0 }, 'main');
+    const first = useGraphStore.getState().addSubComponentNode(hw, 'stepper_x', 'stepper_x', 'stepper_x');
+    const second = useGraphStore.getState().addSubComponentNode(hw, 'extruder', 'extruder', 'extruder', 'extras.cfg', 5);
+
+    const state = useGraphStore.getState();
+    const n1 = state.nodes.find((n) => n.id === first)!;
+    const n2 = state.nodes.find((n) => n.id === second)!;
+    expect(n1).toMatchObject({
+      type: 'subComponent',
+      parentId: hw,
+      position: { x: CHILD_RIGHT_X, y: CONTAINER_HEADER_HEIGHT },
+      zIndex: CHILD_NODE_Z_INDEX,
+      data: {
+        label: 'stepper_x', sectionType: 'stepper_x', sectionHeader: 'stepper_x',
+        componentGroup: 'stepper', parentHardwareId: hw, configFile: 'printer.cfg',
+        hasErrors: false, validationStatus: 'valid',
+      },
+    });
+    expect(n1.data.section).toMatchObject({ full_header: 'stepper_x', line_number: 0 });
+    expect(n2).toMatchObject({
+      parentId: hw,
+      position: { x: CHILD_RIGHT_X, y: CONTAINER_HEADER_HEIGHT + CHILD_SLOT_HEIGHT },
+      data: { componentGroup: 'extruder', configFile: 'extras.cfg', sectionLineNumber: 5 },
+    });
+    const parent = state.nodes.find((n) => n.id === hw)!;
+    expect(parent.style).toMatchObject({
+      width: CONTAINER_WIDTH,
+      height: CONTAINER_HEADER_HEIGHT + 2 * CHILD_SLOT_HEIGHT + 16,
+    });
+
+    const standalone = useGraphStore.getState().addSubComponentNode('', 'fan', 'fan', 'fan');
+    const standNode = useGraphStore.getState().nodes.find((n) => n.id === standalone)!;
+    expect(standNode.parentId).toBeUndefined();
+    expect(standNode.zIndex).toBe(CHILD_NODE_Z_INDEX);
+    expect(standNode.data).toMatchObject({
+      isStandalone: true, parentHardwareId: null, configFile: '', componentGroup: 'fan',
+    });
+  });
+
+  it('addFeatureNode stacks in the left column and supports standalone features', () => {
+    const hw = useGraphStore.getState().addHardwareNode('mainboard', 'MB', 'printer.cfg', { x: 0, y: 0 });
+    const feature = useGraphStore.getState().addFeatureNode(hw, 'probe', 'probe', 'probe');
+    const node = useGraphStore.getState().nodes.find((n) => n.id === feature)!;
+    expect(node).toMatchObject({
+      type: 'feature',
+      parentId: hw,
+      position: { x: CHILD_LEFT_X, y: CONTAINER_HEADER_HEIGHT },
+      data: {
+        label: 'probe', componentGroup: 'probe', parentId: hw,
+        configFile: 'printer.cfg', validationStatus: 'valid',
+      },
+    });
+    const parent = useGraphStore.getState().nodes.find((n) => n.id === hw)!;
+    expect(parent.style).toMatchObject({ height: CONTAINER_HEADER_HEIGHT + CHILD_SLOT_HEIGHT + 16 });
+
+    const standalone = useGraphStore.getState().addFeatureNode('', 'bed_mesh', 'bed mesh', 'bed_mesh');
+    const standNode = useGraphStore.getState().nodes.find((n) => n.id === standalone)!;
+    expect(standNode.parentId).toBeUndefined();
+    expect(standNode.data).toMatchObject({ isStandalone: true, parentId: null, configFile: '' });
+  });
+
+  it('addGroupNode parents the group, resolves the config file and grows the container', () => {
+    const hw = useGraphStore.getState().addHardwareNode('mainboard', 'MB', 'printer.cfg', { x: 0, y: 0 });
+    const children = [
+      { sectionType: 'stepper_x', label: 'stepper_x', sectionHeader: 'stepper_x', isFeature: false, params: [] },
+    ];
+    const rightGroup = useGraphStore.getState().addGroupNode(hw, 'stepper', 'Steppers', children, false);
+    const rightNode = useGraphStore.getState().nodes.find((n) => n.id === rightGroup)!;
+    expect(rightNode).toMatchObject({
+      type: 'group', parentId: hw,
+      position: { x: CHILD_RIGHT_X, y: CONTAINER_HEADER_HEIGHT },
+      data: {
+        label: 'Steppers', componentGroup: 'stepper', isFeature: false, children,
+        parentHardwareId: hw, configFile: 'printer.cfg', validationStatus: 'valid',
+      },
+    });
+
+    const featureGroup = useGraphStore.getState().addGroupNode(hw, 'features', 'Features', [], true, 'extra.cfg');
+    const featureNode = useGraphStore.getState().nodes.find((n) => n.id === featureGroup)!;
+    expect(featureNode.position).toEqual({ x: CHILD_LEFT_X, y: CONTAINER_HEADER_HEIGHT });
+    expect(featureNode.data).toMatchObject({ isFeature: true, configFile: 'extra.cfg' });
+
+    const parent = useGraphStore.getState().nodes.find((n) => n.id === hw)!;
+    expect(parent.style).toMatchObject({
+      height: CONTAINER_HEADER_HEIGHT + CHILD_SLOT_HEIGHT + 16,
+    });
+  });
+
+  it('toggleHardwareCollapse hides children, shrinks the node and pushes overlapping peers', () => {
+    useGraphStore.setState({
+      nodes: [
+        { ...makeHwNode('hw1'), position: { x: 0, y: 0 }, style: { width: CONTAINER_WIDTH, height: 166 } } as AppNode,
+        { ...makeHwNode('hw2'), position: { x: 100, y: 0 } } as AppNode,
+        makeChildNode('c1', 'hw1', 'probe'),
+      ],
+      edges: [],
+    });
+
+    useGraphStore.getState().toggleHardwareCollapse('hw1');
+    let state = useGraphStore.getState();
+    let hw1 = state.nodes.find((n) => n.id === 'hw1')!;
+    expect(hw1.data.collapsed).toBe(true);
+    expect(hw1.style).toMatchObject({ width: COLLAPSED_WIDTH, height: COLLAPSED_HEIGHT });
+    expect(state.nodes.find((n) => n.id === 'c1')!.hidden).toBe(true);
+    expect(state.nodes.find((n) => n.id === 'hw2')!.position).toEqual({
+      x: COLLAPSED_WIDTH + 20, y: 0,
+    });
+
+    useGraphStore.getState().toggleHardwareCollapse('hw1');
+    state = useGraphStore.getState();
+    hw1 = state.nodes.find((n) => n.id === 'hw1')!;
+    expect(hw1.data.collapsed).toBe(false);
+    expect(hw1.style).toMatchObject({ width: CONTAINER_WIDTH, height: 166 });
+    expect(state.nodes.find((n) => n.id === 'c1')!.hidden).toBe(false);
+    expect(state.nodes.find((n) => n.id === 'c1')!.position).toEqual({
+      x: CHILD_RIGHT_X, y: CONTAINER_HEADER_HEIGHT,
+    });
+    expect(state.nodes.find((n) => n.id === 'hw2')!.position.x).toBe(CONTAINER_WIDTH + 20);
+
+    // Unknown node: no-op
+    useGraphStore.getState().toggleHardwareCollapse('missing');
+    expect(useGraphStore.getState().nodes.find((n) => n.id === 'hw1')!.style).toMatchObject({ width: CONTAINER_WIDTH });
+  });
+
+  it('addCustomGroupNode creates a custom group with style and optional parent', () => {
+    const id = useGraphStore.getState().addCustomGroupNode('My Group', '#ff0000', { x: 10, y: 20 });
+    const node = useGraphStore.getState().nodes.find((n) => n.id === id)!;
+    expect(node).toMatchObject({
+      type: 'customGroup',
+      position: { x: 10, y: 20 },
+      style: { width: CONTAINER_WIDTH, height: 160 },
+      data: { label: 'My Group', color: '#ff0000', collapsed: false, hasErrors: false, validationStatus: 'valid' },
+    });
+    expect(node.parentId).toBeUndefined();
+
+    const child = useGraphStore.getState().addCustomGroupNode('Nested', '#00ff00', undefined, 'hw1');
+    const childNode = useGraphStore.getState().nodes.find((n) => n.id === child)!;
+    expect(childNode.parentId).toBe('hw1');
+    expect(childNode.position.x).toBeGreaterThanOrEqual(100);
+    expect(childNode.position.y).toBeGreaterThanOrEqual(100);
+  });
+
+  it('removeFromGroup dissolves a two-child group back into standalone column nodes', () => {
+    const hw = makeHwNode('hw1', { configFile: 'printer.cfg' });
+    const group: AppNode = {
+      id: 'g1', type: 'group', position: { x: CHILD_LEFT_X, y: CONTAINER_HEADER_HEIGHT },
+      parentId: 'hw1',
+      data: {
+        label: 'Features', componentGroup: 'other', isFeature: true, configFile: 'printer.cfg',
+        children: [
+          { sectionType: 'probe', label: 'probe', sectionHeader: 'probe', sectionLineNumber: 1, isFeature: true, configFile: 'printer.cfg' },
+          { sectionType: 'bed_mesh', label: 'bed mesh', sectionHeader: 'bed_mesh', sectionLineNumber: 2, isFeature: true },
+        ],
+        hasErrors: false,
+      },
+    } as unknown as AppNode;
+    useGraphStore.setState({ nodes: [hw, group], edges: [] });
+
+    useGraphStore.getState().removeFromGroup('g1', 0);
+
+    const state = useGraphStore.getState();
+    expect(state.nodes.find((n) => n.id === 'g1')).toBeUndefined();
+    const features = state.nodes.filter((n) => n.type === 'feature');
+    expect(features).toHaveLength(2);
+    expect(features.map((n) => (n.data as Record<string, unknown>).label).sort()).toEqual(['bed mesh', 'probe']);
+    for (const f of features) {
+      expect(f.parentId).toBe('hw1');
+      expect(f.position.x).toBe(CHILD_LEFT_X);
+    }
+    // Reflowed parent grows for the two feature slots
+    expect(state.nodes.find((n) => n.id === 'hw1')!.style).toMatchObject({
+      height: CONTAINER_HEADER_HEIGHT + 2 * CHILD_SLOT_HEIGHT + 16,
+    });
+  });
+
+  it('removeFromGroup shrinks larger groups without dissolving them', () => {
+    const hw = makeHwNode('hw1', { configFile: 'printer.cfg' });
+    const childData = (n: string) => ({
+      sectionType: 'fan', label: n, sectionHeader: n, sectionLineNumber: 1,
+      isFeature: false, configFile: 'printer.cfg',
+    });
+    const group: AppNode = {
+      id: 'g2', type: 'group', position: { x: CHILD_RIGHT_X, y: CONTAINER_HEADER_HEIGHT },
+      parentId: 'hw1',
+      data: {
+        label: 'Fans', componentGroup: 'fan', isFeature: false, configFile: 'printer.cfg',
+        children: [childData('fan1'), childData('fan2'), childData('fan3')],
+        hasErrors: false,
+      },
+    } as unknown as AppNode;
+    useGraphStore.setState({ nodes: [hw, group], edges: [] });
+
+    useGraphStore.getState().removeFromGroup('g2', 0);
+
+    const state = useGraphStore.getState();
+    const remaining = state.nodes.find((n) => n.id === 'g2')!;
+    const children = (remaining.data as Record<string, unknown>).children as Array<{ label: string }>;
+    expect(children.map((c) => c.label)).toEqual(['fan2', 'fan3']);
+    const standalone = state.nodes.filter((n) => n.type === 'subComponent');
+    expect(standalone).toHaveLength(1);
+    expect((standalone[0].data as Record<string, unknown>).label).toBe('fan1');
+    expect(standalone[0].parentId).toBe('hw1');
+    expect(standalone[0].position.x).toBe(CHILD_RIGHT_X);
+  });
+
+  it('removeFromGroup dissolves non-feature groups and single-child groups', () => {
+    const hw = makeHwNode('hw1', { configFile: 'printer.cfg' });
+    const childData = (n: string, isFeature: boolean) => ({
+      sectionType: isFeature ? 'probe' : 'fan', label: n, sectionHeader: n,
+      sectionLineNumber: 1, isFeature, configFile: 'printer.cfg',
+    });
+    const pairGroup: AppNode = {
+      id: 'g3', type: 'group', position: { x: CHILD_RIGHT_X, y: CONTAINER_HEADER_HEIGHT },
+      parentId: 'hw1',
+      data: {
+        label: 'Fans', componentGroup: 'fan', isFeature: false, configFile: 'printer.cfg',
+        children: [childData('fan1', false), childData('fan2', false)],
+        hasErrors: false,
+      },
+    } as unknown as AppNode;
+    const soloGroup: AppNode = {
+      id: 'g4', type: 'group', position: { x: CHILD_LEFT_X, y: CONTAINER_HEADER_HEIGHT },
+      parentId: 'hw1',
+      data: {
+        label: 'Features', componentGroup: 'other', isFeature: true, configFile: 'printer.cfg',
+        children: [childData('probe', true)],
+        hasErrors: false,
+      },
+    } as unknown as AppNode;
+    const parentlessGroup: AppNode = {
+      id: 'g5', type: 'group', position: { x: 0, y: 0 },
+      data: {
+        label: 'Orphan', componentGroup: 'other', isFeature: false, configFile: 'printer.cfg',
+        children: [childData('a', false), childData('b', false)],
+        hasErrors: false,
+      },
+    } as unknown as AppNode;
+    useGraphStore.setState({ nodes: [hw, pairGroup, soloGroup, parentlessGroup], edges: [] });
+
+    useGraphStore.getState().removeFromGroup('g3', 1);
+    let state = useGraphStore.getState();
+    expect(state.nodes.find((n) => n.id === 'g3')).toBeUndefined();
+    expect(state.nodes.filter((n) => n.type === 'subComponent')).toHaveLength(2);
+
+    useGraphStore.getState().removeFromGroup('g4', 0);
+    state = useGraphStore.getState();
+    expect(state.nodes.find((n) => n.id === 'g4')).toBeUndefined();
+    expect(state.nodes.filter((n) => n.type === 'feature')).toHaveLength(1);
+
+    // Parentless group: dissolves with only the removed child dropped
+    useGraphStore.getState().removeFromGroup('g5', 0);
+    state = useGraphStore.getState();
+    expect(state.nodes.find((n) => n.id === 'g5')).toBeUndefined();
+    expect(state.nodes.filter((n) => n.type === 'subComponent')).toHaveLength(2);
+  });
+
+  it('removeFromGroup is a no-op for non-groups and bad indices', () => {
+    useGraphStore.setState({ nodes: [makeHwNode('hw1')], edges: [] });
+    useGraphStore.getState().removeFromGroup('hw1', 0);
+    useGraphStore.getState().removeFromGroup('missing', 0);
+    expect(useGraphStore.getState().nodes.map((n) => n.id)).toEqual(['hw1']);
+
+    const group: AppNode = {
+      id: 'g1', type: 'group', position: { x: 0, y: 0 }, parentId: 'hw1',
+      data: { label: 'G', componentGroup: 'other', isFeature: false, children: [], hasErrors: false },
+    } as unknown as AppNode;
+    useGraphStore.setState({ nodes: [makeHwNode('hw1'), group], edges: [] });
+    useGraphStore.getState().removeFromGroup('g1', 5);
+    expect(useGraphStore.getState().nodes.find((n) => n.id === 'g1')).toBeDefined();
+  });
+
+  it('reflowParentChildren repositions both columns, resizes the parent and skips collapsed parents', () => {
+    const hw = { ...makeHwNode('hw1'), style: { width: CONTAINER_WIDTH, height: 100 } } as AppNode;
+    const collapsedHw = {
+      ...makeHwNode('hw2'),
+      data: { ...makeHwNode('hw2').data, collapsed: true },
+      style: { width: COLLAPSED_WIDTH, height: COLLAPSED_HEIGHT },
+    } as AppNode;
+    const feature = { ...makeChildNode('f1', 'hw1', 'probe'), type: 'feature', position: { x: 999, y: 500 } } as AppNode;
+    const sub = { ...makeChildNode('c1', 'hw1', 'fan'), position: { x: 1, y: 100 } } as AppNode;
+    const collapsedChild = makeChildNode('c2', 'hw2', 'fan');
+    useGraphStore.setState({ nodes: [hw, collapsedHw, feature, sub, collapsedChild], edges: [] });
+
+    useGraphStore.getState().reflowParentChildren('hw1');
+    let state = useGraphStore.getState();
+    expect(state.nodes.find((n) => n.id === 'f1')!.position).toEqual({
+      x: CHILD_LEFT_X, y: CONTAINER_HEADER_HEIGHT,
+    });
+    expect(state.nodes.find((n) => n.id === 'c1')!.position).toEqual({
+      x: CHILD_RIGHT_X, y: CONTAINER_HEADER_HEIGHT,
+    });
+    expect(state.nodes.find((n) => n.id === 'hw1')!.style).toMatchObject({
+      width: CONTAINER_WIDTH,
+      height: CONTAINER_HEADER_HEIGHT + CHILD_SLOT_HEIGHT + 16,
+    });
+
+    useGraphStore.getState().reflowParentChildren('hw2');
+    state = useGraphStore.getState();
+    expect(state.nodes.find((n) => n.id === 'hw2')!.style).toMatchObject({ height: COLLAPSED_HEIGHT });
+  });
+
+  it('reparentNode moves a child across hardware nodes and resizes both parents', () => {
+    const hw1 = { ...makeHwNode('hw1', { configFile: 'a.cfg' }), style: { width: CONTAINER_WIDTH, height: 166 } } as AppNode;
+    const hw2 = { ...makeHwNode('hw2', { configFile: 'b.cfg' }), style: { width: CONTAINER_WIDTH, height: 160 } } as AppNode;
+    const child = { ...makeChildNode('c1', 'hw1', 'fan', 'a.cfg'), data: { ...makeChildNode('c1', 'hw1', 'fan', 'a.cfg').data, configFile: 'a.cfg' } } as AppNode;
+    useGraphStore.setState({ nodes: [hw1, hw2, child], edges: [] });
+
+    useGraphStore.getState().reparentNode('c1', 'hw2');
+    let state = useGraphStore.getState();
+    const moved = state.nodes.find((n) => n.id === 'c1')!;
+    expect(moved.parentId).toBe('hw2');
+    expect(moved.position).toEqual({ x: CHILD_RIGHT_X, y: CONTAINER_HEADER_HEIGHT });
+    expect(moved.data).toMatchObject({ parentHardwareId: 'hw2', configFile: 'b.cfg' });
+    expect(state.nodes.find((n) => n.id === 'hw1')!.style).toMatchObject({ height: 160 });
+    expect(state.nodes.find((n) => n.id === 'hw2')!.style).toMatchObject({ height: 166 });
+
+    // Reparent to the same parent is a no-op
+    useGraphStore.getState().reparentNode('c1', 'hw2');
+    expect(useGraphStore.getState().nodes.find((n) => n.id === 'c1')!.position).toEqual(moved.position);
+
+    // Unknown node is a no-op
+    useGraphStore.getState().reparentNode('missing', 'hw1');
+    expect(useGraphStore.getState().nodes.map((n) => n.id).sort()).toEqual(['c1', 'hw1', 'hw2']);
+
+    // Detach to top-level with an explicit position
+    useGraphStore.getState().reparentNode('c1', null, { x: 5, y: 6 });
+    state = useGraphStore.getState();
+    const detached = state.nodes.find((n) => n.id === 'c1')!;
+    expect(detached.parentId).toBeUndefined();
+    expect(detached.position).toEqual({ x: 5, y: 6 });
+    expect(detached.data.parentHardwareId).toBeNull();
+    expect(state.nodes.find((n) => n.id === 'hw2')!.style).toMatchObject({ height: 160 });
+  });
+
+  it('reparentNode moves sections between config files and zeroes stale line numbers', () => {
+    useConfigStore.getState().setConfigFile('a.cfg', cfgFile('a.cfg', [
+      section({ section_type: 'fan', section_name: 'fan1', full_header: 'fan fan1', line_number: 5,
+        params: [{ key: 'pin', value: 'PA1', is_commented_out: false, comment: '', separator: ':' }] }),
+    ]));
+    const hw1 = makeHwNode('hw1', { configFile: 'a.cfg' });
+    const hw2 = makeHwNode('hw2', { configFile: 'b.cfg' });
+    const child = makeChildNode('c1', 'hw1', 'fan fan1', 'a.cfg');
+    (child.data as Record<string, unknown>).sectionLineNumber = 5;
+    useGraphStore.setState({ nodes: [hw1, hw2, child], edges: [] });
+
+    useGraphStore.getState().reparentNode('c1', 'hw2');
+
+    const config = useConfigStore.getState();
+    expect(config.configFiles['b.cfg']).toBeDefined();
+    expect(config.configFiles['b.cfg'].sections.map((s) => s.full_header)).toEqual(['fan fan1']);
+    expect(config.configFiles['b.cfg'].sections[0].line_number).toBe(0);
+    // Source file stays because hw1 still references it, but its section moved out
+    expect(config.configFiles['a.cfg']).toBeDefined();
+    expect(config.configFiles['a.cfg'].sections).toHaveLength(0);
+    const moved = useGraphStore.getState().nodes.find((n) => n.id === 'c1')!;
+    expect(moved.data).toMatchObject({ configFile: 'b.cfg', sectionLineNumber: 0 });
+  });
+
+  it('reparentNode rewrites pin prefixes in place when the MCU context changes within one file', () => {
+    useConfigStore.getState().setConfigFile('printer.cfg', cfgFile('printer.cfg', [
+      section({
+        section_type: 'fan', section_name: 'fan1', full_header: 'fan fan1', line_number: 3,
+        params: [{ key: 'pin', value: 'main:PA1', is_commented_out: false, comment: '', separator: ':' }],
+      }),
+    ]));
+    const hw1 = makeHwNode('hw1', { configFile: 'printer.cfg', mcuName: 'main' });
+    const hw2 = makeHwNode('hw2', { configFile: 'printer.cfg', mcuName: 'aux' });
+    const child = makeChildNode('c1', 'hw1', 'fan fan1', 'printer.cfg');
+    (child.data as Record<string, unknown>).sectionLineNumber = 3;
+    useGraphStore.setState({ nodes: [hw1, hw2, child], edges: [] });
+
+    useGraphStore.getState().reparentNode('c1', 'hw2');
+
+    const fan = useConfigStore.getState().configFiles['printer.cfg'].sections.find((s) => s.full_header === 'fan fan1')!;
+    expect(fan.params[0].value).toBe('aux:PA1');
+    const moved = useGraphStore.getState().nodes.find((n) => n.id === 'c1')!;
+    expect(moved.data.parentHardwareId).toBe('hw2');
+  });
+
+  it('reparentNode updates feature children data.parentId and syncs group children params', () => {
+    useConfigStore.getState().setConfigFile('printer.cfg', cfgFile('printer.cfg', [
+      section({
+        section_type: 'probe', section_name: '', full_header: 'probe', line_number: 3,
+        params: [{ key: 'x_offset', value: '1', is_commented_out: false, comment: '', separator: ':' }],
+      }),
+    ]));
+    const hw1 = makeHwNode('hw1', { configFile: 'printer.cfg', mcuName: 'main' });
+    const hw2 = makeHwNode('hw2', { configFile: 'printer.cfg', mcuName: 'aux' });
+    const feature = { ...makeChildNode('f1', 'hw1', 'probe', 'printer.cfg'), type: 'feature' } as AppNode;
+    const group = {
+      id: 'g1', type: 'group', position: { x: CHILD_LEFT_X, y: 150 }, parentId: 'hw1',
+      data: {
+        label: 'Features', componentGroup: 'other', isFeature: true, configFile: 'printer.cfg',
+        children: [{ sectionType: 'probe', label: 'probe', sectionHeader: 'probe', sectionLineNumber: 3, isFeature: true, params: [] }],
+        hasErrors: false,
+      },
+    } as unknown as AppNode;
+    useGraphStore.setState({ nodes: [hw1, hw2, feature, group], edges: [] });
+
+    useGraphStore.getState().reparentNode('f1', 'hw2');
+    expect(useGraphStore.getState().nodes.find((n) => n.id === 'f1')!.data).toMatchObject({ parentId: 'hw2' });
+
+    useGraphStore.getState().reparentNode('g1', 'hw2');
+    const movedGroup = useGraphStore.getState().nodes.find((n) => n.id === 'g1')!;
+    const children = (movedGroup.data as Record<string, unknown>).children as Array<{ params: Array<{ key: string }> ; configFile?: string }>;
+    expect(children[0].params.map((p) => p.key)).toEqual(['x_offset']);
+    expect(children[0].configFile).toBe('printer.cfg');
+  });
+
+  it('duplicateNode duplicates sections for sub-components, dynamic steppers and groups', () => {
+    useConfigStore.getState().setConfigFile('printer.cfg', cfgFile('printer.cfg', [
+      section({ section_type: 'probe', section_name: '', full_header: 'probe', line_number: 1 }),
+      section({ section_type: 'stepper_x', section_name: '', full_header: 'stepper_x', line_number: 2 }),
+    ]));
+    const hw = makeHwNode('hw1');
+    const probeChild = makeChildNode('c1', 'hw1', 'probe');
+    const stepperChild = makeChildNode('c2', 'hw1', 'stepper_x');
+    (stepperChild.data as Record<string, unknown>).sectionLineNumber = 2;
+    const group = {
+      id: 'g1', type: 'group', position: { x: 0, y: 0 }, parentId: 'hw1',
+      data: {
+        label: 'Group', componentGroup: 'other', isFeature: false, configFile: 'printer.cfg',
+        children: [
+          { sectionType: 'probe', label: 'probe', sectionHeader: 'probe', sectionLineNumber: 1, isFeature: false },
+          { sectionType: 'stepper_x', label: 'stepper_x', sectionHeader: 'stepper_x', sectionLineNumber: 2, isFeature: false },
+        ],
+        hasErrors: false,
+      },
+    } as unknown as AppNode;
+    useGraphStore.setState({ nodes: [hw, probeChild, stepperChild, group], edges: [] });
+
+    useGraphStore.getState().duplicateNode('c1');
+    let headers = useConfigStore.getState().configFiles['printer.cfg'].sections.map((s) => s.full_header);
+    expect(headers).toContain('probe probe_2');
+
+    useGraphStore.getState().duplicateNode('c2');
+    headers = useConfigStore.getState().configFiles['printer.cfg'].sections.map((s) => s.full_header);
+    expect(headers).toContain('stepper_x1');
+
+    useGraphStore.getState().duplicateNode('g1');
+    headers = useConfigStore.getState().configFiles['printer.cfg'].sections.map((s) => s.full_header);
+    // Each duplicate of the group's children gets another fresh section header
+    expect(headers.filter((h) => h.startsWith('probe'))).toHaveLength(3);
+    expect(headers.filter((h) => h.startsWith('stepper_x'))).toHaveLength(3);
+
+    const nodes = useGraphStore.getState().nodes;
+    const cloneOfStepper = nodes.find((n) => n.id !== 'c2' && (n.data as Record<string, unknown>).sectionHeader === 'stepper_x1');
+    expect(cloneOfStepper).toBeDefined();
+    const groupClone = nodes.find((n) => n.id !== 'g1' && n.type === 'group');
+    expect(groupClone).toBeDefined();
+    const children = (groupClone!.data as Record<string, unknown>).children as Array<{ sectionHeader: string }>;
+    expect(children.every((c) => c.sectionHeader !== 'probe' && c.sectionHeader !== 'stepper_x')).toBe(true);
+  });
+
+  it('duplicateNode of hardware copies child nodes and adds an SBC communication edge', () => {
+    useConfigStore.getState().setConfigFile('mainboard.cfg', cfgFile('mainboard.cfg', [
+      section({
+        section_type: 'mcu', section_name: 'mainboard', full_header: 'mcu mainboard', line_number: 1,
+        params: [{ key: 'serial', value: '/dev/ttyS0', is_commented_out: false, comment: '', separator: ':' }],
+      }),
+      section({ section_type: 'probe', section_name: '', full_header: 'probe', line_number: 2 }),
+    ]));
+    const sbc = useGraphStore.getState().addHardwareNode('sbc', 'SBC', 'printer.cfg', { x: 200, y: 0 });
+    const hw = useGraphStore.getState().addHardwareNode('mainboard', 'mainboard', 'mainboard.cfg', { x: 0, y: 0 }, 'mainboard');
+    useGraphStore.getState().addSubComponentNode(hw, 'probe', 'probe', 'probe');
+
+    useGraphStore.getState().duplicateNode(hw);
+
+    const nodes = useGraphStore.getState().nodes;
+    const clone = nodes.find((n) => n.type === 'hardware' && n.id !== hw && n.id !== sbc)!;
+    expect(clone).toBeDefined();
+    expect(clone.data).toMatchObject({
+      configFile: 'mainboard_2.cfg', mcuName: 'mainboard_2', label: 'mainboard_2', isPrimary: false,
+    });
+    const childClone = nodes.find((n) => n.parentId === clone.id)!;
+    expect(childClone).toBeDefined();
+    expect(childClone.data).toMatchObject({ configFile: 'mainboard_2.cfg', parentHardwareId: clone.id });
+
+    const edges = useGraphStore.getState().edges;
+    const commEdge = edges.find((e) => e.source === sbc && e.target === clone.id)!;
+    expect(commEdge).toBeDefined();
+    expect(commEdge.data).toMatchObject({ edgeType: 'communication', commType: 'uart' });
+    expect(useConfigStore.getState().configFiles['mainboard_2.cfg'].sections.some((s) => s.full_header === 'mcu mainboard_2')).toBe(true);
+  });
+
+  it('addCommunicationEdge and addConfigurationEdge attach handles and typed data', () => {
+    const commId = useGraphStore.getState().addCommunicationEdge('a', 'b', 'canbus', 'out', 'in', true);
+    const configId = useGraphStore.getState().addConfigurationEdge('c', 'd', 'toolhead', 'out2');
+    const edges = useGraphStore.getState().edges;
+    const comm = edges.find((e) => e.id === commId)!;
+    const config = edges.find((e) => e.id === configId)!;
+
+    expect(comm).toMatchObject({
+      source: 'a', target: 'b', sourceHandle: 'out', targetHandle: 'in', type: 'communication',
+      data: { commType: 'canbus', edgeType: 'communication', isNotIncluded: true },
+    });
+    expect(config).toMatchObject({
+      source: 'c', target: 'd', sourceHandle: 'out2', type: 'configuration',
+      data: { edgeType: 'configuration', sourceHardwareType: 'toolhead' },
+    });
+    expect('targetHandle' in config).toBe(false);
+    expect(typeof (config.data as Record<string, unknown>).color).toBe('string');
+
+    const plainCommId = useGraphStore.getState().addCommunicationEdge('a', 'b', 'usb');
+    const plain = useGraphStore.getState().edges.find((e) => e.id === plainCommId)!;
+    expect('sourceHandle' in plain).toBe(false);
+    expect('targetHandle' in plain).toBe(false);
+    expect(plain.data).toMatchObject({ isNotIncluded: false });
+
+    const plainConfigId = useGraphStore.getState().addConfigurationEdge('e', 'f', 'mainboard');
+    const plainConfig = useGraphStore.getState().edges.find((e) => e.id === plainConfigId)!;
+    expect('sourceHandle' in plainConfig).toBe(false);
+    expect('targetHandle' in plainConfig).toBe(false);
+  });
+});
+

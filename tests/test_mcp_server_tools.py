@@ -4,6 +4,8 @@ Covers the DocIndex search engine, all 14 tool handlers, argument
 coercion, and the JSON-RPC protocol surface (initialize, tools/list,
 tools/call, resources, ping).
 """
+import io
+import json
 import sys
 from pathlib import Path
 
@@ -1800,3 +1802,999 @@ def test_facade_validate_macro_runtime_error_no_match_says_so():
 def test_facade_validate_macro_without_runtime_error_unchanged():
     with_arg = McpServer()._handle_validate_macro({"macro_text": _W3_TRACE_MACRO})
     assert "Runtime error traceback" not in with_arg
+
+# ── mcp_server.py coverage: validate, examples, project tools ──────
+
+
+def test_validate_handler_full_parser_sections_and_includes():
+    out = McpServer()._handle_validate({
+        "config_text": "[include extras.cfg]\n\n[printer]\nkinematics: cartesian\n\n[stepper_x]\nstep_pin: PA0\n",
+        "filename": "custom.cfg",
+    })
+    assert out.startswith("Validation result for: custom.cfg")
+    assert "## Sections (3)" in out
+    assert "- include extras.cfg = include (0 parameters)" in out
+    assert "- printer (1 parameters)" in out
+    assert "- stepper_x (1 parameters)" in out
+    assert "Includes: extras.cfg" in out
+
+
+def test_validate_handler_formats_errors_and_warnings(monkeypatch):
+    class Err:
+        severity = "error"
+        section = "main"
+        param = "x"
+        message = "bad value"
+
+    class Warn:
+        severity = "warning"
+        section = ""
+        param = ""
+        message = "just a warning"
+
+    class Result:
+        errors = [Err(), Warn()]
+
+    import parser.validator as validator
+    monkeypatch.setattr(validator, "validate_config", lambda parsed, gcode_registry=True: Result())
+
+    out = McpServer()._handle_validate({"config_text": "[main]\nx: 1\n"})
+    assert "## Errors (1)" in out
+    assert "- [main] x: bad value" in out
+    assert "## Warnings (1)" in out
+    assert "- []: just a warning" in out
+
+
+def test_validate_handler_clean_result_without_sections(monkeypatch):
+    class Result:
+        errors = []
+
+    import parser.validator as validator
+    monkeypatch.setattr(validator, "validate_config", lambda parsed, gcode_registry=True: Result())
+
+    out = McpServer()._handle_validate({"config_text": "# only a comment\n"})
+    assert "✅ Config is valid" in out
+    assert "## Sections" not in out
+
+
+def test_validate_handler_import_error_falls_back_to_basic_parse(monkeypatch):
+    monkeypatch.setitem(sys.modules, "parser.config_parser", None)
+    out = McpServer()._handle_validate({
+        "config_text": "[main]\nx: 1\n# c\n\n[other]\ny = 2\n[include foo.cfg]\n",
+        "filename": "fallback.cfg",
+    })
+    assert out.startswith("Basic analysis for: fallback.cfg")
+    assert "[main], [other], [include foo.cfg]" in out
+
+
+def test_basic_parse_reports_preamble_errors_and_empty_config():
+    out = McpServer()._basic_parse("stray content\n[main]\nx: 1\n", "a.cfg")
+    assert "Sections found: [main]" in out
+    assert "Notes (1):" in out
+    assert "Line 1: content before any section header: stray content" in out
+
+    empty = McpServer()._basic_parse("# only comments\n\n", "b.cfg")
+    assert "No recognizable Klipper sections found." in empty
+
+
+def test_read_example_config_lookup_branches(monkeypatch, tmp_path):
+    _server(tmp_path)
+    server = McpServer()
+    base = tmp_path / "config"
+
+    assert "Please provide a config filename." in server._handle_read_example_config({})
+
+    monkeypatch.setattr(mcp_server, "CONFIG_EXAMPLES_DIR", tmp_path / "missing")
+    assert "Example config directory not found." in server._handle_read_example_config({"filename": "x"})
+    monkeypatch.setattr(mcp_server, "CONFIG_EXAMPLES_DIR", base)
+
+    # Root-level file is skipped (not a category dir); real cfg lives in a category.
+    (base / "stray.cfg").write_text("[stray]\n", encoding="utf-8")
+    cat = base / "kits"
+    cat.mkdir()
+    (cat / "printer-mini-v1.cfg").write_text("[main]\nx: 1\n", encoding="utf-8")
+    (cat / "printer-mini-v2.cfg").write_text("[main]\nx: 2\n", encoding="utf-8")
+
+    # Exact filename match is case-insensitive.
+    exact = server._handle_read_example_config({"filename": "PRINTER-MINI-V1.CFG"})
+    assert exact.startswith("# printer-mini-v1.cfg  (kits)")
+    assert "[main]" in exact
+
+    # Partial token match with multiple candidates -> disambiguation list.
+    multi = server._handle_read_example_config({"filename": "mini printer"})
+    assert 'Multiple configs match "mini printer":' in multi
+    assert "- printer-mini-v1.cfg  [kits]" in multi
+    assert "- printer-mini-v2.cfg  [kits]" in multi
+
+    # Partial-match tokens are checked against the filename stem only.
+    assert 'Config file "kits v2" not found.' in server._handle_read_example_config(
+        {"filename": "kits v2"},
+    )
+    boards = base / "boards"
+    boards.mkdir()
+    (boards / "octopus-v3.cfg").write_text("[board]\n", encoding="utf-8")
+    assert "[board]" in server._handle_read_example_config({"filename": "octopus v3"})
+
+    assert 'Config file "nothing-like-it" not found.' in server._handle_read_example_config(
+        {"filename": "nothing-like-it"},
+    )
+
+
+def test_read_example_config_read_error(monkeypatch, tmp_path):
+    _server(tmp_path)
+    server = McpServer()
+    cat = tmp_path / "config" / "boards"
+    cat.mkdir(parents=True)
+    target = cat / "broken.cfg"
+    target.write_text("[main]\n", encoding="utf-8")
+    real_read_text = Path.read_text
+
+    def fake_read_text(self, *args, **kwargs):
+        if self.name == "broken.cfg":
+            raise OSError("permission denied")
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", fake_read_text)
+    out = server._handle_read_example_config({"filename": "broken.cfg"})
+    assert out == "Error reading broken.cfg: permission denied"
+
+
+def test_find_macro_owner_prefers_local_and_skips_backups(monkeypatch, tmp_path):
+    _server(tmp_path)
+    server = McpServer()
+    local = tmp_path / "user_configs"
+    local.mkdir(exist_ok=True)
+    system = tmp_path / "system_config"
+    system.mkdir(exist_ok=True)
+
+    # Backup copy is ignored; a macro-less file is skipped; the real file wins.
+    (local / "printer-20260101_120000.cfg").write_text("[gcode_macro WANTED]\ngcode:\n  G28\n", encoding="utf-8")
+    (local / "plain.cfg").write_text("[printer]\n", encoding="utf-8")
+    (local / "macros.cfg").write_text(
+        "[gcode_macro WANTED]\ndescription: d\ngcode:\n  G28\n", encoding="utf-8",
+    )
+    assert server._find_macro_owner("wanted") == local / "macros.cfg"
+
+    # Not in local -> falls through to the system config dir.
+    (system / "sys.cfg").write_text("[gcode_macro SYS]\ngcode:\n  M106 S0\n", encoding="utf-8")
+    assert server._find_macro_owner("sys") == system / "sys.cfg"
+    assert server._find_macro_owner("nope") is None
+
+
+def test_validate_config_project_missing_dir_and_no_files(monkeypatch, tmp_path):
+    _server(tmp_path)
+    server = McpServer()
+    out = server._handle_validate_config_project({})
+    assert "No config directory found" in out
+
+    sysdir = tmp_path / "system_config"
+    sysdir.mkdir(exist_ok=True)
+    assert server._handle_validate_config_project({}) == "No config files found to validate."
+
+
+def test_validate_config_project_findings_and_filenames(monkeypatch, tmp_path):
+    _server(tmp_path)
+    server = McpServer()
+    sysdir = tmp_path / "system_config"
+    sysdir.mkdir(exist_ok=True)
+    (sysdir / "printer.cfg").write_text("[main]\nx: 1\n", encoding="utf-8")
+    (sysdir / "clean.cfg").write_text("[other]\ny: 2\n", encoding="utf-8")
+
+    class Result:
+        def __init__(self, findings):
+            self._findings = findings
+
+        def to_dict(self):
+            return {"errors": self._findings}
+
+    import parser.validator as validator
+    monkeypatch.setattr(validator, "validate_project_configs", lambda configs, gcode_registry=True: {
+        "printer.cfg": Result([
+            {"severity": "error", "section": "main", "param": "x", "line_number": 2, "message": "bad x"},
+            {"severity": "warning", "section": "main", "message": "warn"},
+            {"severity": "info", "section": "", "message": "info note"},
+        ]),
+        "clean.cfg": Result([]),
+    })
+
+    out = server._handle_validate_config_project({"filenames": "[printer.cfg], clean.cfg"})
+    assert "## clean.cfg" in out
+    assert "✅ No active errors, warnings, or info findings." in out
+    assert "## printer.cfg" in out
+    assert "### Errors (1)" in out
+    assert "- [main] x (line 2): bad x" in out
+    assert "### Warnings (1)" in out
+    assert "- [main]: warn" in out
+    assert "### Info (1)" in out
+    assert "- []: info note" in out
+    assert "Project summary: 2 file(s) validated, 1 with errors, 1 with warnings." in out
+
+
+def test_validate_config_project_empty_and_skipped(monkeypatch, tmp_path):
+    _server(tmp_path)
+    server = McpServer()
+    sysdir = tmp_path / "system_config"
+    sysdir.mkdir(exist_ok=True)
+    (sysdir / "printer.cfg").write_text("[main]\nx: 1\n", encoding="utf-8")
+
+    import services.native_services as ns
+    monkeypatch.setattr(ns, "load_native_project", lambda base, seed: ({}, {}, []))
+    assert "None of the requested files exist" in server._handle_validate_config_project({})
+
+    monkeypatch.setattr(
+        ns, "load_native_project",
+        lambda base, seed: ({"printer.cfg": object()}, {}, ["bad*glob.cfg"]),
+    )
+    import parser.validator as validator
+    monkeypatch.setattr(validator, "validate_project_configs", lambda configs, gcode_registry=True: {
+        "printer.cfg": type("R", (), {"to_dict": lambda self: {"errors": []}})(),
+    })
+    out = server._handle_validate_config_project({"filenames": ["printer.cfg"]})
+    assert "Include specs skipped (glob/escaping/missing on disk): bad*glob.cfg" in out
+
+
+def test_validate_config_project_invalid_filename(monkeypatch, tmp_path):
+    _server(tmp_path)
+    server = McpServer()
+    sysdir = tmp_path / "system_config"
+    sysdir.mkdir(exist_ok=True)
+    (sysdir / "printer.cfg").write_text("[main]\n", encoding="utf-8")
+    out = server._handle_validate_config_project({"filenames": ["../escape.cfg"]})
+    assert "Invalid config filename" in out
+
+
+def test_list_connected_devices_empty_and_populated(monkeypatch, tmp_path):
+    _server(tmp_path)
+    server = McpServer()
+    import services.native_services as ns
+
+    monkeypatch.setattr(ns, "get_all_devices", lambda: {"usb_serial": [], "can": [], "uart": []})
+    out = server._handle_list_connected_devices({})
+    assert "## USB serial (0)" in out
+    assert "## UART (0)" in out
+    assert "## CAN interfaces (0)" in out
+    assert "Set scan_can_uuids=true (default) to probe interfaces" in out
+
+    monkeypatch.setattr(ns, "get_all_devices", lambda: {
+        "usb_serial": [
+            {"path": "/dev/ttyUSB0", "description": "USB adapter", "by_id": "/dev/serial/by-id/usb-1"},
+            {"path": "/dev/ttyUSB1", "description": "No by-id", "by_id": ""},
+        ],
+        "uart": [{"path": "/dev/ttyAMA0", "description": "ttyAMA0", "by_id": ""}],
+        "can": [
+            {"name": "can0", "state": "up", "bitrate": 1000000},
+            {"name": "can1", "state": "down", "bitrate": None},
+        ],
+    })
+
+    def fake_query(name):
+        if name == "can0":
+            return {"uuids": ["f3cc6f667348", "001122334455"], "error": None}
+        return {"uuids": [], "error": "CAN interface 'can1' does not exist."}
+
+    monkeypatch.setattr(ns, "query_canbus_uuids", fake_query)
+    populated = server._handle_list_connected_devices({"scan_can_uuids": True})
+    assert "- USB adapter → /dev/serial/by-id/usb-1" in populated
+    assert "- No by-id → /dev/ttyUSB1" in populated
+    assert "Use the /dev/serial/by-id/ path" in populated
+    assert "- /dev/ttyAMA0 (ttyAMA0)" in populated
+    assert "- can0 (up, 1000000 bps)" in populated
+    assert "  canbus_uuid: f3cc6f667348" in populated
+    assert "  UUID scan: CAN interface 'can1' does not exist." in populated
+    assert "For a [mcu_canbus]-style device use canbus_uuid: <uuid> with interface: <can0>." in populated
+
+    monkeypatch.setattr(ns, "get_all_devices", lambda: {
+        "usb_serial": [], "uart": [],
+        "can": [{"name": "can0", "state": "down", "bitrate": None}],
+    })
+    monkeypatch.setattr(ns, "query_canbus_uuids", lambda name: {"uuids": [], "error": None})
+    no_scan = server._handle_list_connected_devices({"scan_can_uuids": False})
+    assert "- can0 (down)" in no_scan
+    assert "Set scan_can_uuids=true" in no_scan
+
+    empty_scan = server._handle_list_connected_devices({"scan_can_uuids": True})
+    assert "  UUID scan: no Klipper CAN nodes answered" in empty_scan
+
+
+def test_get_section_schema_ranges_and_unknown_sections(tmp_path):
+    _server(tmp_path)
+    server = McpServer()
+    assert "Please provide a section" in server._handle_get_section_schema({})
+
+    out = server._handle_get_section_schema({"sections": "bed_mesh, temperature_sensor", "section_name": "unknown_gizmo"})
+    assert "## [bed_mesh]" in out
+    assert "## [temperature_sensor]" in out
+    assert "'unknown_gizmo' is not a known section type." in out
+    assert "Parameters (" in out
+
+    typo = server._handle_get_section_schema({"section": "bed_mes"})
+    assert "Close matches:" in typo
+    far = server._handle_get_section_schema({"section": "zzzzzzzzzz"})
+    assert "Close matches:" not in far
+    assert "is not a known section type." in far
+
+    as_list = server._handle_get_section_schema({"sections": ["probe"]})
+    assert "## [probe]" in as_list
+
+
+def test_get_klippy_status_ready_and_printing_variants(monkeypatch, tmp_path):
+    _server(tmp_path)
+    server = McpServer()
+    import services.native_services as ns
+    excerpt_calls = []
+
+    def fake_excerpt(**kwargs):
+        excerpt_calls.append(kwargs)
+        return {"excerpt": "log line", "matched_on": "[main]", "log_path": "/tmp/klippy.log"}
+
+    monkeypatch.setattr(ns, "get_klippy_log_excerpt", fake_excerpt)
+    monkeypatch.setattr(ns, "query_klipper_status", lambda: {
+        "state": "ready", "state_message": "", "is_printing": False,
+        "recent_errors": [], "log_path": None,
+    })
+    out = server._handle_get_klippy_status({})
+    assert out == "Klipper state: ready"
+    assert excerpt_calls == []
+
+    monkeypatch.setattr(ns, "query_klipper_status", lambda: {
+        "state": "shutdown", "state_message": "ADC out of range",
+        "is_printing": True, "print_filename": "part.gcode", "print_state": "printing",
+        "recent_errors": ["Error 1", "Error 2"], "log_path": "/tmp/klippy.log",
+    })
+    out = server._handle_get_klippy_status({"include_log_excerpt": True})
+    assert "Klipper state: shutdown" in out
+    assert "State message: ADC out of range" in out
+    assert "⚠️ An ACTIVE print is running (part.gcode, state: printing)." in out
+    assert "## Recent klippy errors (2)" in out
+    assert "- Error 1" in out
+    assert "## klippy.log excerpt (matched: [main], from /tmp/klippy.log)" in out
+    assert excerpt_calls[-1]["error_text"] == "ADC out of range"
+
+    # Unavailable excerpt is announced, not fatal.
+    monkeypatch.setattr(ns, "get_klippy_log_excerpt", lambda **kw: (_ for _ in ()).throw(OSError("unreadable")))
+    out_err = server._handle_get_klippy_status({})
+    assert "(klippy.log excerpt unavailable: unreadable)" in out_err
+
+    # No excerpt returned -> no excerpt section.
+    monkeypatch.setattr(ns, "get_klippy_log_excerpt", lambda **kw: {"excerpt": ""})
+    out_empty = server._handle_get_klippy_status({"include_log_excerpt": True})
+    assert "klippy.log excerpt" not in out_empty
+
+    # Printing without filename falls back to "a job".
+    monkeypatch.setattr(ns, "query_klipper_status", lambda: {
+        "state": "ready", "state_message": "", "is_printing": True,
+        "print_filename": None, "print_state": "printing",
+    })
+    assert "(a job, state: printing)" in server._handle_get_klippy_status({})
+
+
+def test_get_klippy_status_socket_missing_and_query_failure(monkeypatch, tmp_path):
+    _server(tmp_path)
+    server = McpServer()
+    import services.native_services as ns
+
+    monkeypatch.setattr(ns, "query_klipper_status", lambda: (_ for _ in ()).throw(FileNotFoundError("no socket")))
+    monkeypatch.setattr(ns, "get_klippy_log_excerpt", lambda **kw: {"excerpt": "boom line"})
+    out = server._handle_get_klippy_status({})
+    assert "Klipper is not responding: no socket" in out
+    assert "## klippy.log excerpt" in out
+    assert "boom line" in out
+
+    monkeypatch.setattr(ns, "get_klippy_log_excerpt", lambda **kw: (_ for _ in ()).throw(OSError("log gone")))
+    no_excerpt = server._handle_get_klippy_status({})
+    assert "Klipper is not responding: no socket" in no_excerpt
+    assert "## klippy.log excerpt" not in no_excerpt
+
+    monkeypatch.setattr(ns, "query_klipper_status", lambda: (_ for _ in ()).throw(RuntimeError("api down")))
+    assert server._handle_get_klippy_status({}) == "Klipper status query failed: api down"
+
+
+def test_run_stdio_processes_lines_and_errors(monkeypatch, tmp_path):
+    _server(tmp_path)
+    import services.native_services as ns
+    monkeypatch.setattr(ns, "is_native_platform", lambda: False)
+
+    class FakeIndex:
+        def is_ready(self):
+            return True
+
+        def get_doc_count(self):
+            return 3
+
+    monkeypatch.setattr(mcp_server, "get_index", lambda: FakeIndex())
+    orig_handle = McpServer.handle_jsonrpc
+
+    def flaky_handle(self, request):
+        if request.get("method") == "explode":
+            raise RuntimeError("boom")
+        return orig_handle(self, request)
+
+    monkeypatch.setattr(McpServer, "handle_jsonrpc", flaky_handle)
+
+    stdin = io.StringIO("\nnot-json\n"
+                        '{"jsonrpc":"2.0","id":7,"method":"explode"}\n'
+                        '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}\n')
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    monkeypatch.setattr(sys, "stdin", stdin)
+    monkeypatch.setattr(sys, "stdout", stdout)
+    monkeypatch.setattr(sys, "stderr", stderr)
+
+    mcp_server.run_stdio()
+
+    lines = [json.loads(line) for line in stdout.getvalue().splitlines()]
+    assert lines[0]["error"]["code"] == -32700
+    assert lines[1] == {"jsonrpc": "2.0", "id": 7, "error": {"code": -32603, "message": "Internal error: boom"}}
+    assert lines[2]["id"] == 1 and "result" in lines[2]
+    assert "MCP server: 3 docs indexed" in stderr.getvalue()
+    assert "not running on a Linux printer host" in stderr.getvalue()
+
+
+def test_run_stdio_warns_when_no_docs(monkeypatch, tmp_path):
+    _server(tmp_path)
+    import services.native_services as ns
+    monkeypatch.setattr(ns, "is_native_platform", lambda: True)
+
+    class FakeIndex:
+        def is_ready(self):
+            return False
+
+    monkeypatch.setattr(mcp_server, "get_index", lambda: FakeIndex())
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", stdout)
+    monkeypatch.setattr(sys, "stderr", stderr)
+
+    mcp_server.run_stdio()
+
+    assert stdout.getvalue() == ""
+    assert "MCP server: no documentation found at" in stderr.getvalue()
+
+
+def test_validate_macro_accepts_fenced_code_block():
+    fenced = "```cfg\n[gcode_macro FENCED]\ndescription: d\ngcode:\n    G28\n```"
+    out = McpServer()._handle_validate_macro({"macro_text": fenced})
+    assert "Missing or invalid [gcode_macro <name>] header" not in out
+    assert "No issues found" in out
+
+    # A fenced macro missing gcode: is still parsed and reported by name,
+    # proving the fences themselves are stripped before validation.
+    fenced_bad = "```cfg\n[gcode_macro FENCED]\ndescription: d\n```"
+    bad_out = McpServer()._handle_validate_macro({"macro_text": fenced_bad})
+    assert "FENCED" in bad_out
+    assert "missing the 'gcode:' key" in bad_out
+
+# ── validate_macro: remaining static / simulation / geometry checks ──
+
+
+def test_validate_macro_save_restore_temp_and_move_checks():
+    restore_only = (
+        "[gcode_macro RESTORER]\n"
+        "description: restores\n"
+        "gcode:\n"
+        "    RESTORE_GCODE_STATE NAME=x\n"
+    )
+    out = McpServer()._handle_validate_macro({"macro_text": restore_only})
+    assert "RESTORE_GCODE_STATE is called 1 time(s) without a SAVE_GCODE_STATE" in out
+
+    move_only = (
+        "[gcode_macro MOVE_ONLY]\n"
+        "description: moves\n"
+        "gcode:\n"
+        "    G1 X10 Y10 F300\n"
+        "    M104\n"
+        "    G1 E5\n"
+        "    BED_MESH_CALIBRATE\n"
+    )
+    out = McpServer()._handle_validate_macro({"macro_text": move_only})
+    assert "performs moves but does not use SAVE_GCODE_STATE / RESTORE_GCODE_STATE" in out
+    assert "'M104' without 'S' temperature parameter" in out
+    assert "Extrusion move without feedrate" in out
+    assert "BED_MESH_CALIBRATE is called but this macro does not include G28" in out
+
+    g28_in_save = (
+        "[gcode_macro SAFE_HOME]\n"
+        "description: homes inside saved state\n"
+        "gcode:\n"
+        "    SAVE_GCODE_STATE NAME=x\n"
+        "    G28\n"
+        "    RESTORE_GCODE_STATE NAME=x\n"
+    )
+    out = McpServer()._handle_validate_macro({"macro_text": g28_in_save})
+    assert "G28 is used between SAVE_GCODE_STATE and RESTORE_GCODE_STATE" in out
+
+    save_only = (
+        "[gcode_macro SAVER]\n"
+        "description: saves\n"
+        "gcode:\n"
+        "    SAVE_GCODE_STATE NAME=x\n"
+    )
+    out = McpServer()._handle_validate_macro({"macro_text": save_only})
+    assert "SAVE_GCODE_STATE is called 1 time(s) but RESTORE_GCODE_STATE is only called 0 time(s)" in out
+
+
+def test_validate_macro_render_default_invocation_with_declared_params():
+    macro = (
+        "[gcode_macro FAN_TOGGLE]\n"
+        "description: toggle with declared default\n"
+        "params_TEMP: 210\n"
+        "variable_fan_on: False\n"
+        "gcode:\n"
+        "    M104 S{TEMP}\n"
+        "    {% if fan_on %}\n"
+        "    M106 S255\n"
+        "    {% else %}\n"
+        "    M106 S128\n"
+        "    {% endif %}\n"
+    )
+    out = McpServer()._handle_validate_macro({"macro_text": macro})
+    # The default invocation render runs the params_/variable_ defaults;
+    # whichever arm renders, validation still returns a verdict.
+    assert out.startswith("## Macro validation:")
+
+
+def test_validate_macro_geometry_move_zone_and_probe_checks():
+    macro = (
+        "[gcode_macro GEOM]\n"
+        "description: geometry checks\n"
+        "gcode:\n"
+        "    G90\n"
+        "    G91\n"
+        "    G1 X1 Y1 F300\n"
+        "    G90\n"
+        "    G28\n"
+        "    G1 X10 Y20 F300\n"
+        "    G1 X20 Y20 F300\n"
+        "    G1 X40 Y20 F300\n"
+        "    G1 X250 Y10\n"
+        "    G1 Z300\n"
+        "    G0 X20 Y20\n"
+        "    PROBE\n"
+    )
+    out = McpServer()._handle_validate_macro({
+        "macro_text": macro,
+        "bed_x": 200,
+        "bed_y": 200,
+        "max_z": 200,
+        "probe_offset_x": -5,
+        "probe_offset_y": -5,
+        "no_go_zones": [
+            {"x": 15, "y": 15, "width": 10, "height": 10},
+            "not-a-dict",
+            {"x": "bad"},
+        ],
+    })
+    assert "exceeds bed bounds" in out
+    assert "Move ends inside a no-go zone" in out
+    assert "Move path crosses a no-go zone" in out
+    assert "exceeds configured Z range" in out
+    assert "Probe offset" in out
+
+
+def test_validate_macro_geometry_import_error_returns_skip_message(monkeypatch):
+    monkeypatch.setitem(sys.modules, "services.macro_sim", None)
+    macro = "[gcode_macro G]\ndescription: d\ngcode:\n    G28\n"
+    out = McpServer()._handle_validate_macro({
+        "macro_text": macro, "bed_x": 200, "bed_y": 200,
+    })
+    assert "geometry module unavailable" in out
+
+
+def test_validate_macro_runtime_error_without_frames_ignored():
+    macro = "[gcode_macro T]\ndescription: d\ngcode:\n    M106 S0\n"
+    out = McpServer()._handle_validate_macro({
+        "macro_text": macro,
+        "runtime_error": "plain shutdown text with no quoted command",
+    })
+    assert "Runtime error traceback" not in out
+
+
+# ── simulate_macro ──────────────────────────────────────────────────
+
+
+_FAN_TEST_MACRO = (
+    "[gcode_macro FAN_TEST]\n"
+    "description: fan test\n"
+    "gcode:\n"
+    "    M106 S255\n"
+    "    M140 S60\n"
+    "    M190 S60\n"
+    "    SET_LED LED=status RED=1.0 GREEN=0.5\n"
+    "    G4 P500\n"
+    "    M117 Printing\n"
+    "variable_fan_on: False\n"
+)
+
+
+_TOGGLE_MACRO = (
+    "[gcode_macro TOGGLE]\n"
+    "description: toggle\n"
+    "gcode:\n"
+    "    {% if fan_on %}\n"
+    "    M106 S0\n"
+    "    SET_GCODE_VARIABLE MACRO=TOGGLE VARIABLE=fan_on VALUE=False\n"
+    "    {% else %}\n"
+    "    M106 S255\n"
+    "    SET_GCODE_VARIABLE MACRO=TOGGLE VARIABLE=fan_on VALUE=True\n"
+    "    {% endif %}\n"
+    "variable_fan_on: False\n"
+)
+
+
+def test_simulate_macro_renders_commands_trace_and_effects(monkeypatch, tmp_path):
+    _server(tmp_path)
+    monkeypatch.setattr(mcp_server, "_working_scan_items", lambda: [])
+    server = McpServer()
+
+    out = server._handle_simulate_macro({"macro_text": _FAN_TEST_MACRO})
+    assert out.startswith("# simulate_macro gcode_macro FAN_TEST")
+    assert "Source: provided text." in out
+    assert "Rendered (1 path(s)):" in out
+    assert "L1: M106 S255" in out
+    assert "Execution trace (" in out
+    assert "Expected effect (commanded, not observed):" in out
+    assert "part-cooling fan ([fan]) commanded to 100%" in out
+    assert "bed target 60C — Set (does not wait; heating not simulated)" in out
+    assert "bed target 60C — Set and Wait" in out
+    assert "LED 'status' set to RED=1.0 GREEN=0.5" in out
+    assert "Wait (blocking) — dwell 500 ms" in out
+    assert "display message: Printing" in out
+    assert "Findings: none" in out
+    assert "Limits: this renders the TEMPLATE only" in out
+
+
+def test_simulate_macro_fenced_text_and_scenarios_json_string(monkeypatch, tmp_path):
+    _server(tmp_path)
+    monkeypatch.setattr(mcp_server, "_working_scan_items", lambda: [])
+    server = McpServer()
+
+    scenarios = json.dumps([
+        {"name": "custom", "params": {"S": "128"}, "variables": {"fan_on": "True", "ghost": "1"}},
+        "not-an-object",
+        {"name": "badfield", "params": "not-a-dict"},
+    ])
+    out = server._handle_simulate_macro({
+        "macro_text": "```cfg\n" + _FAN_TEST_MACRO + "```",
+        "scenarios": scenarios,
+    })
+    assert "## custom" in out
+    assert "Declared: params: {'s': '128'}" in out
+    assert "scenario variable 'ghost' is not declared by this macro" in out
+    assert "declared here: fan_on" in out
+    assert "ERROR: scenario #2 is str, expected an object" in out
+    assert "ERROR: scenario #3 field 'params' is str, expected an object" in out
+
+
+def test_simulate_macro_invocation_shape_errors(monkeypatch, tmp_path):
+    _server(tmp_path)
+    monkeypatch.setattr(mcp_server, "_working_scan_items", lambda: [])
+    server = McpServer()
+
+    assert "Provide macro='NAME' for an existing macro" in server._handle_simulate_macro({})
+
+    bare = server._handle_simulate_macro({"macro_text": "    M106 S255\n"})
+    assert "must contain a complete [gcode_macro NAME] section" in bare
+
+    bad_json = server._handle_simulate_macro({
+        "macro_text": _FAN_TEST_MACRO, "scenarios": "not-json",
+    })
+    assert "scenarios must be a JSON array" in bad_json
+
+    bad_shorthand = server._handle_simulate_macro({
+        "macro_text": _FAN_TEST_MACRO, "params": "S=255",
+    })
+    assert "Top-level 'params' must be an object of key→value" in bad_shorthand
+
+    both = server._handle_simulate_macro({
+        "macro_text": _FAN_TEST_MACRO,
+        "params": {"S": "255"},
+        "scenarios": [{}],
+    })
+    assert "not both — one invocation shape per call" in both
+
+    empty = server._handle_simulate_macro({
+        "macro_text": _FAN_TEST_MACRO, "scenarios": [],
+    })
+    assert "scenarios must be a non-empty list" in empty
+
+    bad_runs = server._handle_simulate_macro({
+        "macro_text": _FAN_TEST_MACRO, "runs": "many",
+    })
+    assert "runs must be an integer 1..6" in bad_runs
+
+    runs_and_multi = server._handle_simulate_macro({
+        "macro_text": _FAN_TEST_MACRO, "runs": 2, "scenarios": [{}, {}],
+    })
+    assert "runs models CONSECUTIVE calls from ONE starting state" in runs_and_multi
+
+
+def test_simulate_macro_shorthand_declares_invocation(monkeypatch, tmp_path):
+    _server(tmp_path)
+    monkeypatch.setattr(mcp_server, "_working_scan_items", lambda: [])
+    server = McpServer()
+
+    out = server._handle_simulate_macro({
+        "macro_text": _FAN_TEST_MACRO, "params": {"S": "255"},
+        "printer_state": {"extruder.temperature": 200},
+    })
+    assert "Declared: params: {'s': '255'}; printer_state: {'extruder.temperature': 200}" in out
+
+
+def test_simulate_macro_runs_threads_variables_and_reports_sequence(monkeypatch, tmp_path):
+    _server(tmp_path)
+    monkeypatch.setattr(mcp_server, "_working_scan_items", lambda: [])
+    server = McpServer()
+
+    out = server._handle_simulate_macro({"macro_text": _TOGGLE_MACRO, "runs": 3})
+    assert "## call 1" in out and "## call 3" in out
+    assert "state after call 1: fan_on := True" in out
+    assert "state after call 2: fan_on := False" in out
+    assert "Sequence: call 2 vs call 1 -> commands differ: YES" in out
+
+    stateless = server._handle_simulate_macro({"macro_text": _FAN_TEST_MACRO, "runs": 2})
+    assert "state after call 1: unchanged — no SET_GCODE_VARIABLE" in stateless
+    assert "Sequence: call 2 vs call 1 -> commands differ: NO" in stateless
+
+    # SECURITY: no ambiguous-variant case here — the engine collapses an
+    # unknown condition to the false arm (1 path), so multi-path emission is
+    # pinned directly via _sim_emit_call below.
+
+
+def test_simulate_macro_looks_up_working_state_and_disk(monkeypatch, tmp_path):
+    _server(tmp_path)
+    server = McpServer()
+
+    monkeypatch.setattr(
+        mcp_server, "_working_scan_items",
+        lambda: [(Path("draft.cfg"), _TOGGLE_MACRO)],
+    )
+    out = server._handle_simulate_macro({"macro": "[gcode_macro TOGGLE]"})
+    assert "Source: working state (draft.cfg)." in out
+
+    monkeypatch.setattr(mcp_server, "_working_scan_items", lambda: [])
+    local = tmp_path / "user_configs"
+    local.mkdir(exist_ok=True)
+    (local / "printer.cfg").write_text(
+        _TOGGLE_MACRO + "\n[printer]\nkinematics: cartesian\n", encoding="utf-8",
+    )
+    out = server._handle_simulate_macro({"macro": "TOGGLE"})
+    assert "Source: disk (printer.cfg)." in out
+    assert "NOTE: hardware sections came from THIS HOST's config mirror" in out
+
+    missing = server._handle_simulate_macro({"macro": "gcode_macro NOPE"})
+    assert "No [gcode_macro NOPE] found" in missing
+
+
+def test_simulate_macro_host_inventory_skips_disk_backups(monkeypatch, tmp_path):
+    _server(tmp_path)
+    monkeypatch.setattr(mcp_server, "_working_scan_items", lambda: [])
+    server = McpServer()
+    local = tmp_path / "user_configs"
+    local.mkdir(exist_ok=True)
+    (local / "printer-20260101_120000.cfg").write_text(
+        "[gcode_macro BACKUP]\ngcode:\n    M106 S0\n", encoding="utf-8",
+    )
+    out = server._handle_simulate_macro({"macro": "BACKUP"})
+    assert "No [gcode_macro BACKUP] found" in out
+
+
+def test_sim_project_sections_and_motion_profile_diagnostics(monkeypatch, tmp_path):
+    _server(tmp_path)
+    server = McpServer()
+
+    # Overlay includes a file we cannot see -> undecidable sections.
+    monkeypatch.setattr(
+        mcp_server, "_working_scan_items",
+        lambda: [("draft.cfg", "[include ghost.cfg]\n[printer]\n")],
+    )
+    diag = {}
+    assert server._sim_project_sections(diag) is None
+    assert diag == {"inventory": "overlay"}
+
+    # Overlay include resolving to another visible overlay file yields
+    # lowercased headers; a disk-only include would stay undecidable.
+    monkeypatch.setattr(
+        mcp_server, "_working_scan_items",
+        lambda: [
+            ("draft.cfg", "[include local.cfg]\n[Printer]\n[Fan generic]\n"),
+            ("local.cfg", "[stepper_x]\n"),
+        ],
+    )
+    monkeypatch.setattr(mcp_server, "LOCAL_CONFIGS_DIR", tmp_path / "missing_local")
+    monkeypatch.setattr(mcp_server, "_system_config_path", lambda: tmp_path / "missing_sys")
+    diag = {}
+    assert server._sim_project_sections(diag) == frozenset({"printer", "fan generic", "stepper_x"})
+    assert diag == {"inventory": "overlay"}
+
+    # Working overlay drives motion profile inventory.
+    profile_diag = {}
+    server._sim_motion_profile(profile_diag)
+    assert profile_diag == {"inventory": "overlay"}
+
+    # Empty overlay and no host files -> None sections and 'none' inventory.
+    monkeypatch.setattr(mcp_server, "_working_scan_items", lambda: [])
+    monkeypatch.setattr(mcp_server, "LOCAL_CONFIGS_DIR", tmp_path / "missing_local")
+    diag = {}
+    assert server._sim_project_sections(diag) is None
+    profile_diag = {}
+    server._sim_motion_profile(profile_diag)
+    assert profile_diag == {"inventory": "none"}
+
+    # Host file with an include to a sibling resolves against disk names.
+    monkeypatch.setattr(mcp_server, "_system_config_path", lambda: tmp_path / "system_config")
+    sysdir = tmp_path / "system_config"
+    sysdir.mkdir(exist_ok=True)
+    (sysdir / "main.cfg").write_text("[include child.cfg]\n[printer]\n", encoding="utf-8")
+    (sysdir / "child.cfg").write_text("[stepper_x]\n", encoding="utf-8")
+    diag = {}
+    assert server._sim_project_sections(diag) == frozenset({"printer", "stepper_x"})
+    assert diag == {"inventory": "host"}
+    profile_diag = {}
+    server._sim_motion_profile(profile_diag)
+    assert profile_diag["inventory"] == "host"
+
+
+def test_sim_extract_section_skips_commented_empty_and_filters_name(tmp_path):
+    _server(tmp_path)
+    server = McpServer()
+
+    text = (
+        "#[gcode_macro COMMENTED]\n"
+        "#gcode:\n"
+        "#  M106 S0\n"
+        "[gcode_macro EMPTY]\n"
+        "gcode:\n"
+        "\n"
+        "[gcode_macro REAL]\n"
+        "params_S: 200\n"
+        "variable_fan_on: False\n"
+        "gcode:\n"
+        "    M106 S{S}\n"
+    )
+    extracted = server._sim_extract_section(text, "real")
+    assert extracted is not None
+    header, body, params, variables = extracted
+    assert header == "gcode_macro REAL"
+    assert "M106 S{S}" in body
+    assert params == {"s": "200"}
+    assert variables == {"fan_on": "False"}
+    assert server._sim_extract_section(text, "commented") is None
+    assert server._sim_extract_section(text, "empty") is None
+    assert server._sim_extract_section("not a valid [ config", None) is None
+
+
+def test_sim_heat_effect_variants():
+    assert McpServer._sim_heat_effect("hotend", False, "200") == (
+        "hotend target 200C — Set (does not wait; heating not simulated)"
+    )
+    assert "Set and Wait, UNLESS the target resolves to 0" in McpServer._sim_heat_effect(
+        "hotend", True, None,
+    )
+    assert "Set and Wait, UNLESS the target resolves to 0" in McpServer._sim_heat_effect(
+        "hotend", True, "abc",
+    )
+    assert "Set (NO wait even though this is the waiting command" in McpServer._sim_heat_effect(
+        "bed", True, "0",
+    )
+    assert "Set and Wait (the macro BLOCKS here" in McpServer._sim_heat_effect(
+        "bed", True, "60",
+    )
+
+
+def test_sim_effect_lines_table():
+    lines = [
+        "M106 S128",
+        "M106 Snotanumber",
+        "M107",
+        "SET_FAN_SPEED FAN=part SPEED=0.5",
+        "SET_FAN_SPEED FAN=part SPEED=oops",
+        "M104 S200",
+        "M109 S215",
+        "TEMPERATURE_WAIT SENSOR=e0 MINIMUM=100 MAXIMUM=120",
+        "TEMPERATURE_WAIT SENSOR=e0",
+        "G4 P1000",
+        "G4 P1",
+        "G4",
+        "M400",
+        "SET_LED LED=status RED=1",
+        "SET_LED LED=status",
+        "SET_GCODE_VARIABLE MACRO=X VARIABLE=flag VALUE=True",
+        "M117 Hello world",
+        "M117",
+        'RESPOND MSG="done now"',
+        "M106 S=255",
+        "G4 P=100",
+        "G4 P10=0",
+        "UNKNOWN_CMD FOO=bar",
+        "   ",
+    ]
+    effects = McpServer._sim_effect_lines(lines)
+    joined = "\n".join(effects)
+    assert "part-cooling fan ([fan]) commanded to 50%" in joined
+    assert "commanded to an unknown speed" in joined
+    assert "part-cooling fan ([fan]) commanded to 0%" in joined
+    assert "fan 'part' commanded to 50%" in joined
+    assert "fan 'part' commanded to an unknown speed" in joined
+    assert "hotend target 200C — Set (does not wait" in joined
+    assert "hotend target 215C — Set and Wait (the macro BLOCKS here" in joined
+    assert "sensor 'e0' reaches MINIMUM=100, MAXIMUM=120" in joined
+    assert "sensor 'e0' reaches the commanded bound" in joined
+    assert "dwell 1000 ms" in joined
+    assert "dwell 1 ms" in joined
+    assert "dwell an unknown duration" in joined
+    assert "all queued moves complete before the next command" in joined
+    assert "LED 'status' set to RED=1" in joined
+    assert "LED 'status' set to (no colour params)" in joined
+    assert "per-macro state flag := True (applies to the NEXT call)" in joined
+    assert "display message: Hello world" in joined
+    assert "console message: done now" in joined
+    assert "M106 WILL BE REJECTED on the real printer" in joined
+    assert "write S255 not S=255" in joined
+    assert "G4 WILL BE REJECTED on the real printer" in joined
+    assert "spell the plain letter form" in joined
+
+
+def test_sim_thread_variables_follows_and_reports_rejections():
+    from types import SimpleNamespace
+
+    def rendered(*commands):
+        return SimpleNamespace(rendered=[SimpleNamespace(text=c) for c in commands])
+
+    state = {"flag": "False"}
+    declared = {"flag"}
+    result = rendered(
+        "SET_GCODE_VARIABLE MACRO=OTHER VARIABLE=flag VALUE=True",       # wrong macro
+        "SET_GCODE_VARIABLE MACRO=TOGGLE VARIABLE=ghost VALUE=True",     # undeclared
+        "SET_GCODE_VARIABLE MACRO=TOGGLE VARIABLE=flag",                  # no VALUE
+        "SET_GCODE_VARIABLE MACRO=TOGGLE VARIABLE=flag VALUE=notint",     # non-literal
+        "SET_GCODE_VARIABLE MACRO=TOGGLE VARIABLE=flag VALUE=True",       # accepted
+        'SET_GCODE_VARIABLE MACRO="unterminated VARIABLE=flag VALUE=True',  # parse error
+        "M106 S255",                                                      # ignored
+    )
+    changes, notes = McpServer._sim_thread_variables(result, "[gcode_macro TOGGLE]", declared, state)
+    assert changes == ["flag := True"]
+    assert state["flag"] == "True"
+    joined = "\n".join(notes)
+    assert "undeclared variable 'ghost'" in joined
+    assert "rendered without VALUE" in joined
+    assert "is not a literal" in joined
+    assert "could not be parsed" in joined
+
+
+def test_sim_emit_call_empty_and_multivariant_paths():
+    from types import SimpleNamespace
+
+    out = []
+    syntax = SimpleNamespace(
+        rendered=[], variants_rendered=1,
+        findings=[SimpleNamespace(code="macro_jinja_syntax", severity="error", message="bad jinja", source_line=2)],
+        unknown_accesses=["params.X"],
+    )
+    McpServer._sim_emit_call(out, "scenario-1", syntax, None, None, None, [], set())
+    joined = "\n".join(out)
+    assert "(nothing rendered — the body did NOT compile" in joined
+    assert "ERROR: bad jinja (L2)" in joined
+    assert "Still <unknown> (NOT simulated, never guessed): params.X" in joined
+
+    out = []
+    empty = SimpleNamespace(rendered=[], variants_rendered=1, findings=[], unknown_accesses=[])
+    McpServer._sim_emit_call(out, "scenario-1", empty, None, None, None, [], set())
+    assert "(0 commands on this invocation" in "\n".join(out)
+
+    out = []
+    lines = [
+        SimpleNamespace(source_line=1, text="M106 S255", variant=0),
+        SimpleNamespace(source_line=1, text="M106 S128", variant=1),
+    ]
+    multi = SimpleNamespace(rendered=lines, variants_rendered=2, findings=[], unknown_accesses=[])
+    McpServer._sim_emit_call(out, "scenario-1", multi, {"s": "1"}, None, {"v": "1"}, ["ghost"], set(),
+                             profile=object())
+    joined = "\n".join(out)
+    assert "[path 0]" in joined and "[path 1]" in joined
+    assert "Execution trace skipped: 2 render paths" in joined
+    assert "(paths are alternatives — only ONE executes" in joined
+    assert "this macro declares no variable_* entries" in joined
+    assert "M106 WILL BE REJECTED" not in joined
+
+
