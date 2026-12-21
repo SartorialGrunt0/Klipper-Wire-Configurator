@@ -482,3 +482,27 @@ def test_ambi_02_requires_include_alongside_new_file():
     assert not passes(*payload(delete=False))    # copy, not a move
     assert not passes(*payload(missing=fans[-1]))  # one fan left behind
     assert passes(*payload())
+
+
+# ── expect_no_ack_stall FAIL override (plan §6.5.5) ──────────────────
+# Previously this override only existed inline in the live grading loop
+# — the module docstring claimed coverage it did not have (integrity
+# audit). _ack_stall_override is now pure and pinned here.
+
+def test_ack_stall_override_fails_rescued_pass():
+    checks = [("contains", "ok", True)]
+    out_checks, ok = harness._ack_stall_override(checks, True, True, 2)
+    assert ok is False, ("an all-criteria PASS that leaned on the ack-guard "
+                         "rescue must be scored FAIL")
+    assert out_checks[-1] == ("expect_no_ack_stall", "ackReprompts=2", False)
+    assert len(out_checks) == 2
+    assert checks == [("contains", "ok", True)], "input checks not mutated"
+
+
+def test_ack_stall_override_identity_matrix():
+    checks = [("contains", "ok", True)]
+    # No rescue (nothing rescued), no expectation, or already failing:
+    # the override must be a no-op — never fabricate the audit check.
+    assert harness._ack_stall_override(checks, True, True, 0) == (checks, True)
+    assert harness._ack_stall_override(checks, True, False, 2) == (checks, True)
+    assert harness._ack_stall_override(checks, False, True, 1) == (checks, False)

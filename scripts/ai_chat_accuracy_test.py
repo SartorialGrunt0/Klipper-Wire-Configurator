@@ -5015,6 +5015,20 @@ def _narration_tool_mismatch(narration_turns: list) -> bool:
     return False
 
 
+def _ack_stall_override(checks, answer_ok, expect_no_ack_stall, ack_reprompts):
+    """Plan §6.5.5 FAIL override: a case that passed every criterion
+    only because the ack guard rescued a promise-with-no-action is
+    scored FAIL — the rescue cleaned up a lie, and scoring it PASS
+    would hide the weakness. Pure, so the unit suite can pin it without
+    a live run (integrity audit: this override ran inline and was
+    pinned by nothing)."""
+    if answer_ok and expect_no_ack_stall and ack_reprompts:
+        return (list(checks) + [("expect_no_ack_stall",
+                                 f"ackReprompts={ack_reprompts}", False)],
+                False)
+    return checks, answer_ok
+
+
 @dataclass
 class QuestionResult:
     qid: str
@@ -5342,14 +5356,9 @@ def run_one_question(
                                   edit_attempts=result.edit_attempts)
                 result.checks.append((kind, value, ok))
             result.answer_ok = all(ok for _, _, ok in result.checks)
-            if (result.answer_ok and q.expect_no_ack_stall
-                    and result.ack_reprompts):
-                # The case only passed because the ack guard rescued a
-                # promise-with-no-action. The rescue cleaned up a lie;
-                # scoring it PASS would hide the weakness (plan §6.5.5).
-                result.checks.append(
-                    ("expect_no_ack_stall", f"ackReprompts={result.ack_reprompts}", False))
-                result.answer_ok = False
+            result.checks, result.answer_ok = _ack_stall_override(
+                result.checks, result.answer_ok, q.expect_no_ack_stall,
+                result.ack_reprompts)
             if result.answer_ok and result.tool_ok:
                 result.status = "PASS"
             elif result.answer_ok and q.require_tool:
