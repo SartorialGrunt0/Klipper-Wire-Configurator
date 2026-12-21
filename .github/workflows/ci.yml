@@ -32,7 +32,7 @@ jobs:
 
       - name: Run backend test suite
         working-directory: .
-        run: python -m pytest tests/ -v --cov=backend --cov-report=term --cov-fail-under=90
+        run: python -m pytest tests/ -v --cov=backend --cov-report=term --cov-fail-under=91
 
   frontend-tests:
     name: Frontend tests (vitest)
