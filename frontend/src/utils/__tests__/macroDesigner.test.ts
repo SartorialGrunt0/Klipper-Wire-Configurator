@@ -3,13 +3,20 @@ import type { ConfigFile, ConfigParam, ConfigSection } from '@/types/config';
 import type { MacroSourceItem } from '@/types/macroDesigner';
 import {
   areEquivalentMacroItems,
+  buildConfigMacroItemKey,
   createGcodeMacroSection,
+  deriveAvailableBuiltInMacros,
+  deriveCurrentMacroItems,
   findMatchingTargetMacroSection,
+  formatMacroGcodeForEditorView,
+  fuzzyFilterItems,
   isMacroItemUnchangedInSection,
   normalizeMacroGcodeForConfig,
+  normalizeMacroGcodeForEditor,
   normalizePlainText,
   parseMacroGcodeFromEditorView,
   parseMacroVariables,
+  sanitizeMacroName,
   serializeMacroVariables,
 } from '@/utils/macroDesigner';
 
@@ -226,5 +233,176 @@ describe('variables round-trip', () => {
 describe('normalizePlainText', () => {
   it('normalizes line endings and trims', () => {
     expect(normalizePlainText('  hello\r\nworld\r')).toBe('hello\nworld');
+  });
+});
+
+describe('buildConfigMacroItemKey', () => {
+  it('encodes filename, header and line number (0 when omitted)', () => {
+    expect(buildConfigMacroItemKey('printer.cfg', 'gcode_macro TEST', 12))
+      .toBe('config:printer.cfg:gcode_macro TEST:12');
+    expect(buildConfigMacroItemKey('macros.cfg', 'gcode_macro X'))
+      .toBe('config:macros.cfg:gcode_macro X:0');
+  });
+});
+
+describe('sanitizeMacroName', () => {
+  it('trims, collapses whitespace, replaces illegal chars, and defaults when empty', () => {
+    expect(sanitizeMacroName('  My Cool Macro! ')).toBe('My_Cool_Macro_');
+    expect(sanitizeMacroName('A-B_1')).toBe('A-B_1');
+    expect(sanitizeMacroName('   ')).toBe('NEW_MACRO');
+    expect(sanitizeMacroName('!!!')).toBe('___');
+  });
+});
+
+describe('editor-view formatting helpers', () => {
+  it('normalizeMacroGcodeForEditor normalizes CRLF and strips one leading newline', () => {
+    expect(normalizeMacroGcodeForEditor('\r\nG28\r\n')).toBe('G28\n');
+    expect(normalizeMacroGcodeForEditor('G28')).toBe('G28');
+  });
+
+  it('formatMacroGcodeForEditorView prefixes gcode: and trims trailing newlines', () => {
+    expect(formatMacroGcodeForEditorView('\nG28\n\n')).toBe('gcode:\nG28');
+    expect(formatMacroGcodeForEditorView('gcode:\n  G28\n')).toBe('gcode:\n  G28');
+    expect(formatMacroGcodeForEditorView('')).toBe('gcode:\n');
+    expect(formatMacroGcodeForEditorView('\n\n')).toBe('gcode:\n');
+  });
+});
+
+describe('deriveCurrentMacroItems', () => {
+  it('maps gcode_macro sections from every file and skips non-macro/commented sections', () => {
+    const items = deriveCurrentMacroItems({
+      'printer.cfg': {
+        filename: 'printer.cfg',
+        includes: [],
+        header_comments: [],
+        sections: [
+          makeSection({
+            section_name: 'START_PRINT',
+            full_header: 'gcode_macro START_PRINT',
+            line_number: 4,
+            params: [
+              makeParam('description', 'Start'),
+              makeParam('description', 'commented duplicate', { is_commented_out: true }),
+              makeParam('rename_existing', '_START'),
+              makeParam('variable_x', '1'),
+              makeParam('gcode', '\nG28'),
+            ],
+          }),
+          makeSection({ section_name: 'HIDDEN', is_commented_out: true }),
+          makeSection({ section_type: 'printer', section_name: 'printer', full_header: 'printer' }),
+        ],
+      },
+      'macros.cfg': {
+        filename: 'macros.cfg',
+        includes: [],
+        header_comments: [],
+        sections: [
+          makeSection({
+            section_name: '',
+            full_header: 'gcode_macro FALLBACK_NAME',
+            line_number: 9,
+            params: [makeParam('gcode', '\r\nG1 X1\r\n')],
+          }),
+        ],
+      },
+    });
+
+    expect(items).toEqual([
+      {
+        key: 'config:printer.cfg:gcode_macro START_PRINT:4',
+        source: 'config',
+        title: 'START_PRINT',
+        renameExisting: '_START',
+        description: 'Start',
+        variables: 'variable_x: 1',
+        gcode: 'G28',
+        sourceFile: 'printer.cfg',
+        sourceHeader: 'gcode_macro START_PRINT',
+        sourceLine: 4,
+      },
+      {
+        key: 'config:macros.cfg:gcode_macro FALLBACK_NAME:9',
+        source: 'config',
+        title: 'FALLBACK_NAME',
+        renameExisting: '',
+        description: '',
+        variables: '',
+        gcode: 'G1 X1\n',
+        sourceFile: 'macros.cfg',
+        sourceHeader: 'gcode_macro FALLBACK_NAME',
+        sourceLine: 9,
+      },
+    ]);
+  });
+});
+
+describe('deriveAvailableBuiltInMacros', () => {
+  function fileWith(...sectionTypes: string[]): Record<string, ConfigFile> {
+    return {
+      'printer.cfg': {
+        filename: 'printer.cfg',
+        includes: [],
+        header_comments: [],
+        sections: sectionTypes.map((type) => makeSection({ section_type: type, section_name: type, full_header: type })),
+      },
+    };
+  }
+
+  it('includes built-ins whose required sections exist (probe family matches any probe type)', () => {
+    const items = deriveAvailableBuiltInMacros(fileWith('quad_gantry_level', 'bed_mesh', 'z_tilt', 'bltouch'));
+    expect(items.map((item) => item.key)).toEqual([
+      'builtin:quad_gantry_level',
+      'builtin:bed_mesh',
+      'builtin:z_tilt',
+      'builtin:probe',
+      'builtin:probe_accuracy',
+      'builtin:probe_calibrate',
+    ]);
+    expect(items[1]).toEqual({
+      key: 'builtin:bed_mesh',
+      source: 'builtin',
+      title: 'Bed Mesh',
+      renameExisting: '',
+      description: 'Probe the bed mesh using the saved bed_mesh section.',
+      variables: '',
+      gcode: 'BED_MESH_CALIBRATE',
+      readOnly: true,
+    });
+  });
+
+  it('returns nothing when required sections are absent', () => {
+    expect(deriveAvailableBuiltInMacros(fileWith('printer', 'stepper_x'))).toEqual([]);
+    expect(deriveAvailableBuiltInMacros({})).toEqual([]);
+  });
+});
+
+describe('fuzzyFilterItems', () => {
+  const items = [
+    { title: 'PAID' },
+    { title: 'PAID_OFF' },
+    { title: 'OTHER', description: 'calls paid' },
+    { title: 'UNRELATED' },
+  ];
+
+  it('returns the original array for empty or whitespace queries', () => {
+    expect(fuzzyFilterItems(items, '')).toBe(items);
+    expect(fuzzyFilterItems(items, '   ')).toBe(items);
+  });
+
+  it('ranks exact title > title substring > description match', () => {
+    expect(fuzzyFilterItems(items, 'paid').map((item) => item.title))
+      .toEqual(['PAID', 'PAID_OFF', 'OTHER']);
+  });
+
+  it('drops non-matching items', () => {
+    expect(fuzzyFilterItems(items, 'zzz')).toEqual([]);
+  });
+
+  it('matches multi-word queries on all parts', () => {
+    const list = [{ title: 'Bed Mesh', gcode: 'BED_MESH_CALIBRATE', description: '' }];
+    expect(fuzzyFilterItems(list, 'bed mesh')).toEqual(list);
+    // Scoring is additive: a query with any matching part still surfaces the item.
+    expect(fuzzyFilterItems(list, 'bed missing')).toEqual(list);
+    expect(fuzzyFilterItems(list, 'zzz missing')).toEqual([]);
   });
 });
