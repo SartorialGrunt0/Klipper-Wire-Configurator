@@ -463,6 +463,50 @@ def test_save_and_list_and_load_project(monkeypatch, tmp_path):
     assert body['layout']['nodes'][0]['id'] == 'n1'
 
 
+def _project_save_payload(filename):
+    return {
+        'name': 'p',
+        'config_files': [_config_update(filename=filename)],
+        'graph_layout': {'nodes': [], 'edges': []},
+    }
+
+
+def test_project_save_rejects_escaping_filenames(monkeypatch, tmp_path):
+    # (project_dir / filename).write_text used to join '..' segments and
+    # absolute paths straight OUT of the projects sandbox — an
+    # arbitrary-path write reachable from any LAN peer or drive-by page
+    # (CORS *, host guard admits direct LAN-IP POSTs). Rejection lives at
+    # the model edge (ConfigUpdate.filename), so the whole body 422s
+    # before the route runs: the projects dir stays completely empty.
+    monkeypatch.setattr(routes, 'PROJECTS_DIR', tmp_path)
+    for bad in ('../escaped.cfg',
+                str(tmp_path / 'abs.cfg'),      # absolute join replaces base
+                'sub/../../escaped2.cfg',
+                'a\x00b.cfg',                   # was a 500 via write_text
+                ''):
+        resp = client.post('/api/projects/save',
+                           json=_project_save_payload(bad))
+        assert resp.status_code == 422, bad
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_project_save_allows_plain_and_nested_filenames(monkeypatch, tmp_path):
+    # Containment, not basename-maximalism: real Klipper installs include
+    # '[include calibrations/shell.cfg]', so inner separators are legal as
+    # long as the join cannot leave project_dir.
+    monkeypatch.setattr(routes, 'PROJECTS_DIR', tmp_path)
+    payload = {
+        'name': 'p',
+        'config_files': [_config_update(filename='printer.cfg'),
+                         _config_update(filename='calib/shell.cfg')],
+        'graph_layout': {'nodes': [], 'edges': []},
+    }
+    resp = client.post('/api/projects/save', json=payload)
+    assert resp.status_code == 200
+    assert (tmp_path / 'p' / 'printer.cfg').is_file()
+    assert (tmp_path / 'p' / 'calib' / 'shell.cfg').is_file()
+
+
 def test_save_project_invalid_name(monkeypatch, tmp_path):
     monkeypatch.setattr(routes, 'PROJECTS_DIR', tmp_path)
 

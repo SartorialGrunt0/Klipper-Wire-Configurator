@@ -600,11 +600,14 @@ async def save_project(data: ProjectSave):
     project_dir = PROJECTS_DIR / safe_name
     project_dir.mkdir(parents=True, exist_ok=True)
 
-    # Save config files
+    # Save config files (filename containment enforced at the model
+    # edge — ConfigUpdate._filename_stays_contained)
     for cfg in data.config_files:
         config = _config_update_to_config_file(cfg)
         text = write_config(config)
-        (project_dir / cfg.filename).write_text(text, encoding="utf-8")
+        target = project_dir / cfg.filename
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
 
     # Save graph layout
     layout_data = data.graph_layout.model_dump()
