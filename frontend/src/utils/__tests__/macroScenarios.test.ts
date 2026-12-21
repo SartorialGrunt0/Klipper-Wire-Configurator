@@ -613,12 +613,17 @@ describe('inline template segments on mixed lines (2026-08-12 fix)', () => {
       makeMacro('M117 {params.TEMP}', 'MY_HEATER', 'my_heater'),
     ];
 
-    const { plan, stepWarnings } = runSimulation(macros[0], macros, profile, { TEMP: '80' }, 'TEMP=80');
+    const { plan, stepWarnings, trace } = runSimulation(macros[0], macros, profile, { TEMP: '80' }, 'TEMP=80');
 
     expect(plan.warnings).toEqual([]);
     // Bare call: params are NOT inherited — TEMP stays unresolved, but the
     // sim must not crash or emit an unsupported-command warning.
     expect(stepWarnings.some((w) => w.includes('Unsupported command'))).toBe(false);
+    // Positive pin (S-01): the negatives above pass on a zero-step run.
+    // The nested call DID execute — exactly one Display event — and it
+    // carried the UNSUBSTITUTED placeholder, the observable form of
+    // "root params are not inherited".
+    expect(trace).toEqual(['Display: {params.TEMP}']);
   });
 
   it('honors a configured [extruder] min_extrude_temp above the default', () => {

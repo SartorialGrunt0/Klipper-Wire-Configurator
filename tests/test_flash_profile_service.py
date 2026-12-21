@@ -107,3 +107,53 @@ def test_delete_flash_profile_removes_profile(monkeypatch, tmp_path):
 
     assert deleted is True
     assert native_services.list_flash_profiles('klipper') == []
+
+
+def test_list_flash_profiles_orders_newest_first(monkeypatch, tmp_path):
+    """List order is a UI contract: recently-edited on top, name-order
+    tiebreak — glob order alone must never decide (integrity audit:
+    this ordering was entirely unpinned). Five staggered profiles make
+    accidental glob-order masking ~1/120; the assertion itself is
+    fs-independent because the sort is total."""
+    import os
+    monkeypatch.setattr(native_services, '_LAYOUT_DIR', tmp_path)
+    # Creation order deliberately differs from expected output order.
+    for name in ('Zebra', 'Mike', 'Alpha', 'Charlie', 'Baker'):
+        native_services.save_flash_profile('klipper', name, {
+            'checkout_path': '/home/pi/klipper',
+            'flash_device': '',
+            'flash_method': 'make_flash',
+            'assignments': [],
+        })
+    profiles_dir = tmp_path / 'flash_profiles' / 'klipper'
+    base = 1_767_225_600  # 2026-01-01
+    for name, day in (('Mike', 4), ('Baker', 3), ('Charlie', 2),
+                      ('Alpha', 1), ('Zebra', 0)):
+        stamp = base + day * 86_400
+        os.utime(profiles_dir / f'{name}.json', (stamp, stamp))
+    assert [p['name'] for p in native_services.list_flash_profiles('klipper')] \
+        == ['Mike', 'Baker', 'Charlie', 'Alpha', 'Zebra']
+    # Equal mtime -> deterministic name tiebreak, not glob roulette.
+    stamp = base + 10 * 86_400   # newest, tied
+    for name in ('Mike', 'Baker', 'Charlie'):
+        os.utime(profiles_dir / f'{name}.json', (stamp, stamp))
+    assert [p['name'] for p in native_services.list_flash_profiles('klipper')] \
+        == ['Baker', 'Charlie', 'Mike', 'Alpha', 'Zebra']
+
+
+def test_list_flash_profiles_skips_corrupt_file(monkeypatch, tmp_path):
+    """One hand-edited/truncated JSON file must not 500 the profile
+    list for the whole target (skip semantics at the load boundary —
+    the exception tuple at list() must keep matching load()'s raises)."""
+    monkeypatch.setattr(native_services, '_LAYOUT_DIR', tmp_path)
+    native_services.save_flash_profile('klipper', 'Good', {
+        'checkout_path': '/home/pi/klipper',
+        'flash_device': '',
+        'flash_method': 'make_flash',
+        'assignments': [],
+    })
+    (tmp_path / 'flash_profiles' / 'klipper' / 'broken.json').write_text(
+        '{ "name": "Broken", ', encoding='utf-8')   # truncated write
+
+    listed = native_services.list_flash_profiles('klipper')
+    assert [p['name'] for p in listed] == ['Good']

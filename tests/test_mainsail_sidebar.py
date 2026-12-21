@@ -204,6 +204,12 @@ def test_startup_hook_runs_heal(fake_home, monkeypatch):
     # restarts the service). End-to-end through the real ASGI lifespan.
     (fake_home / "mainsail").mkdir()
     monkeypatch.setenv("KWC_PORT", "8099")
+    # This test IS the functional pin for the lifespan heal — undo the
+    # suite-wide conftest no-op (fake_home + KWC_PORT above keep it
+    # hermetic) so the real startup hook runs.
+    import main as backend_main
+    from services.mainsail_sidebar import self_heal_sidebar
+    monkeypatch.setattr(backend_main, 'self_heal_sidebar', self_heal_sidebar)
     from fastapi.testclient import TestClient
     from main import app
 

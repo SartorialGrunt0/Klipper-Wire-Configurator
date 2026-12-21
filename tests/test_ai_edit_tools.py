@@ -1246,10 +1246,13 @@ def test_locked_gate_kicks_back_before_load(edit_flag, monkeypatch):
     first_result = json.dumps(scripted.payloads[1])
     assert 'not available yet' in first_result
     assert "load_skill(name='config-editing')" in first_result
-    # After the load_skill tool result lands, the write tools are
-    # re-advertised on the native surface (same-turn unlock).
-    third = scripted.payloads[2]
-    assert 'config-editing loaded' in json.dumps(third) or 'Skill' in json.dumps(third)
+    # After the load_skill tool result lands, the unlock is proven by
+    # EXECUTION, below (editAttempts == 1 + the staged summary) — on this
+    # text-protocol surface the payload dump cannot discriminate the
+    # unlock (round-2 review: 'config_edit' appears in message history
+    # regardless). The advertisement side is pinned on the native
+    # surface by test_history_load_unlocks_without_fresh_call and
+    # test_t48b_load_skill_edit_arm_flip.
     # And the edit finally executes: staged, one counted attempt.
     assert body['editAttempts'] == 1
     assert body['pendingEdits'][0]['summary'].startswith('set [printer] max_accel')
@@ -1285,7 +1288,8 @@ def test_history_load_unlocks_without_fresh_call(edit_flag, monkeypatch):
 
 def test_prose_edit_response_gets_nudged_into_tool_call(monkeypatch):
     """Edit request answered with a ```cfg block and no tool call: the
-    loop must nudge (max 2) and then execute the tool the model emits."""
+    loop must nudge (max 3 — the `edit_nudges < 3` gate in ai_routes) and
+    then execute the tool the model emits."""
     scripted = [
         # 1st: prose draft, zero tool calls (the old silent path)
         '```cfg\n# file: printer.cfg\n[printer]\n-max_accel: 9000\n+max_accel: 12000\n```\n'

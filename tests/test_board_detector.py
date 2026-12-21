@@ -181,7 +181,15 @@ def test_detect_never_conflates_near_twin_boards():
     # naming it, or an explicit candidates line.
     adopt = [m for m in info['matches'] if m.startswith('Reference layout: ')]
     cands = [m for m in info['matches'] if m.startswith('Reference layout candidates')]
-    assert adopt or cands
+    # Hardened (integrity audit): the old `assert adopt or cands` was
+    # tautological — a clear-winner adoption and a candidate listing
+    # are opposite outcomes. The tie law is EXPLICIT candidates only.
+    assert not adopt, (
+        'near-twin boards were silently adopted — the tie window must '
+        'surface candidates, never name a single model'
+    )
+    assert cands, 'the tie window must surface an explicit candidates line'
+    assert info['board_name'] == 'Unknown'
 
 
 def test_detect_weak_overlap_lists_candidates_without_naming():
