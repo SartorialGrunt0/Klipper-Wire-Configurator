@@ -505,7 +505,14 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
   };
 
   const handleApply = useCallback(async () => {
-    const files = Array.from(selectedFiles);
+    // Save payload = what the menu SHOWS as selected: noteworthy files
+    // (new, deleted, changed, or findings-carrying). Hidden files are
+    // unchanged-and-clean by definition — re-writing them was pure
+    // no-op churn (mtime bumps, re-serialization of bytes the user
+    // never touched, silent clobber of external edits, and the
+    // installer-symlink files that whole-project saves should not
+    // touch at all).
+    const files = Array.from(selectedFiles).filter(isNoteworthy);
     if (files.length === 0) {
       setStatus('error');
       setMessage('No files selected.');
@@ -578,7 +585,7 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       setStatus('error');
       setMessage(err instanceof Error ? err.message : 'Save failed');
     }
-  }, [selectedFiles, configFiles, configPath, currentTexts]);
+  }, [selectedFiles, configFiles, configPath, currentTexts, isNoteworthy]);
 
   const pollKlipperStatusAfterRestart = useCallback(async () => {
     const maxAttempts = 24;
