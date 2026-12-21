@@ -158,3 +158,29 @@ describe('review frames', () => {
     expect(state().reviewFrames['b.cfg']).toBe('B');
   });
 });
+
+describe('changeSetStore epoch guard', () => {
+  // Integrity audit: `epoch` existed with a documented stale-poll law
+  // ("a run captures it at submit and checks epoch > runEpoch before any
+  // write") and NO test touched it. clear() is the only bump site — if it
+  // ever resets to 0 instead of bumping, every abandoned run's late poll
+  // silently re-qualifies and resurrects a dismissed change set.
+  it('clear() bumps epoch monotonically (never resets it)', () => {
+    const e0 = useChangeSetStore.getState().epoch;
+    useChangeSetStore.getState().clear();
+    const e1 = useChangeSetStore.getState().epoch;
+    expect(e1).toBe(e0 + 1);
+    useChangeSetStore.getState().clear();
+    expect(useChangeSetStore.getState().epoch).toBe(e1 + 1);
+  });
+
+  it('post-clear state carries the bumped epoch (EMPTY spread must not reset it)', () => {
+    useChangeSetStore.getState().clear();
+    const epoch = useChangeSetStore.getState().epoch;
+    expect(epoch).toBeGreaterThan(0);
+    // A store cleared again still outranks any pre-clear run's capture.
+    useChangeSetStore.getState().clear();
+    expect(useChangeSetStore.getState().epoch).toBeGreaterThan(epoch);
+    expect(useChangeSetStore.getState().segments).toHaveLength(0);
+  });
+});

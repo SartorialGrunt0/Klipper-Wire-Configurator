@@ -1523,3 +1523,75 @@ describe('graphStore structure actions', () => {
   });
 });
 
+
+  // Sync step 5 (integrity audit: zero coverage): user-drawn comm edges
+  // carry derived data — isNotIncluded and commType — that must be
+  // RECOMPUTED on every sync, never frozen at draw time.
+  it('sync recomputes isNotIncluded on communication edges (step 5)', () => {
+    const cfg = (filename: string, includes: string[], mcus: Record<string, Array<[string, string]>>) => ({
+      filename,
+      sections: [
+        ...includes.map((inc, i) => ({ section_type: 'include', section_name: inc, full_header: `include ${inc}`, line_number: i, params: [], header_comments: [], trailing_comments: [], is_commented_out: false })),
+        ...Object.entries(mcus).map(([name, params], i) => ({
+          section_type: 'mcu', section_name: name,
+          full_header: name === 'mainboard' ? 'mcu mainboard' : name === 'host_mcu' ? 'mcu host_mcu' : `mcu ${name}`,
+          line_number: 100 + i,
+          params: params.map(([k, v]) => ({ key: k, value: v, is_commented_out: false, comment: '', separator: ':' })),
+          header_comments: [], trailing_comments: [], is_commented_out: false,
+        })),
+      ],
+      includes, header_comments: [], raw_text: '',
+    });
+    useConfigStore.getState().setConfigFile('printer.cfg', cfg('printer.cfg', [], { mainboard: [], host_mcu: [] }));
+    useConfigStore.getState().setConfigFile('toolhead_board.cfg', cfg('toolhead_board.cfg', [], { ebbtool: [['canbus_uuid', 'aabbccddeeff']] }));
+    const commEdge = {
+      id: 'comm1',
+      source: 'sbc',
+      target: 'mainboard',
+      data: { edgeType: 'communication', commType: 'usb', isNotIncluded: true },
+      type: 'communication',
+    } as AppEdge;
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('sbc', { hardwareType: 'sbc', configFile: 'printer.cfg', mcuName: 'host_mcu', isPrimary: false }),
+        makeHwNode('mainboard', { hardwareType: 'mainboard', configFile: 'printer.cfg', mcuName: 'mainboard', isPrimary: true }),
+      ],
+      edges: [commEdge],
+    });
+
+    // Stale isNotIncluded=true on an edge whose non-SBC side lives IN
+    // printer.cfg: sync must clear it. A frozen-at-draw-time regression
+    // (or a deleted step 5) leaves the stale true.
+    useGraphStore.getState().syncGraphWithConfig('printer.cfg');
+    expect((useGraphStore.getState().edges.find((e) => e.id === 'comm1')!.data as Record<string, unknown>).isNotIncluded).toBe(false);
+  });
+
+  it('sync refreshes commType when the MCU section declares a different bus (step 5)', () => {
+    const cfg = (filename: string, includes: string[], mcus: Record<string, Array<[string, string]>>) => ({
+      filename,
+      sections: [
+        ...includes.map((inc, i) => ({ section_type: 'include', section_name: inc, full_header: `include ${inc}`, line_number: i, params: [], header_comments: [], trailing_comments: [], is_commented_out: false })),
+        ...Object.entries(mcus).map(([name, params], i) => ({
+          section_type: 'mcu', section_name: name, full_header: `mcu ${name}`,
+          line_number: 100 + i,
+          params: params.map(([k, v]) => ({ key: k, value: v, is_commented_out: false, comment: '', separator: ':' })),
+          header_comments: [], trailing_comments: [], is_commented_out: false,
+        })),
+      ],
+      includes, header_comments: [], raw_text: '',
+    });
+    useConfigStore.getState().setConfigFile('printer.cfg', cfg('printer.cfg', [], { host_mcu: [] }));
+    useConfigStore.getState().setConfigFile('toolhead_board.cfg', cfg('toolhead_board.cfg', [], { ebbtool: [['canbus_uuid', 'aabbccddeeff']] }));
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('sbc', { hardwareType: 'sbc', configFile: 'printer.cfg', mcuName: 'host_mcu', isPrimary: false }),
+        makeHwNode('toolhead', { hardwareType: 'toolhead', configFile: 'toolhead_board.cfg', mcuName: 'ebbtool', isPrimary: false }),
+      ],
+      edges: [makeEdge('comm1', 'sbc', 'toolhead')],   // drawn as usb
+    });
+
+    // The toolhead's MCU now says canbus_uuid: syncing ITS file must
+    // refresh the drawn edge's commType usb -> canbus.
+    useGraphStore.getState().syncGraphWithConfig('toolhead_board.cfg');
+    expect((useGraphStore.getState().edges.find((e) => e.id === 'comm1')!.data as Record<string, unknown>).commType).toBe('canbus');
+  });

@@ -536,3 +536,23 @@ describe('resetWizard(true) — a reopen keeps detection facts (C-seeded open)',
     expect(s.panels.klipper.devicesScanSettled).toBe(false);
   });
 });
+
+  // Integrity audit: maxVisited had zero assertions despite the wizard
+  // UI gating "seen" affordances on it — a flip of Math.max to
+  // assignment (losing the deepest-step memory on going back) changed
+  // nothing.
+  it('maxVisited tracks the deepest step reached, not the current one', () => {
+    useWizardStore.getState().setStep(3);
+    useWizardStore.getState().setStep(0);
+    expect(useWizardStore.getState().stepIndex).toBe(0);
+    expect(useWizardStore.getState().maxVisited).toBe(3);
+    useWizardStore.getState().setStep(2);
+    expect(useWizardStore.getState().maxVisited).toBe(3);
+  });
+
+  it('maxVisited resets with the wizard, not with navigation', () => {
+    useWizardStore.getState().setStep(4);
+    expect(useWizardStore.getState().maxVisited).toBe(4);
+    useWizardStore.getState().resetWizard();
+    expect(useWizardStore.getState().maxVisited).toBe(0);
+  });
