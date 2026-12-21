@@ -656,3 +656,510 @@ def test_device_alias_routes_are_deleted():
     # (the old GET would have answered {'aliases': ...}).
     paths = {getattr(route, 'path', '') for route in app.routes}
     assert not [path for path in paths if 'device-aliases' in path]
+
+# ── Task 4.9: native route coverage (devices, apply, klipper, flash) ──
+
+
+def test_devices_canbus_and_masked_settings_routes(monkeypatch):
+    monkeypatch.setattr(native_routes, 'get_all_devices', lambda: {
+        'usb_serial': [], 'can': [{'name': 'can0'}], 'uart': [],
+    })
+    assert client.get('/api/native/devices').json()['can'] == [{'name': 'can0'}]
+
+    seen = {}
+    def fake_query(interface):
+        seen['iface'] = interface
+        return {'uuids': ['abc'], 'applications': {'abc': None}, 'interface': interface, 'error': None}
+    monkeypatch.setattr(native_routes, 'query_canbus_uuids', fake_query)
+    resp = client.get('/api/native/canbus-uuids', params={'interface': 'can1'})
+    assert resp.status_code == 200
+    assert seen['iface'] == 'can1'
+    assert resp.json()['uuids'] == ['abc']
+
+    monkeypatch.setattr(native_routes, 'load_settings', lambda: {
+        'config_path': '/home/u/printer_data/config', 'moonraker_api_key': 'secret-token',
+    })
+    masked = client.get('/api/native/settings').json()
+    assert masked['config_path'] == '/home/u/printer_data/config'
+    assert masked['moonraker_key_set'] is True
+    assert 'moonraker_api_key' not in masked
+
+    monkeypatch.setattr(native_routes, 'load_settings', lambda: {})
+    empty = client.get('/api/native/settings').json()
+    assert empty['moonraker_key_set'] is False
+
+
+def test_read_config_files_validates_and_lists_project_contents(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from parser.config_parser import parse_config
+
+    monkeypatch.setattr(native_routes, 'load_settings', lambda: {'config_path': str(tmp_path)})
+    missing_names = client.post('/api/native/config-files/read', json={
+        'config_path': str(tmp_path), 'filenames': [],
+    })
+    assert missing_names.status_code == 400
+    assert missing_names.json()['detail'] == 'No filenames provided'
+
+    monkeypatch.setattr(
+        native_routes, 'load_native_project',
+        lambda base, names: (_ for _ in ()).throw(ValueError('bad project name')),
+    )
+    bad = client.post('/api/native/config-files/read', json={
+        'config_path': str(tmp_path), 'filenames': ['printer.cfg'],
+    })
+    assert bad.status_code == 400
+    assert 'bad project name' in bad.json()['detail']
+
+    main_cfg = parse_config(
+        '[mcu]\n'
+        'serial: /dev/ttyUSB0\n'
+        '#serial: /dev/old\n'
+        'canbus_uuid: f3cc6f667348\n'
+        '[include extras/extra.cfg]\n'
+        '[include missing.cfg]\n',
+        'main.cfg',
+    )
+    extra_cfg = parse_config('[printer]\nkinematics: cartesian\n', 'extra.cfg')
+    monkeypatch.setattr(
+        native_routes, 'load_native_project',
+        lambda base, names: (
+            {'main.cfg': main_cfg, 'extra.cfg': extra_cfg},
+            {'main.cfg': 'main raw', 'extra.cfg': 'extra raw'},
+            [],
+        ),
+    )
+    monkeypatch.setattr(native_routes, 'detect_board_from_config', lambda cfg: {'board': 'generic'})
+    monkeypatch.setattr(
+        native_routes, 'validate_project_configs',
+        lambda configs: {fn: SimpleNamespace(human_to_dict=lambda: {'errors': []}) for fn in configs},
+    )
+
+    # No config_path supplied -> falls back to the stored root.
+    resp = client.post('/api/native/config-files/read', json={'filenames': ['main.cfg', 'extra.cfg']})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body['files']['main.cfg']['raw_text'] == 'main raw'
+    assert body['files']['main.cfg']['board_info'] == {'board': 'generic'}
+    project = body['project']
+    assert project['main_file'] == 'main.cfg'
+    assert project['file_count'] == 2
+    assert project['mcus'] == [{
+        'name': '', 'file': 'main.cfg',
+        'params': {'serial': '/dev/ttyUSB0', 'canbus_uuid': 'f3cc6f667348'},
+    }]
+    assert project['includes'] == [
+        {'path': 'extras/extra.cfg', 'resolved': True, 'filename': 'extra.cfg'},
+        {'path': 'missing.cfg', 'resolved': False, 'filename': None},
+    ]
+
+
+def test_apply_config_path_validation_and_write_delete_results(monkeypatch, tmp_path):
+    monkeypatch.setattr(native_routes, 'load_settings', lambda: {'config_path': str(tmp_path)})
+
+    missing_dir = client.post('/api/native/apply', json={
+        'config_path': str(tmp_path / 'nope'), 'files': {},
+    })
+    assert missing_dir.status_code == 400
+    assert 'Config directory does not exist' in missing_dir.json()['detail']
+
+    traversal = client.post('/api/native/apply', json={'files': {'../escape.cfg': 'x'}})
+    assert traversal.status_code == 400
+    assert traversal.json()['detail'] == 'Invalid filename: ../escape.cfg'
+
+    abs_delete = client.post('/api/native/apply', json={'files': {}, 'deleted': ['/etc/passwd']})
+    assert abs_delete.status_code == 400
+    assert abs_delete.json()['detail'] == 'Invalid filename: /etc/passwd'
+
+    nul = client.post('/api/native/apply', json={'files': {'bad\x00name': 'x'}})
+    assert nul.status_code == 400
+    assert nul.json()['detail'] == 'Invalid filename: bad\x00name'
+
+    # Successful write + delete, plus a nonexistent delete that is ignored.
+    (tmp_path / 'obsolete.cfg').write_text('[old]\n', encoding='utf-8')
+    ok = client.post('/api/native/apply', json={
+        'files': {'printer.cfg': '[main]\nx: 1\n'},
+        'deleted': ['obsolete.cfg', 'never-there.cfg'],
+    })
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body['files'] == ['printer.cfg']
+    assert body['removed'] == ['obsolete.cfg']
+    assert body['skipped'] == []
+    assert (tmp_path / 'printer.cfg').read_text(encoding='utf-8') == '[main]\nx: 1\n'
+    assert not (tmp_path / 'obsolete.cfg').exists()
+
+
+def test_apply_config_error_and_skip_paths(monkeypatch, tmp_path):
+    monkeypatch.setattr(native_routes, 'load_settings', lambda: {'config_path': str(tmp_path)})
+
+    # All writes and deletes fail -> 500 with combined errors.
+    (tmp_path / 'gone.cfg').write_text('x', encoding='utf-8')
+    (tmp_path / 'gone2.cfg').write_text('x', encoding='utf-8')
+
+    def failing_write(path, content):
+        if path.endswith('a.cfg'):
+            raise PermissionError('denied')
+        raise OSError('disk full')
+
+    monkeypatch.setattr(native_routes, 'write_config_file', failing_write)
+    real_unlink = Path.unlink
+
+    def failing_unlink(self, *a, **k):
+        if self.name == 'gone.cfg':
+            raise PermissionError('denied')
+        if self.name == 'gone2.cfg':
+            raise OSError('busy')
+        return real_unlink(self, *a, **k)
+
+    monkeypatch.setattr(Path, 'unlink', failing_unlink)
+    resp = client.post('/api/native/apply', json={
+        'files': {'a.cfg': 'x', 'b.cfg': 'y'},
+        'deleted': ['gone.cfg', 'gone2.cfg'],
+    })
+    assert resp.status_code == 500
+    detail = resp.json()['detail']
+    assert 'Permission denied: a.cfg' in detail
+    assert 'b.cfg: disk full' in detail
+    assert 'Permission denied: gone.cfg' in detail
+    assert 'gone2.cfg: busy' in detail
+
+    # One write succeeds while a delete fails -> warnings returned, not 500.
+    (tmp_path / 'bad-del.cfg').write_text('x', encoding='utf-8')
+
+    def partial_unlink(self, *a, **k):
+        if self.name == 'bad-del.cfg':
+            raise OSError('cannot remove')
+        return real_unlink(self, *a, **k)
+
+    monkeypatch.setattr(Path, 'unlink', partial_unlink)
+    monkeypatch.setattr(native_routes, 'write_config_file', lambda p, c: None)
+    resp = client.post('/api/native/apply', json={
+        'files': {'ok.cfg': 'ok'}, 'deleted': ['bad-del.cfg'],
+    })
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body['files'] == ['ok.cfg']
+    assert body['warnings'] == ['bad-del.cfg: cannot remove']
+
+
+def test_apply_config_symlink_escape_skip_and_reject(monkeypatch, tmp_path):
+    config_dir = tmp_path / 'config'
+    config_dir.mkdir()
+    outside = tmp_path / 'outside.cfg'
+    outside.write_text('[outside]\nx: 1\n', encoding='utf-8')
+    link = config_dir / 'linked.cfg'
+    link.symlink_to(outside)
+    monkeypatch.setattr(native_routes, 'load_settings', lambda: {'config_path': str(config_dir)})
+
+    # Identical bytes to the outside target -> skipped no-op.
+    resp = client.post('/api/native/apply', json={
+        'files': {'linked.cfg': '[outside]\nx: 1\n'},
+    })
+    assert resp.status_code == 200
+    assert resp.json()['files'] == []
+    assert resp.json()['skipped'] == ['linked.cfg']
+    assert outside.read_text(encoding='utf-8') == '[outside]\nx: 1\n'
+
+    # Different bytes -> refused as an escape, nothing written.
+    rejected = client.post('/api/native/apply', json={
+        'files': {'linked.cfg': '[outside]\nx: 2\n'},
+    })
+    assert rejected.status_code == 400
+    assert "resolves outside the config directory" in rejected.json()['detail']
+    assert outside.read_text(encoding='utf-8') == '[outside]\nx: 1\n'
+
+    # Dangling symlink counts as a mutation (unreadable target).
+    dangling = config_dir / 'dangling.cfg'
+    dangling.symlink_to(tmp_path / 'missing-target.cfg')
+    dang = client.post('/api/native/apply', json={'files': {'dangling.cfg': 'x'}})
+    assert dang.status_code == 400
+
+
+def test_klipper_control_routes_success_and_error_mapping(monkeypatch):
+    monkeypatch.setattr(native_routes, 'firmware_restart_klipper', lambda: {
+        'status': 'ok', 'method': 'gcode/firmware_restart', 'socket_path': '/tmp/klippy_uds',
+    })
+    ok = client.post('/api/native/klipper/firmware-restart')
+    assert ok.status_code == 200
+    assert ok.json()['status'] == 'ok'
+
+    monkeypatch.setattr(
+        native_routes, 'firmware_restart_klipper',
+        lambda: (_ for _ in ()).throw(FileNotFoundError('no socket')),
+    )
+    assert client.post('/api/native/klipper/firmware-restart').status_code == 503
+
+    monkeypatch.setattr(
+        native_routes, 'firmware_restart_klipper',
+        lambda: (_ for _ in ()).throw(RuntimeError('api error')),
+    )
+    assert client.post('/api/native/klipper/firmware-restart').status_code == 500
+
+    monkeypatch.setattr(native_routes, 'query_klipper_status', lambda: {'status': 'ok', 'state': 'ready'})
+    status_ok = client.get('/api/native/klipper/status')
+    assert status_ok.status_code == 200
+    assert status_ok.json()['state'] == 'ready'
+
+    monkeypatch.setattr(
+        native_routes, 'query_klipper_status',
+        lambda: (_ for _ in ()).throw(FileNotFoundError('no socket')),
+    )
+    assert client.get('/api/native/klipper/status').status_code == 503
+
+    monkeypatch.setattr(
+        native_routes, 'query_klipper_status',
+        lambda: (_ for _ in ()).throw(RuntimeError('broken')),
+    )
+    assert client.get('/api/native/klipper/status').status_code == 500
+
+    seen = {}
+    def fake_excerpt(section_name=None, error_text=None, context_lines=40):
+        seen.update(section_name=section_name, error_text=error_text, context_lines=context_lines)
+        return {'status': 'ok', 'log_path': None, 'excerpt': 'boom', 'matched_on': 'boom'}
+    monkeypatch.setattr(native_routes, 'get_klippy_log_excerpt', fake_excerpt)
+    excerpt = client.post('/api/native/klipper/log-excerpt', json={
+        'section_name': 'stepper_x', 'error_text': 'boom', 'context_lines': 10,
+    })
+    assert excerpt.status_code == 200
+    assert seen == {'section_name': 'stepper_x', 'error_text': 'boom', 'context_lines': 10}
+
+    monkeypatch.setattr(
+        native_routes, 'get_klippy_log_excerpt',
+        lambda **kw: (_ for _ in ()).throw(RuntimeError('log exploded')),
+    )
+    assert client.post('/api/native/klipper/log-excerpt', json={}).status_code == 500
+
+
+def test_flash_checkout_scan_config_and_job_routes(monkeypatch, tmp_path):
+    seen = {}
+    def fake_set_checkout(target, path):
+        seen['checkout'] = (target, path)
+        return {'ok': True, 'checkout_path': path}
+    monkeypatch.setattr(native_routes, 'set_flash_target_checkout_path', fake_set_checkout)
+    resp = client.put('/api/native/flash/klipper/checkout-path', json={'checkout_path': str(tmp_path)})
+    assert resp.status_code == 200
+    assert seen['checkout'] == ('klipper', str(tmp_path))
+
+    monkeypatch.setattr(
+        native_routes, 'scan_flash_target_devices',
+        lambda target, checkout, force: seen.update(scan=(target, checkout, force)) or {'devices': []},
+    )
+    scan = client.get('/api/native/flash/klipper/scan-devices', params={'force_refresh': 'true'})
+    assert scan.status_code == 200
+    assert seen['scan'] == ('klipper', None, True)
+
+    monkeypatch.setattr(
+        native_routes, 'save_flash_target_config',
+        lambda target, assignments, checkout, help_limit=0: seen.update(
+            save=(target, assignments, checkout, help_limit)) or {'saved': True},
+    )
+    saved = client.put('/api/native/flash/klipper/config', json={
+        'checkout_path': '/checkout',
+        'assignments': [{'symbol': 'A', 'value': 'y'}],
+        'help_limit': 500,
+    })
+    assert saved.status_code == 200
+    assert seen['save'] == ('klipper', [('A', 'y')], '/checkout', 500)
+
+    # Build immediate result
+    monkeypatch.setattr(native_routes, 'plan_build_flash_job', lambda target, checkout: {
+        'immediate': True, 'result': {'success': False, 'error': 'no checkout'},
+    })
+    build_imm = client.post('/api/native/flash/klipper/build', json={})
+    assert build_imm.status_code == 200
+    assert build_imm.json()['error'] == 'no checkout'
+
+    # Build runner conflict
+    monkeypatch.setattr(native_routes, 'plan_build_flash_job', lambda target, checkout: {
+        'immediate': False, 'commands': [['make']], 'checkout_path': str(tmp_path),
+    })
+    class _ConflictRunner:
+        def start(self, *a, **k):
+            raise ValueError('job already running')
+    monkeypatch.setattr(native_routes, 'flash_job_runner', _ConflictRunner())
+    build_conf = client.post('/api/native/flash/klipper/build', json={})
+    assert build_conf.status_code == 409
+    assert build_conf.json()['detail'] == 'job already running'
+
+    # Flash immediate + runner conflict
+    monkeypatch.setattr(native_routes, 'plan_flash_flash_job', lambda *a, **k: {
+        'immediate': True, 'result': {'success': False, 'error': 'unsafe'},
+    })
+    flash_imm = client.post('/api/native/flash/klipper/flash', json={})
+    assert flash_imm.status_code == 200
+    assert flash_imm.json()['error'] == 'unsafe'
+
+    monkeypatch.setattr(native_routes, 'plan_flash_flash_job', lambda *a, **k: {
+        'immediate': False, 'commands': [['make', 'flash']], 'checkout_path': str(tmp_path),
+        'flash_device': 'dev', 'flash_method': 'make_flash',
+    })
+    flash_conf = client.post('/api/native/flash/klipper/flash', json={})
+    assert flash_conf.status_code == 409
+
+
+def test_flash_artifact_and_profile_routes(monkeypatch, tmp_path):
+    artifact = tmp_path / 'klipper.bin'
+    artifact.write_bytes(b'firmware-bytes')
+
+    monkeypatch.setattr(
+        native_routes, 'get_flash_target_artifact_path',
+        lambda target, filename, checkout: (_ for _ in ()).throw(ValueError('bad filename')),
+    )
+    assert client.get('/api/native/flash/klipper/artifacts/x.bin').status_code == 400
+    monkeypatch.setattr(
+        native_routes, 'get_flash_target_artifact_path',
+        lambda target, filename, checkout: (_ for _ in ()).throw(FileNotFoundError('missing')),
+    )
+    assert client.get('/api/native/flash/klipper/artifacts/x.bin').status_code == 404
+    monkeypatch.setattr(native_routes, 'get_flash_target_artifact_path', lambda *a: artifact)
+    dl = client.get('/api/native/flash/klipper/artifacts/klipper.bin')
+    assert dl.status_code == 200
+    assert dl.content == b'firmware-bytes'
+    assert dl.headers['content-type'] == 'application/octet-stream'
+
+    monkeypatch.setattr(
+        native_routes, 'delete_flash_target_artifact',
+        lambda *a: (_ for _ in ()).throw(ValueError('bad')),
+    )
+    assert client.delete('/api/native/flash/klipper/artifacts/x.bin').status_code == 400
+    monkeypatch.setattr(
+        native_routes, 'delete_flash_target_artifact',
+        lambda *a: (_ for _ in ()).throw(FileNotFoundError('missing')),
+    )
+    assert client.delete('/api/native/flash/klipper/artifacts/x.bin').status_code == 404
+    monkeypatch.setattr(native_routes, 'delete_flash_target_artifact', lambda *a: {'deleted': True})
+    assert client.delete('/api/native/flash/klipper/artifacts/x.bin').json() == {'deleted': True}
+
+    monkeypatch.setattr(
+        native_routes, 'list_flash_profiles',
+        lambda target: (_ for _ in ()).throw(ValueError('bad target name')),
+    )
+    assert client.get('/api/native/flash/klipper/profiles').status_code == 400
+
+    monkeypatch.setattr(
+        native_routes, 'load_flash_profile',
+        lambda target, name: (_ for _ in ()).throw(ValueError('bad name')),
+    )
+    assert client.get('/api/native/flash/klipper/profiles/bad').status_code == 400
+    monkeypatch.setattr(
+        native_routes, 'load_flash_profile',
+        lambda target, name: (_ for _ in ()).throw(FileNotFoundError('not found')),
+    )
+    assert client.get('/api/native/flash/klipper/profiles/gone').status_code == 404
+    monkeypatch.setattr(native_routes, 'load_flash_profile', lambda target, name: {'name': name, 'flash_method': 'make_flash'})
+    loaded = client.get('/api/native/flash/klipper/profiles/board')
+    assert loaded.status_code == 200
+    assert loaded.json()['name'] == 'board'
+
+    monkeypatch.setattr(
+        native_routes, 'save_flash_profile',
+        lambda *a, **k: (_ for _ in ()).throw(FileExistsError('exists')),
+    )
+    body = {'name': 'board', 'checkout_path': '/c', 'flash_device': 'dev', 'flash_method': 'make_flash',
+            'assignments': [{'symbol': 'S', 'value': 'y'}], 'overwrite': False}
+    assert client.post('/api/native/flash/klipper/profiles', json=body).status_code == 409
+    monkeypatch.setattr(
+        native_routes, 'save_flash_profile',
+        lambda *a, **k: (_ for _ in ()).throw(ValueError('bad profile')),
+    )
+    assert client.post('/api/native/flash/klipper/profiles', json=body).status_code == 400
+    captured = {}
+    def fake_save(target, name, data, overwrite=False):
+        captured.update(target=target, name=name, data=data, overwrite=overwrite)
+        return {'name': name, 'saved': True}
+    monkeypatch.setattr(native_routes, 'save_flash_profile', fake_save)
+    saved = client.post('/api/native/flash/klipper/profiles', json={**body, 'overwrite': True})
+    assert saved.status_code == 200
+    assert captured == {
+        'target': 'klipper', 'name': 'board', 'overwrite': True,
+        'data': {
+            'checkout_path': '/c', 'flash_device': 'dev', 'flash_method': 'make_flash',
+            'assignments': [{'symbol': 'S', 'value': 'y'}],
+        },
+    }
+
+    monkeypatch.setattr(
+        native_routes, 'delete_flash_profile',
+        lambda target, name: (_ for _ in ()).throw(ValueError('bad')),
+    )
+    assert client.delete('/api/native/flash/klipper/profiles/bad').status_code == 400
+    monkeypatch.setattr(native_routes, 'delete_flash_profile', lambda target, name: False)
+    missing = client.delete('/api/native/flash/klipper/profiles/gone')
+    assert missing.status_code == 404
+    assert missing.json()['detail'] == 'Flash profile not found: gone'
+    monkeypatch.setattr(native_routes, 'delete_flash_profile', lambda target, name: True)
+    deleted = client.delete('/api/native/flash/klipper/profiles/board')
+    assert deleted.status_code == 200
+    assert deleted.json() == {'status': 'deleted', 'name': 'board'}
+
+
+def test_klipper_firmware_preview_artifact_and_layout_routes(monkeypatch, tmp_path):
+    seen = {}
+    def fake_preview(assignments, path):
+        seen['preview'] = (assignments, path)
+        return {'config_diff': 'diff'}
+    monkeypatch.setattr(native_routes, 'preview_klipper_menuconfig', fake_preview)
+    resp = client.post('/api/native/firmware/preview', json={
+        'klipper_path': '/klipper', 'assignments': [{'symbol': 'A', 'value': 'y'}],
+    })
+    assert resp.status_code == 200
+    assert resp.json() == {'config_diff': 'diff'}
+    assert seen['preview'] == ([('A', 'y')], '/klipper')
+
+    artifact = tmp_path / 'klipper.bin'
+    artifact.write_bytes(b'klipper-fw')
+    monkeypatch.setattr(
+        native_routes, 'get_klipper_firmware_artifact_path',
+        lambda filename, path: (_ for _ in ()).throw(ValueError('bad')),
+    )
+    assert client.get('/api/native/firmware/artifacts/x.bin').status_code == 400
+    monkeypatch.setattr(
+        native_routes, 'get_klipper_firmware_artifact_path',
+        lambda filename, path: (_ for _ in ()).throw(FileNotFoundError('missing')),
+    )
+    assert client.get('/api/native/firmware/artifacts/x.bin').status_code == 404
+    monkeypatch.setattr(native_routes, 'get_klipper_firmware_artifact_path', lambda filename, path: artifact)
+    dl = client.get('/api/native/firmware/artifacts/klipper.bin')
+    assert dl.status_code == 200
+    assert dl.content == b'klipper-fw'
+
+    monkeypatch.setattr(native_routes, 'load_layout', lambda: {'panels': [1]})
+    assert client.get('/api/native/layout').json() == {'layout': {'panels': [1]}}
+    monkeypatch.setattr(native_routes, 'load_layout', lambda: None)
+    assert client.get('/api/native/layout').json() == {'layout': None}
+
+    monkeypatch.setattr(native_routes, 'save_layout', lambda data: seen.update(layout=data))
+    saved = client.post('/api/native/layout', json={'layout': {'panels': [2]}})
+    assert saved.status_code == 200
+    assert saved.json() == {'status': 'saved'}
+    assert seen['layout'] == {'panels': [2]}
+
+    monkeypatch.setattr(native_routes, 'delete_layout', lambda: True)
+    assert client.delete('/api/native/layout').json() == {'status': 'deleted'}
+    monkeypatch.setattr(native_routes, 'delete_layout', lambda: False)
+    assert client.delete('/api/native/layout').json() == {'status': 'not_found'}
+
+
+def test_config_files_listing_invalid_target_and_delete_escape(monkeypatch, tmp_path):
+    monkeypatch.setattr(native_routes, 'load_settings', lambda: {'config_path': str(tmp_path)})
+    seen = {}
+    def fake_list(path):
+        seen['path'] = path
+        return [{'name': 'printer.cfg'}]
+    monkeypatch.setattr(native_routes, 'list_config_files', fake_list)
+
+    listed = client.get('/api/native/config-files')
+    assert listed.status_code == 200
+    assert listed.json() == {'config_path': str(tmp_path), 'files': [{'name': 'printer.cfg'}]}
+    assert seen['path'] == str(tmp_path)
+
+    outside = tmp_path.parent / 'escape-target.cfg'
+    outside.write_text('x', encoding='utf-8')
+    link = tmp_path / 'escape.cfg'
+    link.symlink_to(outside)
+    escaped = client.post('/api/native/apply', json={'files': {}, 'deleted': ['escape.cfg']})
+    assert escaped.status_code == 400
+    assert 'resolves outside the config directory' in escaped.json()['detail']
+
+    assert client.get('/api/native/flash/unknown-target/profiles').status_code == 404
+
