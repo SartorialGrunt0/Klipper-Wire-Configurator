@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useAiStore } from '@/stores/aiStore';
+import { providerRequiresApiKey, useAiStore } from '@/stores/aiStore';
 
 // Mock the api service so store tests never touch fetch.
 vi.mock('@/services/api', () => ({
@@ -137,5 +137,52 @@ describe('aiStore file persistence', () => {
     // Timeout/stop drop path: awaiting -> idle.
     useAiStore.getState().setChatStatus('idle');
     expect(useAiStore.getState().chatStatus).toBe('idle');
+  });
+});
+
+describe('providerRequiresApiKey', () => {
+  it('requires a key for cloud providers only', () => {
+    expect(providerRequiresApiKey('chatgpt')).toBe(true);
+    expect(providerRequiresApiKey('google')).toBe(true);
+    expect(providerRequiresApiKey('anthropic')).toBe(true);
+    expect(providerRequiresApiKey('github')).toBe(true);
+    expect(providerRequiresApiKey('openai-compatible')).toBe(false);
+  });
+});
+
+describe('clearMessages / isConfigured', () => {
+  it('clearMessages empties the transcript and persists the empty list', async () => {
+    useAiStore.getState().setMessages([{ role: 'user', content: 'hi' }]);
+    useAiStore.getState().clearMessages();
+
+    expect(useAiStore.getState().messages).toEqual([]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(mockedSaveAiState).toHaveBeenCalledTimes(1);
+    const arg = mockedSaveAiState.mock.calls[0][0] as { messages: unknown[] };
+    expect(arg.messages).toEqual([]);
+  });
+
+  it('requires a model, and an api key only for keyed providers', () => {
+    const base = useAiStore.getState().settings;
+
+    useAiStore.setState({
+      settings: { ...base, apiProvider: 'openai-compatible', model: '', apiKey: 'sk-x' },
+    });
+    expect(useAiStore.getState().isConfigured()).toBe(false);
+
+    useAiStore.setState({
+      settings: { ...base, apiProvider: 'openai-compatible', model: 'llama', apiKey: '' },
+    });
+    expect(useAiStore.getState().isConfigured()).toBe(true);
+
+    useAiStore.setState({
+      settings: { ...base, apiProvider: 'chatgpt', model: 'gpt-4o', apiKey: '   ' },
+    });
+    expect(useAiStore.getState().isConfigured()).toBe(false);
+
+    useAiStore.setState({
+      settings: { ...base, apiProvider: 'chatgpt', model: 'gpt-4o', apiKey: 'sk-live' },
+    });
+    expect(useAiStore.getState().isConfigured()).toBe(true);
   });
 });
