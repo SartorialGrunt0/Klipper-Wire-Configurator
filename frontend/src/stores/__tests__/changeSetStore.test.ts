@@ -160,11 +160,12 @@ describe('review frames', () => {
 });
 
 describe('changeSetStore epoch guard', () => {
-  // Integrity audit: `epoch` existed with a documented stale-poll law
-  // ("a run captures it at submit and checks epoch > runEpoch before any
-  // write") and NO test touched it. clear() is the only bump site — if it
-  // ever resets to 0 instead of bumping, every abandoned run's late poll
-  // silently re-qualifies and resurrects a dismissed change set.
+  // Integrity audit: `epoch` existed with a stale-poll law (consumers
+  // capture it at submit and compare `epoch !== runEpoch` before any
+  // write — monotonicity is what makes that safe) and NO test touched
+  // it. clear() is the only bump site — if it ever reset to 0 instead
+  // of bumping, every abandoned run's late poll silently re-qualifies
+  // and resurrects a dismissed change set.
   it('clear() bumps epoch monotonically (never resets it)', () => {
     const e0 = useChangeSetStore.getState().epoch;
     useChangeSetStore.getState().clear();
@@ -172,15 +173,8 @@ describe('changeSetStore epoch guard', () => {
     expect(e1).toBe(e0 + 1);
     useChangeSetStore.getState().clear();
     expect(useChangeSetStore.getState().epoch).toBe(e1 + 1);
-  });
-
-  it('post-clear state carries the bumped epoch (EMPTY spread must not reset it)', () => {
-    useChangeSetStore.getState().clear();
-    const epoch = useChangeSetStore.getState().epoch;
-    expect(epoch).toBeGreaterThan(0);
-    // A store cleared again still outranks any pre-clear run's capture.
-    useChangeSetStore.getState().clear();
-    expect(useChangeSetStore.getState().epoch).toBeGreaterThan(epoch);
+    // A reset via the EMPTY spread would also fail the strict >0/
+    // monotone checks above (epoch is not part of EMPTY).
     expect(useChangeSetStore.getState().segments).toHaveLength(0);
   });
 });

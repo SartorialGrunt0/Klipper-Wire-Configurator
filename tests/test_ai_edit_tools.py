@@ -1246,12 +1246,13 @@ def test_locked_gate_kicks_back_before_load(edit_flag, monkeypatch):
     first_result = json.dumps(scripted.payloads[1])
     assert 'not available yet' in first_result
     assert "load_skill(name='config-editing')" in first_result
-    # After the load_skill tool result lands, the write tools are
-    # re-advertised on the native surface (same-turn unlock). Hardened
-    # (integrity audit): the old OR also matched prose that any payload
-    # carries; the unlock law is that the EDIT TOOL is advertised.
-    third = scripted.payloads[2]
-    assert 'config_edit' in json.dumps(third)
+    # After the load_skill tool result lands, the unlock is proven by
+    # EXECUTION, below (editAttempts == 1 + the staged summary) — on this
+    # text-protocol surface the payload dump cannot discriminate the
+    # unlock (round-2 review: 'config_edit' appears in message history
+    # regardless). The advertisement side is pinned on the native
+    # surface by test_history_load_unlocks_without_fresh_call and
+    # test_t48b_load_skill_edit_arm_flip.
     # And the edit finally executes: staged, one counted attempt.
     assert body['editAttempts'] == 1
     assert body['pendingEdits'][0]['summary'].startswith('set [printer] max_accel')

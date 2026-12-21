@@ -541,6 +541,7 @@ describe('resetWizard(true) — a reopen keeps detection facts (C-seeded open)',
   // UI gating "seen" affordances on it — a flip of Math.max to
   // assignment (losing the deepest-step memory on going back) changed
   // nothing.
+  describe('maxVisited (integrity-audit pins)', () => {
   it('maxVisited tracks the deepest step reached, not the current one', () => {
     useWizardStore.getState().setStep(3);
     useWizardStore.getState().setStep(0);
@@ -555,4 +556,5 @@ describe('resetWizard(true) — a reopen keeps detection facts (C-seeded open)',
     expect(useWizardStore.getState().maxVisited).toBe(4);
     useWizardStore.getState().resetWizard();
     expect(useWizardStore.getState().maxVisited).toBe(0);
+  });
   });

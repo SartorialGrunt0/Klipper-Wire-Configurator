@@ -7,7 +7,8 @@ raw text, sent through the API models with NO changes, must re-export
 byte-identical to the parser's normalized `raw_text` — that string IS
 the frontend's originalTexts diff baseline, so any drift here makes
 every diff in the UI show phantom changes. Measured at conversion:
-byte-identical (19,966 chars, CRLF-carrying file).
+byte-identical (19,966 chars, 722 LF lines — this file carries NO CR;
+CRLF preservation is pinned by the import-upload tests, not here).
 
 The second leg pins the economy law for a real change: editing exactly
 one param value reddens exactly one line — comments, separators, and
@@ -88,7 +89,36 @@ def test_single_param_change_touches_exactly_one_line(parsed):
     ol, el = original.splitlines(), exported.splitlines()
     assert len(ol) == len(el), 'a value edit must never resize the file'
     changed = [i for i, (a, b) in enumerate(zip(ol, el)) if a != b]
-    assert changed == [next(i for i, l in enumerate(ol) if l.strip().startswith('baud'))], (
-        f'value edit reddened unexpected lines {changed}'
-    )
+    assert len(changed) == 1, f'value edit reddened {len(changed)} lines'
+    assert 'baud' in ol[changed[0]], 'the only reddened line must be the edited param'
     assert el[changed[0]].strip() == 'baud: 115200'
+
+
+def test_param_separators_survive_a_surgical_rebuild():
+    """Round-2 review found the param-separator law unpinned. Klipper
+    accepts both 'key: value' and 'key = value'; a surgical edit must
+    never rewrite the untouched param's separator (phantom diff lines).
+    Probed implementation detail: the law is enforced by the writer's
+    line-level preservation, NOT by the API model's separator field —
+    zeroing the converter's separator kept this test green (belt and
+    braces). This test is the end-to-end law pin: it reddens if any
+    layer starts re-laying-out untouched lines."""
+    text = "[printer]\nmax_velocity = 200\nmax_accel: 3000\n"
+    data = json.loads(json.dumps(parse_config(text, "printer.cfg").to_dict()))
+    assert [prm["separator"] for prm in data["sections"][0]["params"]] == ["=", ":"]
+    sections = [SectionUpdate(
+        full_header="printer", section_type="printer", section_name="",
+        params=[ParamUpdate(key=prm["key"],
+                            value=("3100" if prm["key"] == "max_accel" else prm["value"]),
+                            is_commented_out=prm["is_commented_out"],
+                            comment=prm["comment"], separator=prm["separator"])
+                for prm in data["sections"][0]["params"]],
+        header_comments=[], trailing_comments=[], is_commented_out=False,
+    )]
+    cu = ConfigUpdate(filename="printer.cfg", sections=sections, includes=[],
+                      header_comments=[], raw_text=data["raw_text"])
+    rebuilt = _config_update_to_config_file(cu)
+    rebuilt.raw_text = cu.raw_text
+    exported = smart_export(rebuilt)
+    assert "max_velocity = 200" in exported, "untouched '=' separator was rewritten"
+    assert "max_accel: 3100" in exported

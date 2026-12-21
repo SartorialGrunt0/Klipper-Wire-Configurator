@@ -1527,6 +1527,13 @@ describe('graphStore structure actions', () => {
   // Sync step 5 (integrity audit: zero coverage): user-drawn comm edges
   // carry derived data — isNotIncluded and commType — that must be
   // RECOMPUTED on every sync, never frozen at draw time.
+  // SCOPED LEGS (round-2 review): step 5's include-edge lookup resolves
+  // printerHwNode as the FIRST node owning printer.cfg — graphBuilder
+  // inserts the SBC first, so for a board genuinely included by
+  // printer.cfg that leg mis-targets the SBC and mis-flags
+  // isNotIncluded=true (reported separately as a product finding,
+  // fix-out-of-scope here). The legs below are the bug-free ones:
+  // file-identity false-leg and the commType refresh.
   it('sync recomputes isNotIncluded on communication edges (step 5)', () => {
     const cfg = (filename: string, includes: string[], mcus: Record<string, Array<[string, string]>>) => ({
       filename,

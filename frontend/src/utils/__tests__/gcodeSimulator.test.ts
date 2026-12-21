@@ -386,17 +386,22 @@ describe('root macro invocation params (P0-2)', () => {
     expect(() => buildSimulationSteps(macro, [macro], profile)).not.toThrow();
   });
 });
-  it('takes the triangular branch at EXACTLY the equality boundary', () => {
-    // Integrity-audit boundary pin: the branch is `accelDist * 2 >= distance`.
-    // v=100 mm/s (feedRate 6000, cap 100), a=1000 -> accelDist=5; distance=10
-    // sits exactly on the equality. A >/>= flip reddens this test.
+describe('computeTrapezoidalProfile — equality boundary (integrity audit)', () => {
+  it('pins the profile values at EXACTLY the equality point', () => {
+    // v=100 mm/s (feedRate 6000, cap 100), a=1000 -> accelDist=5;
+    // distance=10 sits exactly on `accelDist * 2 >= distance`. The two
+    // branches are ALGEBRAICALLY IDENTICAL at equality (a >=/> flip
+    // changes no value), so this leg pins the shared values, not the
+    // inequality — discrimination is the 10.01 leg below.
     const profile = computeTrapezoidalProfile(10, 6000, 100, 1000);
     expect(profile.cruiseTime).toBe(0);
     expect(profile.accelTime).toBeCloseTo(Math.sqrt(10 / 1000), 9);
     expect(profile.totalTime).toBeCloseTo(2 * profile.accelTime, 9);
     // At the boundary the move just reaches full speed: maxSpeed == v.
     expect(profile.maxSpeed).toBeCloseTo(100, 9);
-    // One micron past the equality the cruise leg appears.
+    // One micron past the equality the cruise leg appears — this is
+    // the discriminating leg (branch choice and cruise math).
     const over = computeTrapezoidalProfile(10.01, 6000, 100, 1000);
     expect(over.cruiseTime).toBeGreaterThan(0);
   });
+});

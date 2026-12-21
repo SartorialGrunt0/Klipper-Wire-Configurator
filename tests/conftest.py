@@ -26,11 +26,13 @@ def _no_native_tools_probes(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_startup_self_heal(monkeypatch):
-    """Lifespan boots on each module's first TestClient request, and it
-    runs a REAL sidebar self-heal: host discovery + a sidebar rebuild
-    against whatever config layout this machine happens to have
+    """The ASGI lifespan (with TestClient blocks only, in this
+    starlette) runs a REAL sidebar self-heal: host discovery + a sidebar
+    rebuild against whatever config layout this machine happens to have
     (integrity audit: hermeticity leak — results depended on the dev
-    box's ~/printer_data). Tests of self-heal itself call
-    services.mainsail_sidebar directly and are unaffected."""
+    box's ~/printer_data). Patched suite-wide as a superset so no
+    future with-block can leak; tests of the startup heal itself
+    re-patch the real function (test_mainsail_sidebar) or call the
+    service directly."""
     monkeypatch.setattr(backend_main, 'self_heal_sidebar',
                         lambda *a, **k: 'skipped(test)')

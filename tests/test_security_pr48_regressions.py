@@ -352,6 +352,9 @@ def test_read_paths_ignore_user_checkout_path(monkeypatch, tmp_path):
         requested.append((checkout_path, persist))
         return None, 'not found'
     monkeypatch.setattr(flash_targets, 'resolve_flash_target_checkout', spy)
+    # NOTE: the real state body stays light ONLY because the spy
+    # resolves to None (early-return). If the spy ever gains a real
+    # path, make this leg's resolution inert again before extending.
     flash_targets.get_flash_target_state('klipper', str(evil))
     flash_targets.get_flash_field_help('klipper', 'CONFIG_X', str(evil))
     flash_targets.scan_flash_target_devices('klipper', str(evil))

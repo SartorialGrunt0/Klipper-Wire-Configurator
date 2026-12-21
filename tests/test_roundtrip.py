@@ -4,9 +4,13 @@ Converted 2026-12-21 (test-suite integrity audit) from a print-only
 diagnostic script that collected ZERO tests into real assertions. Ground
 truth at conversion: all 296 vendored .cfg files (reference/config/**,
 reference/Trident_backup/**) round-trip BYTE-IDENTICAL through
-parse_config -> smart_export. The assertion below therefore pins the
-strong law (perfect identity, zero errors), not a fuzzy tolerance — a
-regression in the writer or parser reddens immediately naming the file.
+parse_config -> smart_export. Note what that actually pins (round-2
+review): every corpus file exits smart_export through the verbatim
+fast path (sections match 1-to-1 -> return raw_text), so this gate
+covers parse normalization + the fast-path decision — the SURGICAL
+re-writer is pinned by test_config_writer.py and the rebuild path by
+test_diff_roundtrip.py. A fast-path regression reddens here, naming
+the file.
 
 Paths anchor to the repo root (the old cwd-relative globs silently
 scanned zero files when pytest ran from anywhere else — the vacuity
@@ -41,16 +45,21 @@ def test_corpus_is_present():
 
 def test_every_reference_config_roundtrips_byte_identical():
     offenders = []
+    skipped = []
     for cfg_path in _corpus():
         try:
             original = cfg_path.read_text(encoding='utf-8')
         except UnicodeDecodeError:
+            skipped.append(cfg_path)
             continue
         exported = smart_export(parse_config(original, cfg_path.name))
         if exported != original:
             ol, el = original.splitlines(), exported.splitlines()
             diffs = sum(1 for a, b in zip(ol, el) if a != b) + abs(len(ol) - len(el))
             offenders.append(f"{cfg_path.relative_to(ROOT)} ({diffs} diff lines)")
+    assert skipped == [], (
+        f"non-UTF-8 files silently shrink the gate: {[str(f) for f in skipped]}"
+    )
     assert offenders == [], (
         f"parse -> export lost fidelity on {len(offenders)} file(s):\n"
         + "\n".join(offenders)

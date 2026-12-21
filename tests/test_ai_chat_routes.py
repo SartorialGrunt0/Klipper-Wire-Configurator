@@ -2833,10 +2833,13 @@ def test_t48a_runaway_ceiling(monkeypatch):
 @pytest.mark.usefixtures('_t48_stubs')
 def test_t48a_tool_calls_in_one_response_capped_per_message(monkeypatch):
     """One response may DECLARE many tool calls at once (fenced batch or
-    native parallel-call array). The per-message cap executes the first
-    MAX_TOOL_CALLS_PER_MESSAGE and abandons the declared tail — without
-    the slice, a single response executes an unbounded batch (integrity
-    audit: the cap arm never ran in any test; default 10 unpinned)."""
+    native parallel-call array). The per-message cap executes exactly
+    MAX_TOOL_CALLS_PER_MESSAGE of them and abandons the overflow —
+    without the slice, a single response executes an unbounded batch
+    (integrity audit: the cap arm never ran in any test; default 10
+    unpinned). WHICH calls survive is deliberately unpinned: all
+    overflow victims share a tool name here, so no ordering assumption
+    can false-red."""
     executed = _recording_execute(monkeypatch)
     rid = 't48a-msgcap'
     flood = '\n\n'.join(_fence(args={'query': f'q{i}'}) for i in range(11))
