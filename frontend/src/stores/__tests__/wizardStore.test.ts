@@ -542,6 +542,11 @@ describe('resetWizard(true) — a reopen keeps detection facts (C-seeded open)',
   // assignment (losing the deepest-step memory on going back) changed
   // nothing.
   describe('maxVisited (integrity-audit pins)', () => {
+  beforeEach(() => {
+    // Standalone determinism: don't rely on the previous describe's
+    // final resetWizard() having zeroed maxVisited.
+    useWizardStore.getState().resetWizard();
+  });
   it('maxVisited tracks the deepest step reached, not the current one', () => {
     useWizardStore.getState().setStep(3);
     useWizardStore.getState().setStep(0);

@@ -101,8 +101,9 @@ def test_param_separators_survive_a_surgical_rebuild():
     Probed implementation detail: the law is enforced by the writer's
     line-level preservation, NOT by the API model's separator field —
     zeroing the converter's separator kept this test green (belt and
-    braces). This test is the end-to-end law pin: it reddens if any
-    layer starts re-laying-out untouched lines."""
+    braces). This test is the end-to-end law pin: it reddens whenever
+    an untouched line's bytes change (either belt alone keeps it green
+    — correctly — because the output law still holds)."""
     text = "[printer]\nmax_velocity = 200\nmax_accel: 3000\n"
     data = json.loads(json.dumps(parse_config(text, "printer.cfg").to_dict()))
     assert [prm["separator"] for prm in data["sections"][0]["params"]] == ["=", ":"]
