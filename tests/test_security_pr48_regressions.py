@@ -344,14 +344,12 @@ def test_read_paths_ignore_user_checkout_path(monkeypatch, tmp_path):
     monkeypatch.setattr(flash_targets, 'load_settings', lambda: dict(box))
     monkeypatch.setattr(flash_targets, 'save_settings',
                         lambda s: box.clear() or box.update(s))
-    monkeypatch.setattr(flash_targets, 'get_flash_target_state',
-                        lambda *a, **k: {})   # state body irrelevant here
     evil = tmp_path / 'evil'
     evil.mkdir()
     requested = []
 
     def spy(target, checkout_path=None, persist=True):
-        requested.append(checkout_path)
+        requested.append((checkout_path, persist))
         return None, 'not found'
     monkeypatch.setattr(flash_targets, 'resolve_flash_target_checkout', spy)
     flash_targets.get_flash_target_state('klipper', str(evil))
@@ -361,7 +359,33 @@ def test_read_paths_ignore_user_checkout_path(monkeypatch, tmp_path):
         flash_targets.get_flash_target_artifact_path('klipper', 'klipper.bin', str(evil))
     except FileNotFoundError:
         pass   # the honest outcome of an unresolved checkout
-    assert requested and all(p is None for p in requested)
+    assert requested and all(cp is None for cp, _ in requested), \
+        'a GET-reachable read reached the resolver with a user path'
+    assert len(requested) == 4, (
+        'read-path leg drifted — a GET-reachable resolver call vanished '
+        'or multiplied (reconcile with flash_targets.py persist=False sites)'
+    )
+    # PR48 read law, pinned on the kwarg (was only pinned on the path):
+    # a read that persists promotes itself to a write path and inherits
+    # the env-var-override precedence of get_setting(persist=True).
+    assert all(persist is False for _, persist in requested), \
+        'a GET-reachable read resolved WITHOUT persist=False — the ' \
+        'read-caches-config regression class (PR48 law)'
+
+
+def test_flashtool_katapult_lookup_is_a_read(monkeypatch, tmp_path):
+    """The _katapult_flashtool_path hop of the GET device-scan chain
+    resolves the KATAPULT target's checkout — same read law: no user
+    path, persist=False. (Round-2 site, untested until the integrity
+    audit; the flashtool-versions GET hangs off it.)"""
+    requested = []
+
+    def spy(target, checkout_path=None, persist=True):
+        requested.append((target, checkout_path, persist))
+        return None, 'not found'
+    monkeypatch.setattr(flash_targets, 'resolve_flash_target_checkout', spy)
+    assert flash_targets._katapult_flashtool_path('klipper', tmp_path) is None
+    assert requested == [('katapult', None, False)]
 
 
 # ── B-03: Host guard decides by IP parse, not string prefix ──────────────

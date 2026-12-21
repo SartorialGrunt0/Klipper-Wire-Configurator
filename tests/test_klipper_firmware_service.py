@@ -50,15 +50,25 @@ def test_get_klipper_firmware_artifact_path_returns_existing_artifact(tmp_path, 
     artifact = checkout / 'out' / 'klipper.bin'
     artifact.write_bytes(b'firmware')
 
+    seen = []
+
+    def fake_resolve(requested_path=None, **kw):
+        seen.append((requested_path, kw.get('persist', 'MISSING')))
+        return checkout, None
+
     monkeypatch.setattr(
         'services.klipper_firmware.resolve_klipper_checkout',
-        # **kw: GET-reachable reads now pass persist=False (round-2).
-        lambda requested_path=None, **kw: (checkout, None),
+        fake_resolve,
     )
 
     resolved = get_klipper_firmware_artifact_path('klipper.bin')
 
     assert resolved == artifact
+    # PR48 read law: artifact-path is a GET-reachable read — no user
+    # path into the resolver, and persist=False so a status poll never
+    # writes settings. (Round-2 site; the kwarg was unfaked '**kw' until
+    # the integrity audit.)
+    assert seen == [(None, False)]
 
 def test_legacy_key_renaming_helpers():
     assert kf._legacy_state_keys({'checkout_path': '/k', 'configured': True}) == {

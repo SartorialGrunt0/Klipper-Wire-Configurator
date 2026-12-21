@@ -42,6 +42,7 @@ def _wire(monkeypatch, *, signals=None, warnings=None, config_raises=None,
           checkout_version='', checkout=None):
     state = {"git_called": False, "checkout_version": checkout_version,
              "resolver_requested": "NOT-CALLED",
+             "resolver_persist": "NOT-CALLED",
              "collector_deadline": "MISSING", "git_deadline": "MISSING"}
 
     def fake_live_versions(**kwargs):
@@ -74,6 +75,7 @@ def _wire(monkeypatch, *, signals=None, warnings=None, config_raises=None,
     monkeypatch.setattr(native_routes, "resolve_checkout_version", fake_checkout_version)
     def fake_resolver(target, requested=None, **kw):
         state["resolver_requested"] = requested
+        state["resolver_persist"] = kw.get("persist", "MISSING")
         return (checkout, None)
 
     monkeypatch.setattr(native_routes, "resolve_flash_target_checkout", fake_resolver)
@@ -184,6 +186,9 @@ def test_checkout_path_query_param_is_inert(monkeypatch):
                           params={"checkout_path": "/tmp/evil", "device": "/dev/ttyACM0"})
     assert response.status_code == 200
     assert state["resolver_requested"] is None
+    # The checkout-version fallback is a status poll: read law (PR48) —
+    # persist=False, or every firmware-status GET rewrites settings.
+    assert state["resolver_persist"] is False
 
 
 def test_unsupported_target_is_404_like_every_other_flash_route(monkeypatch):
