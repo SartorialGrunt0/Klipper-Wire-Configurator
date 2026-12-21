@@ -367,13 +367,22 @@ def apply_config(data: ApplyRequest):
                 "or add its directory to "
                 f"{path_containment.EXTRA_DIRS_ENV}.")
 
+    def _resolved(rel_path: str) -> Path:
+        # resolve() raises ValueError on embedded NUL — arrive at the
+        # uniform 400, never a 500 traceback.
+        try:
+            return (base / rel_path).resolve(strict=False)
+        except ValueError:
+            raise HTTPException(
+                status_code=400, detail=f"Invalid filename: {rel_path}")
+
     # Validation pre-pass: deletes first (ROUND-2 fix), then the write
     # map — which had the same partial-application hole: an escaping
     # symlink 400'd the save AFTER earlier payload files were written.
     for rel_path in data.deleted:
         if '..' in rel_path or rel_path.startswith('/'):
             raise HTTPException(status_code=400, detail=f"Invalid filename: {rel_path}")
-        if not _in_roots((base / rel_path).resolve(strict=False)):
+        if not _in_roots(_resolved(rel_path)):
             raise HTTPException(status_code=400, detail=_escape_detail(rel_path))
 
     staged = []
@@ -382,7 +391,7 @@ def apply_config(data: ApplyRequest):
         # Validate path is safe (no traversal, don't resolve symlinks)
         if '..' in filename or filename.startswith('/'):
             raise HTTPException(status_code=400, detail=f"Invalid filename: {filename}")
-        resolved = (base / filename).resolve(strict=False)
+        resolved = _resolved(filename)
         if _in_roots(resolved):
             staged.append((filename, content))
             continue
@@ -420,7 +429,10 @@ def apply_config(data: ApplyRequest):
         # name itself is a symlink, never the target bytes (PR #48 B-04).
         target = base / filename
         try:
-            if target.is_file():
+            if target.is_file() or target.is_symlink():
+                # A dangling symlink reports is_file() False but is still
+                # ON disk — leaving it behind ships a file the project
+                # removed. unlink() takes the link, never the target.
                 target.unlink()
                 removed.append(filename)
         except PermissionError:

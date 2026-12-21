@@ -217,6 +217,36 @@ def test_apply_symlink_to_nonregular_never_opens_or_skips(config_dir, tmp_path):
     assert resp.status_code == 400
     assert (config_dir / 'printer.cfg').read_text(
         encoding='utf-8') == '[virtual_sdcard]\npath: gcodes\n'
+    # Deterministic companion: /dev/null READS CLEANLY (b''), so a
+    # neutered S_ISREG guard would byte-equal content='' and SKIP (200)
+    # instead of refusing — this half goes RED, not hangs, if the
+    # regular-file gate is removed.
+    (config_dir / 'null.cfg').symlink_to('/dev/null')
+    resp2 = client.post('/api/native/apply', json={'files': {'null.cfg': ''}})
+    assert resp2.status_code == 400
+
+
+def test_apply_nul_in_filename_is_400_not_500(config_dir):
+    # resolve() raises ValueError on embedded NUL — it must arrive as
+    # the uniform 'Invalid filename' 400, never a 500 traceback.
+    for payload in ({'files': {'evil\x00.cfg': 'x'}},
+                    {'files': {}, 'deleted': ['evil\x00.cfg']}):
+        resp = client.post('/api/native/apply', json=payload)
+        assert resp.status_code == 400
+        assert 'Invalid filename' in resp.text
+
+
+def test_apply_delete_removes_dangling_inroot_symlink(config_dir):
+    # A deleted name that is a dangling symlink (resolves inside the
+    # root, is_file() False) must have the LINK removed — silently
+    # leaving it behind means the printer still ships it on next boot.
+    (config_dir / 'ghost.cfg').symlink_to(config_dir / 'nowhere.cfg')
+    resp = client.post('/api/native/apply', json={
+        'files': {}, 'deleted': ['ghost.cfg']})
+    assert resp.status_code == 200
+    assert 'ghost.cfg' in resp.json()['removed']
+    assert not config_dir.joinpath('ghost.cfg').exists()
+    assert not config_dir.joinpath('ghost.cfg').is_symlink()
 
 
 def test_apply_symlink_target_in_extra_dirs_is_writable(config_dir, tmp_path,
