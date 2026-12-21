@@ -1,7 +1,8 @@
 """Pydantic models for API requests and responses."""
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
+from pathlib import PurePosixPath
 from typing import List, Optional
 
 
@@ -34,6 +35,27 @@ class ConfigUpdate(BaseModel):
     # macro bodies). ON for the editor/validation UI; the AI-draft pipeline
     # sends False so command-name findings stay out of the chat retry loop.
     gcode_registry: bool = True
+
+    @field_validator("filename")
+    @classmethod
+    def _filename_stays_contained(cls, v: str) -> str:
+        # Filenames get JOINED onto server-side directories (projects/save
+        # writes project_dir / filename). Absolute paths and '..' segments
+        # let pathlib's join replace or walk out of the base — an
+        # arbitrary-path write; NUL/empty/'.' crash the join (500). Inner
+        # separators stay legal ('[include calib/shell.cfg]' is real Klipper
+        # usage) as long as the join cannot leave the directory. This is the
+        # model edge: every consumer of this field inherits the guarantee.
+        parts = PurePosixPath(v).parts
+        if not v or "\x00" in v or PurePosixPath(v).is_absolute() \
+                or ".." in parts or not parts \
+                or any(seg == "" for seg in v.split("/")):
+            # any() also catches trailing/double slashes: pathlib silently
+            # DROPS empty segments ('sub/' -> 'sub'), which would either
+            # write a file named 'sub' or 500 on an existing directory.
+            raise ValueError(
+                "filename must be a relative path inside its directory")
+        return v
 
 
 class ProjectValidationRequest(BaseModel):

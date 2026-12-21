@@ -491,7 +491,7 @@ export async function applyNativeConfig(
   files: Record<string, string>,
   configPath?: string,
   deleted: string[] = [],
-): Promise<{ status: string; files: string[]; removed: string[]; config_path: string }> {
+): Promise<{ status: string; files: string[]; removed: string[]; skipped?: string[]; config_path: string }> {
   return request('/native/apply', {
     method: 'POST',
     body: JSON.stringify({ files, config_path: configPath, deleted }),

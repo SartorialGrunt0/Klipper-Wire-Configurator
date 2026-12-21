@@ -392,7 +392,7 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
   }, [gateIssues]);
 
   const fileStatus = useMemo(() => {
-    const map: Record<string, { isDeleted: boolean; hasOriginal: boolean; hasChanges: boolean }> = {};
+    const map: Record<string, { isDeleted: boolean; hasOriginal: boolean; hasChanges: boolean; unknownText: boolean }> = {};
     for (const fn of filenames) {
       const hasOriginal = fn in originalTexts;
       const isDeleted = hasOriginal && !(fn in configFiles);
@@ -404,7 +404,14 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
         const patch = createTwoFilesPatch(fn, fn, originalTexts[fn] ?? '', current ?? '', 'saved', isDeleted ? 'deleted' : 'current', { context: 3 });
         hasChanges = parsePatch(patch).some((l) => l.type === 'added' || l.type === 'removed');
       }
-      map[fn] = { isDeleted, hasOriginal, hasChanges };
+      // An existing file whose exported text never arrived (diff still
+      // loading, or the export call failed — the fetch effect swallows)
+      // is UNKNOWN, never "unchanged": it must stay noteworthy so the
+      // save payload can never silently skip a possibly-changed file.
+      // handleApply re-exports these at save time and fails loudly if
+      // the export fails for real.
+      const unknownText = current === undefined && !isDeleted && fn in configFiles;
+      map[fn] = { isDeleted, hasOriginal, hasChanges, unknownText };
     }
     return map;
   }, [filenames, originalTexts, configFiles, currentTexts]);
@@ -412,7 +419,8 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
   const isNoteworthy = useCallback((fn: string) => {
     const s = fileStatus[fn];
     if (!s) return false;
-    return s.isDeleted || !s.hasOriginal || s.hasChanges || gateFindingFiles.has(fn);
+    return s.isDeleted || !s.hasOriginal || s.hasChanges || s.unknownText
+      || gateFindingFiles.has(fn);
   }, [fileStatus, gateFindingFiles]);
 
   const noteworthyFiles = useMemo(() => filenames.filter(isNoteworthy), [filenames, isNoteworthy]);
@@ -505,7 +513,14 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
   };
 
   const handleApply = useCallback(async () => {
-    const files = Array.from(selectedFiles);
+    // Save payload = what the menu SHOWS as selected: noteworthy files
+    // (new, deleted, changed, or findings-carrying). Hidden files are
+    // unchanged-and-clean by definition — re-writing them was pure
+    // no-op churn (mtime bumps, re-serialization of bytes the user
+    // never touched, silent clobber of external edits, and the
+    // installer-symlink files that whole-project saves should not
+    // touch at all).
+    const files = Array.from(selectedFiles).filter(isNoteworthy);
     if (files.length === 0) {
       setStatus('error');
       setMessage('No files selected.');
@@ -514,8 +529,11 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
 
     // Text view holds the last-good model while a file fails to parse — block
     // saving so the user's latest (unparseable) text can't be silently dropped.
+    // Scan EVERY selected name, not just the noteworthy payload: a file whose
+    // MODEL is unchanged but whose editor text fails to parse is hidden by the
+    // diff predicate yet must still hard-block the save (pre-filter semantics).
     const parseErrors = useConfigStore.getState().textParseErrors;
-    const blockedFile = files.find((fn) => parseErrors[fn]);
+    const blockedFile = Array.from(selectedFiles).find((fn) => parseErrors[fn]);
     if (blockedFile) {
       setStatus('error');
       setMessage(`Cannot save "${blockedFile}": the text in the editor can't be parsed. Fix it in the text view first.`);
@@ -548,7 +566,7 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       const result = await api.applyNativeConfig(exportedFiles, configPath, deleted);
       setAppliedFiles(result.files);
       setStatus('success');
-      setMessage(`Successfully saved ${result.files.length} file${result.files.length !== 1 ? 's' : ''} to ${result.config_path}${result.removed.length ? `, removed ${result.removed.length} file${result.removed.length !== 1 ? 's' : ''}` : ''}`);
+      setMessage(`Successfully saved ${result.files.length} file${result.files.length !== 1 ? 's' : ''} to ${result.config_path}${result.removed.length ? `, removed ${result.removed.length} file${result.removed.length !== 1 ? 's' : ''}` : ''}${result.skipped?.length ? `, skipped ${result.skipped.length} symlinked file${result.skipped.length !== 1 ? 's' : ''}` : ''}`);
 
       // Update originalTexts to match what was saved, so diff resets
       const configStore = useConfigStore.getState();
@@ -578,7 +596,7 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       setStatus('error');
       setMessage(err instanceof Error ? err.message : 'Save failed');
     }
-  }, [selectedFiles, configFiles, configPath, currentTexts]);
+  }, [selectedFiles, configFiles, configPath, currentTexts, isNoteworthy]);
 
   const pollKlipperStatusAfterRestart = useCallback(async () => {
     const maxAttempts = 24;
@@ -768,7 +786,7 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
             <div className="flex-1 overflow-y-auto p-4">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-xs text-[var(--color-text-secondary)]">
-                  {selectedFiles.size} of {filenames.length} files selected
+                  {reviewFiles.length} of {filenames.length} files to save
                 </span>
               </div>
               <div className="space-y-1">
@@ -816,7 +834,7 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
               </div>
               {hiddenFileCount > 0 && (
                 <p className="mt-2 text-[10px] text-[var(--color-text-secondary)]">
-                  {hiddenFileCount} unchanged file{hiddenFileCount !== 1 ? 's' : ''} hidden — still selected for save
+                  {hiddenFileCount} unchanged file{hiddenFileCount !== 1 ? 's' : ''} hidden — not saved
                 </p>
               )}
             </div>
