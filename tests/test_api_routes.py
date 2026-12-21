@@ -516,7 +516,10 @@ def test_project_save_allows_plain_and_nested_filenames(monkeypatch, tmp_path):
     # parent ref when it's a whole segment); './' prefix is dot-stripped.
     assert (tmp_path / 'p' / 'a..b.cfg').is_file()
     assert (tmp_path / 'p' / 'nested' / 'x.cfg').is_file()
-    assert not (tmp_path / 'p' / '..').exists()
+    # Containment sweep: nothing may land outside project_dir ('..' on a
+    # Path is a lexical parent join, so a literal exists() check on it is
+    # vacuous — assert the sandbox root holds only the project dir).
+    assert [f.name for f in tmp_path.iterdir()] == ['p']
 
 
 def test_save_project_invalid_name(monkeypatch, tmp_path):
