@@ -15,9 +15,22 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
 import api.ai_routes as ai_routes  # noqa: E402
+import main as backend_main  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
 def _no_native_tools_probes(monkeypatch):
     monkeypatch.setattr(ai_routes, '_spawn_native_tools_probe',
                         lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_startup_self_heal(monkeypatch):
+    """Lifespan boots on each module's first TestClient request, and it
+    runs a REAL sidebar self-heal: host discovery + a sidebar rebuild
+    against whatever config layout this machine happens to have
+    (integrity audit: hermeticity leak — results depended on the dev
+    box's ~/printer_data). Tests of self-heal itself call
+    services.mainsail_sidebar directly and are unaffected."""
+    monkeypatch.setattr(backend_main, 'self_heal_sidebar',
+                        lambda *a, **k: 'skipped(test)')
