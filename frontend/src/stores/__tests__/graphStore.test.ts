@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Connection } from '@xyflow/react';
 import type { AppNode, AppEdge } from '@/types/graph';
@@ -1527,13 +1528,12 @@ describe('graphStore structure actions', () => {
   // Sync step 5 (integrity audit: zero coverage): user-drawn comm edges
   // carry derived data — isNotIncluded and commType — that must be
   // RECOMPUTED on every sync, never frozen at draw time.
-  // SCOPED LEGS (round-2 review): step 5's include-edge lookup resolves
-  // printerHwNode as the FIRST node owning printer.cfg — graphBuilder
-  // inserts the SBC first, so for a board genuinely included by
-  // printer.cfg that leg mis-targets the SBC and mis-flags
-  // isNotIncluded=true (reported separately as a product finding,
-  // fix-out-of-scope here). The legs below are the bug-free ones:
-  // file-identity false-leg and the commType refresh.
+  // UPDATE (fix/graph-step5-sbc-shadowing): the SBC-shadowing mis-flag
+  // that the round-2 review scoped OUT of the audit legs is now pinned
+  // below (plus a source-level lock on the lookup idiom); step 4's
+  // phantom-edge sibling is pinned at the 'does not create a phantom
+  // config edge' test. The legs below are the file-identity false-leg
+  // and the commType refresh.
   it('sync recomputes isNotIncluded on communication edges (step 5)', () => {
     const cfg = (filename: string, includes: string[], mcus: Record<string, Array<[string, string]>>) => ({
       filename,
@@ -1601,4 +1601,84 @@ describe('graphStore structure actions', () => {
     // refresh the drawn edge's commType usb -> canbus.
     useGraphStore.getState().syncGraphWithConfig('toolhead_board.cfg');
     expect((useGraphStore.getState().edges.find((e) => e.id === 'comm1')!.data as Record<string, unknown>).commType).toBe('canbus');
+  });
+
+  // Product-bug pin (audit follow-up): step 5 resolved "the printer.cfg
+  // node" as the FIRST hardware node whose configFile === 'printer.cfg'.
+  // printer.cfg hosts BOTH the primary mainboard [mcu] and the SBC
+  // host_mcu, and graphBuilder inserts the SBC first — so the lookup
+  // asked "does an include edge reach the SBC?", which never exists
+  // (step 4 correctly attaches include edges to the PRIMARY node), and
+  // every genuinely included off-file board was mis-flagged not-included
+  // (dashed grey) for the rest of the editing session.
+  it('sync clears isNotIncluded for boards included by printer.cfg even though the SBC also owns printer.cfg (step 5 SBC-shadowing)', () => {
+    const cfg = (filename: string, includes: string[], mcus: Record<string, Array<[string, string]>>) => ({
+      filename,
+      sections: [
+        ...includes.map((inc, i) => ({ section_type: 'include', section_name: inc, full_header: `include ${inc}`, line_number: i, params: [], header_comments: [], trailing_comments: [], is_commented_out: false })),
+        ...Object.entries(mcus).map(([name, params], i) => ({
+          section_type: 'mcu', section_name: name,
+          full_header: name === 'mainboard' ? 'mcu mainboard' : name === 'host_mcu' ? 'mcu host_mcu' : `mcu ${name}`,
+          line_number: 100 + i,
+          params: params.map(([k, v]) => ({ key: k, value: v, is_commented_out: false, comment: '', separator: ':' })),
+          header_comments: [], trailing_comments: [], is_commented_out: false,
+        })),
+      ],
+      includes, header_comments: [], raw_text: '',
+    });
+    useConfigStore.getState().setConfigFile('printer.cfg', cfg('printer.cfg', ['toolhead_board.cfg'], { mainboard: [], host_mcu: [] }));
+    useConfigStore.getState().setConfigFile('toolhead_board.cfg', cfg('toolhead_board.cfg', [], { ebbtool: [['canbus_uuid', 'aabbccddeeff']] }));
+    useConfigStore.getState().setConfigFile('orphan_board.cfg', cfg('orphan_board.cfg', [], { stray: [] }));
+    useGraphStore.setState({
+      nodes: [
+        // SBC FIRST — graphBuilder insertion order; it used to win the lookup.
+        makeHwNode('sbc', { hardwareType: 'sbc', configFile: 'printer.cfg', mcuName: 'host_mcu', isPrimary: false }),
+        makeHwNode('mainboard', { hardwareType: 'mainboard', configFile: 'printer.cfg', mcuName: 'mainboard', isPrimary: true }),
+        makeHwNode('toolhead', { hardwareType: 'toolhead', configFile: 'toolhead_board.cfg', mcuName: 'ebbtool', isPrimary: false }),
+        makeHwNode('orphan', { hardwareType: 'toolhead', configFile: 'orphan_board.cfg', mcuName: 'stray', isPrimary: false }),
+      ],
+      edges: [
+        // Step 4's canonical include shape: board -> primary (mainboard).
+        { id: 'inc1', source: 'toolhead', target: 'mainboard', data: { edgeType: 'configuration' }, type: 'configuration' } as AppEdge,
+        { id: 'commTool', source: 'sbc', target: 'toolhead', data: { edgeType: 'communication', commType: 'canbus', isNotIncluded: true }, type: 'communication' } as AppEdge,
+        { id: 'commOrphan', source: 'sbc', target: 'orphan', data: { edgeType: 'communication', commType: 'usb', isNotIncluded: false }, type: 'communication' } as AppEdge,
+      ],
+    });
+
+    useGraphStore.getState().syncGraphWithConfig('printer.cfg');
+
+    const flag = (id: string) =>
+      (useGraphStore.getState().edges.find((e) => e.id === id)!.data as Record<string, unknown>).isNotIncluded;
+    // toolhead_board.cfg is a direct include of printer.cfg — the same law
+    // graphBuilder's build-time isIncluded() applies. Must read as included.
+    expect(flag('commTool')).toBe(false);
+    // CONTROL: orphan_board.cfg is NOT included by printer.cfg — the flag
+    // must flip false -> true, so the fix cannot be "never flag anything".
+    expect(flag('commOrphan')).toBe(true);
+  });
+
+  it('graphStore never resolves the printer.cfg node by configFile identity (SBC-shadowing pattern lock)', () => {
+    // Both step-4 (phantom include edges) and step-5 (mis-flagged comm
+    // edges) bugs came from the SAME lookup idiom: resolving "the
+    // printer.cfg node" as a node-PROPERTY identity test,
+    // `n.data...configFile === 'printer.cfg'`, which loses the tie to
+    // whichever node (the SBC) sits first. The law: filter candidate
+    // nodes by file, then PREFER isPrimary. The identity form must not
+    // come back to production source.
+    const src = readFileSync(new URL('../graphStore.ts', import.meta.url), 'utf8');
+    const pattern = /\.configFile\s*===\s*['"]printer\.cfg['"]/;
+    expect(pattern.test(src)).toBe(false);
+    // Self-test the detector: catches the forbidden shape…
+    expect(pattern.test(
+      "nodes.find((n) => (n.data as Record<string, unknown>).configFile === 'printer.cfg')",
+    )).toBe(true);
+    // …and must NOT catch the legitimate bare-variable comparisons
+    // (a destructured value, or a board's OWN file fact — never a node
+    // identity lookup).
+    expect(pattern.test(
+      "const srcIsPrimary = Boolean(d.isPrimary) || srcFile === 'printer.cfg'",
+    )).toBe(false);
+    expect(pattern.test(
+      "if (hwConfigFile === 'printer.cfg') { isNotIncluded = false }",
+    )).toBe(false);
   });

@@ -2148,9 +2148,21 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       const sbcNode = get().nodes.find(
         (n) => n.type === 'hardware' && (n.data as Record<string, unknown>).hardwareType === 'sbc',
       );
-      const printerHwNode = get().nodes.find(
-        (n) => n.type === 'hardware' && (n.data as Record<string, unknown>).configFile === 'printer.cfg',
-      );
+      // SBC-shadowing fix: printer.cfg hosts BOTH the primary mainboard
+      // [mcu] and the SBC host_mcu, and graphBuilder inserts the SBC
+      // FIRST — the old find(configFile === 'printer.cfg') identity
+      // lookup lost that tie to the SBC, so the include-edge check below
+      // (edges step 4 correctly attaches to the PRIMARY node) could
+      // never match, and genuinely included off-file boards were
+      // mis-flagged isNotIncluded=true for the whole editing session.
+      // Same filter-then-prefer-isPrimary idiom as step 4 above.
+      const printerCfgHwNodes = get().nodes.filter((n) => {
+        if (n.type !== 'hardware') return false;
+        const nodeFile = (n.data as Record<string, unknown>).configFile as string || '';
+        return nodeFile.replace(/^.*[\\/]/, '') === 'printer.cfg';
+      });
+      const printerHwNode =
+        printerCfgHwNodes.find((n) => Boolean((n.data as Record<string, unknown>).isPrimary)) ?? printerCfgHwNodes[0];
       if (sbcNode) {
         const allCommEdges = get().edges.filter(
           (e) => (e.data as Record<string, unknown>)?.edgeType === 'communication',
