@@ -1657,28 +1657,92 @@ describe('graphStore structure actions', () => {
     expect(flag('commOrphan')).toBe(true);
   });
 
+  it('sync still finds the primary when printer.cfg names its [mcu] (isPrimary flag absent — SBC-never-wins fallback)', () => {
+    // graphBuilder flags isPrimary ONLY for an unnamed [mcu]
+    // (graphBuilder.ts: `mcu.hwType === 'mainboard' && !mcu.name`), so a
+    // project with [mcu mainboard] carries NO primary flag. The old
+    // position-0 fallback landed on the insertion-first SBC — same
+    // shadowing result through a different door. Resolution order must
+    // be: isPrimary -> first NON-SBC candidate -> position.
+    const cfg = (filename: string, includes: string[], mcus: Record<string, Array<[string, string]>>) => ({
+      filename,
+      sections: [
+        ...includes.map((inc, i) => ({ section_type: 'include', section_name: inc, full_header: `include ${inc}`, line_number: i, params: [], header_comments: [], trailing_comments: [], is_commented_out: false })),
+        ...Object.entries(mcus).map(([name, params], i) => ({
+          section_type: 'mcu', section_name: name, full_header: `mcu ${name}`,
+          line_number: 100 + i,
+          params: params.map(([k, v]) => ({ key: k, value: v, is_commented_out: false, comment: '', separator: ':' })),
+          header_comments: [], trailing_comments: [], is_commented_out: false,
+        })),
+      ],
+      includes, header_comments: [], raw_text: '',
+    });
+    useConfigStore.getState().setConfigFile('printer.cfg', cfg('printer.cfg', ['toolhead_board.cfg'], { mainboard: [], host_mcu: [] }));
+    useConfigStore.getState().setConfigFile('toolhead_board.cfg', cfg('toolhead_board.cfg', [], { ebbtool: [['canbus_uuid', 'aabbccddeeff']] }));
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('sbc', { hardwareType: 'sbc', configFile: 'printer.cfg', mcuName: 'host_mcu', isPrimary: false }),
+        // NAMED mcu, isPrimary NOT SET — the builder-realistic named-[mcu] shape.
+        makeHwNode('mainboard', { hardwareType: 'mainboard', configFile: 'printer.cfg', mcuName: 'mainboard' }),
+        makeHwNode('toolhead', { hardwareType: 'toolhead', configFile: 'toolhead_board.cfg', mcuName: 'ebbtool', isPrimary: false }),
+      ],
+      edges: [
+        { id: 'inc1', source: 'toolhead', target: 'mainboard', data: { edgeType: 'configuration' }, type: 'configuration' } as AppEdge,
+        { id: 'commTool', source: 'sbc', target: 'toolhead', data: { edgeType: 'communication', commType: 'canbus', isNotIncluded: true }, type: 'communication' } as AppEdge,
+      ],
+    });
+
+    useGraphStore.getState().syncGraphWithConfig('printer.cfg');
+    expect((useGraphStore.getState().edges.find((e) => e.id === 'commTool')!.data as Record<string, unknown>).isNotIncluded).toBe(false);
+    // And no phantom configuration edge touching the SBC: a positional
+    // fallback in step 4 would ADD toolhead->sbc (isPairEdge only dedupes
+    // the mainboard pair), and step 5 would then "see" that edge — the
+    // two mutations self-heal each other, so this shape must assert BOTH
+    // the flag AND the edge set (mutation-verified: either fallback alone
+    // reddens one leg).
+    expect(
+      useGraphStore.getState().edges.filter(
+        (e) => (e.data as Record<string, unknown>)?.edgeType === 'configuration' &&
+               (e.source === 'sbc' || e.target === 'sbc'),
+      ),
+    ).toEqual([]);
+  });
+
   it('graphStore never resolves the printer.cfg node by configFile identity (SBC-shadowing pattern lock)', () => {
     // Both step-4 (phantom include edges) and step-5 (mis-flagged comm
     // edges) bugs came from the SAME lookup idiom: resolving "the
     // printer.cfg node" as a node-PROPERTY identity test,
     // `n.data...configFile === 'printer.cfg'`, which loses the tie to
     // whichever node (the SBC) sits first. The law: filter candidate
-    // nodes by file, then PREFER isPrimary. The identity form must not
-    // come back to production source.
+    // nodes by file, then PREFER isPrimary (then non-SBC — the builder
+    // only flags unnamed [mcu]). The identity form must not come back to
+    // production source. SCOPE NOTE: the scan set must follow the code if
+    // sync logic is ever extracted to a helper file. This lock is
+    // defense-in-depth; the behavior pins above are the primary guard.
     const src = readFileSync(new URL('../graphStore.ts', import.meta.url), 'utf8');
-    const pattern = /\.configFile\s*===\s*['"]printer\.cfg['"]/;
+    const pattern =
+      /\.configFile\s*(?:===?|!==?)\s*['"`]printer\.cfg['"`]|\.configFile\s*\??\.\s*(?:endsWith|includes)\(\s*['"`]printer\.cfg['"`]/;
     expect(pattern.test(src)).toBe(false);
-    // Self-test the detector: catches the forbidden shape…
+    // Self-test the detector: catches the forbidden shapes — ===, == typo,
+    // endsWith, backticks (all the same order-losing identity lookup).
     expect(pattern.test(
       "nodes.find((n) => (n.data as Record<string, unknown>).configFile === 'printer.cfg')",
     )).toBe(true);
+    expect(pattern.test("nodes.find((n) => n.data.configFile == 'printer.cfg')")).toBe(true);
+    expect(pattern.test('nodes.find((n) => n.data.configFile?.endsWith("printer.cfg"))')).toBe(true);
+    expect(pattern.test('nodes.find((n) => n.data.configFile === `printer.cfg`)')).toBe(true);
     // …and must NOT catch the legitimate bare-variable comparisons
     // (a destructured value, or a board's OWN file fact — never a node
-    // identity lookup).
+    // identity lookup). A variable-laundered lookup (`const cf =
+    // n.data.configFile; cf === …`) bypasses this regex by design —
+    // only the behavior pins catch it.
     expect(pattern.test(
       "const srcIsPrimary = Boolean(d.isPrimary) || srcFile === 'printer.cfg'",
     )).toBe(false);
     expect(pattern.test(
       "if (hwConfigFile === 'printer.cfg') { isNotIncluded = false }",
+    )).toBe(false);
+    expect(pattern.test(
+      "return nodeFile.replace(/^.*[\\\\/]/, '') === 'printer.cfg'",
     )).toBe(false);
   });

@@ -20,6 +20,9 @@ type FirmwareSeverity = FirmwareBoardRow['severity'];
 // The same palette saveButtonClass.ts established for the Save button —
 // colour tokens only, no structural or disabled: classes.
 const BUTTON_COLORS: Record<FirmwareSeverity, string> = {
+  // green is deliberately unreachable from getFirmwareStatusButtonClass
+  // (up-to-date paints neutral); the entry is a frozen palette reference
+  // keeping Record exhaustiveness — do not re-wire a caller to it.
   green: 'bg-[var(--color-success-strong)] text-white hover:bg-[var(--color-success-hover)]',
   yellow: 'bg-[var(--color-warning)] text-[var(--color-on-warning)] hover:opacity-90',
   red: 'bg-[var(--color-danger-strong)] text-white hover:bg-[var(--color-danger-hover)]',
