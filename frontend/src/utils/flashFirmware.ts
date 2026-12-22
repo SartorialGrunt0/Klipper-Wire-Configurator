@@ -28,12 +28,18 @@ const BUTTON_COLORS: Record<FirmwareSeverity, string> = {
 
 /**
  * The toolbar Flash button's status colour — the SAVE button's vocabulary
- * (grey = nothing to report, green = healthy, yellow = warning, red =
- * error), shared through the same BUTTON_COLORS map so the two buttons can
- * never drift. Colour tokens only; the toolbar owns structure/disabled.
+ * (grey = nothing to report, yellow = warning, red = error), shared through
+ * the same BUTTON_COLORS map so the two buttons can never drift on the
+ * states they share. One deliberate asymmetry: 'green' (everything up to
+ * date) paints NEUTRAL, not the Save button's dirty-green — the Save green
+ * means "there is something to save", while "all boards current" means
+ * exactly the opposite, and an actionable green on a no-op invites a click
+ * that has nothing to do. Colour tokens only; the toolbar owns
+ * structure/disabled.
  */
 export function getFirmwareStatusButtonClass(severity: FirmwareSeverity | null): string {
-  return severity ? BUTTON_COLORS[severity] || BUTTON_COLORS.neutral : BUTTON_COLORS.neutral;
+  if (!severity || severity === 'green') return BUTTON_COLORS.neutral;
+  return BUTTON_COLORS[severity] || BUTTON_COLORS.neutral;
 }
 
 /** The board's flashed version when it RESOLVED; '' for unknown (D7 —
