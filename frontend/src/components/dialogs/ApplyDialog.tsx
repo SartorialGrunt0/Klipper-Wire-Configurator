@@ -781,9 +781,18 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
           {/* Left: file list — only files with something notable (new,
               removed, changed, or validation findings) are shown; unchanged
               files are hidden to keep the review surface small. Checkboxes
-              select/deselect what gets written on save. */}
+              select/deselect what gets written on save.
+              DISPLAY GATE: while the export/diff is still in flight every
+              file is UNKNOWN (fail-open noteworthy law preserved — the
+              save payload still includes them), so the list would first
+              render ALL files checked and then collapse. Nothing is shown
+              until the first computation lands. */}
           <div className={`flex flex-col ${showReviewPanel ? 'w-52 shrink-0 border-r border-[var(--color-bg-tertiary)]' : 'flex-1'}`}>
             <div className="flex-1 overflow-y-auto p-4">
+              {diffLoading ? (
+                <p className="text-xs text-[var(--color-text-secondary)] text-center py-8">Generating diff...</p>
+              ) : (
+              <>
               <div className="flex items-center justify-between mb-2">
                 <span className="text-xs text-[var(--color-text-secondary)]">
                   {reviewFiles.length} of {filenames.length} files to save
@@ -836,6 +845,8 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
                 <p className="mt-2 text-[10px] text-[var(--color-text-secondary)]">
                   {hiddenFileCount} unchanged file{hiddenFileCount !== 1 ? 's' : ''} hidden — not saved
                 </p>
+              )}
+              </>
               )}
             </div>
           </div>
