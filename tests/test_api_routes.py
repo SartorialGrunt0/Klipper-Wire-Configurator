@@ -581,3 +581,4 @@ def test_retired_surfaces_absent_from_openapi():
     assert '/api/native/status' in paths  # anti-vacuity guard
     assert not [p for p in paths if p.startswith('/api/projects')]
     assert not [p for p in paths if p.startswith('/ai/chat/changes')]
+    assert not [p for p in paths if p.startswith('/api/native/firmware')]

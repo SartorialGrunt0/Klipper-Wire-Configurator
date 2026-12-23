@@ -152,40 +152,6 @@ def test_flash_state_route_includes_print_guard(monkeypatch, tmp_path):
     assert response.json()['print_guard'] == 'unreadable'
 
 
-def test_legacy_firmware_flash_route_forwards_and_maps_keys(monkeypatch, tmp_path):
-    # B-G3: the legacy sync /firmware/flash route is still live and shares
-    # the plan/execute service layer — pin its wiring (argument forwarding +
-    # the checkout_path->klipper_path legacy key mapping) so a refactor of
-    # the native routes can't silently drop or reshape it.
-    import services.klipper_firmware as klipper_firmware_module
-
-    captured = {}
-
-    def fake_flash_target(target, checkout_path=None, flash_device=None, flash_method=None):
-        captured.update(target=target, checkout_path=checkout_path,
-                        flash_device=flash_device, flash_method=flash_method)
-        return {
-            'success': True, 'error': None, 'log': 'ok', 'returncode': 0,
-            'checkout_path': str(tmp_path),
-            'flash_device': flash_device or '', 'flash_method': flash_method or '',
-        }
-
-    monkeypatch.setattr(klipper_firmware_module, 'flash_flash_target', fake_flash_target)
-
-    response = client.post('/api/native/firmware/flash', json={
-        'checkout_path': str(tmp_path),
-        'flash_device': '/dev/ttyACM0',
-        'flash_method': 'make_flash',
-    })
-
-    assert response.status_code == 200
-    assert captured == {'target': 'klipper', 'checkout_path': str(tmp_path),
-                        'flash_device': '/dev/ttyACM0', 'flash_method': 'make_flash'}
-    body = response.json()
-    assert body['klipper_path'] == str(tmp_path)  # _legacy_result_keys mapping
-    assert body['success'] is True
-
-
 def test_blocking_subprocess_routes_are_sync():
     """Blocking subprocess/socket/file routes must run in the threadpool,
     not on the FastAPI event loop (a frozen loop stalls AI chat, config
@@ -208,11 +174,6 @@ def test_blocking_subprocess_routes_are_sync():
         native_routes.save_flash_target,
         native_routes.download_flash_target_artifact,
         native_routes.delete_saved_flash_target_artifact,
-        native_routes.klipper_firmware_state,
-        native_routes.update_klipper_firmware_config,
-        native_routes.preview_klipper_firmware_config,
-        native_routes.build_klipper_firmware_api,
-        native_routes.flash_klipper_firmware_api,
     ]
     for route in blocking_routes:
         assert asyncio.iscoroutinefunction(route) is False, f"{route.__name__} is still async"
@@ -1147,36 +1108,8 @@ def test_flash_artifact_and_profile_routes(monkeypatch, tmp_path):
     assert deleted.json() == {'status': 'deleted', 'name': 'board'}
 
 
-def test_klipper_firmware_preview_artifact_and_layout_routes(monkeypatch, tmp_path):
+def test_layout_persistence_routes(monkeypatch):
     seen = {}
-    def fake_preview(assignments, path):
-        seen['preview'] = (assignments, path)
-        return {'config_diff': 'diff'}
-    monkeypatch.setattr(native_routes, 'preview_klipper_menuconfig', fake_preview)
-    resp = client.post('/api/native/firmware/preview', json={
-        'klipper_path': '/klipper', 'assignments': [{'symbol': 'A', 'value': 'y'}],
-    })
-    assert resp.status_code == 200
-    assert resp.json() == {'config_diff': 'diff'}
-    assert seen['preview'] == ([('A', 'y')], '/klipper')
-
-    artifact = tmp_path / 'klipper.bin'
-    artifact.write_bytes(b'klipper-fw')
-    monkeypatch.setattr(
-        native_routes, 'get_klipper_firmware_artifact_path',
-        lambda filename, path: (_ for _ in ()).throw(ValueError('bad')),
-    )
-    assert client.get('/api/native/firmware/artifacts/x.bin').status_code == 400
-    monkeypatch.setattr(
-        native_routes, 'get_klipper_firmware_artifact_path',
-        lambda filename, path: (_ for _ in ()).throw(FileNotFoundError('missing')),
-    )
-    assert client.get('/api/native/firmware/artifacts/x.bin').status_code == 404
-    monkeypatch.setattr(native_routes, 'get_klipper_firmware_artifact_path', lambda filename, path: artifact)
-    dl = client.get('/api/native/firmware/artifacts/klipper.bin')
-    assert dl.status_code == 200
-    assert dl.content == b'klipper-fw'
-
     monkeypatch.setattr(native_routes, 'load_layout', lambda: {'panels': [1]})
     assert client.get('/api/native/layout').json() == {'layout': {'panels': [1]}}
     monkeypatch.setattr(native_routes, 'load_layout', lambda: None)

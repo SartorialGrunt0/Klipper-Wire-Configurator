@@ -105,8 +105,8 @@ On a non-Linux machine the backend boots with its off-host warning and the app i
 | ID | Requirement | Surface | Primary implementation |
 | --- | --- | --- | --- |
 | REQ-FW-01 | The UI shall expose firmware tooling for both Klipper and Katapult targets. | Native UI | [frontend/src/components/dialogs/FirmwareDialog.tsx](frontend/src/components/dialogs/FirmwareDialog.tsx), [backend/api/native_routes.py](backend/api/native_routes.py) |
-| REQ-FW-02 | The backend shall load current Kconfig state, expose editable fields, preview changes, and persist target `.config` assignments. | Native UI | [backend/api/native_routes.py](backend/api/native_routes.py), [backend/services/flash_targets.py](backend/services/flash_targets.py), [backend/services/klipper_firmware.py](backend/services/klipper_firmware.py) |
-| REQ-FW-03 | The backend shall build flash targets, run target-specific flash commands, and expose generated artifacts for download. | Native UI | [backend/api/native_routes.py](backend/api/native_routes.py), [backend/services/flash_targets.py](backend/services/flash_targets.py), [backend/services/klipper_firmware.py](backend/services/klipper_firmware.py) |
+| REQ-FW-02 | The backend shall load current Kconfig state, expose editable fields, preview changes, and persist target `.config` assignments. | Native UI | [backend/api/native_routes.py](backend/api/native_routes.py), [backend/services/flash_targets.py](backend/services/flash_targets.py) |
+| REQ-FW-03 | The backend shall build flash targets, run target-specific flash commands, and expose generated artifacts for download. | Native UI | [backend/api/native_routes.py](backend/api/native_routes.py), [backend/services/flash_targets.py](backend/services/flash_targets.py) |
 | REQ-FW-04 | The firmware workflow shall surface flash-device candidates such as USB serial, UART, DFU VID:PID, and RP2040 mass-storage shortcuts when the target supports them. | Native UI | [backend/services/flash_targets.py](backend/services/flash_targets.py), [frontend/src/components/dialogs/FirmwareDialog.tsx](frontend/src/components/dialogs/FirmwareDialog.tsx) |
 
 ### Macro Designer

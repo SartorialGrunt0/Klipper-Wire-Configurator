@@ -132,7 +132,6 @@ The backend parser/exporter is the source of truth for config text. The graph an
 | Warning acknowledgements | Persist accepted unknown-section warnings. | [backend/services/warning_acknowledgments.py](backend/services/warning_acknowledgments.py) |
 | Native device/filesystem/state helpers | Platform fact + off-host warning text (boot warnings only), config file I/O, layout/settings persistence, Klipper socket API. | [backend/services/native_services.py](backend/services/native_services.py) |
 | Shared flash target engine | Kconfig state, artifact discovery, build/flash orchestration for Klipper and Katapult. | [backend/services/flash_targets.py](backend/services/flash_targets.py) |
-| Klipper compatibility wrapper | Target-specific wrappers and legacy payload keys for Klipper firmware flow. | [backend/services/klipper_firmware.py](backend/services/klipper_firmware.py) |
 
 ## 6. Major Feature Flows
 
@@ -201,9 +200,9 @@ Key maintenance point:
 
 ### 6.8 Firmware tooling
 
-1. [frontend/src/components/dialogs/FirmwareDialog.tsx](frontend/src/components/dialogs/FirmwareDialog.tsx) is the only UI entry point.
-2. The dialog talks to native firmware routes via [frontend/src/services/api.ts](frontend/src/services/api.ts).
-3. [backend/api/native_routes.py](backend/api/native_routes.py) forwards requests to [backend/services/flash_targets.py](backend/services/flash_targets.py) or [backend/services/klipper_firmware.py](backend/services/klipper_firmware.py).
+1. [frontend/src/components/flash-wizard/FlashWizardDialog.tsx](frontend/src/components/flash-wizard/FlashWizardDialog.tsx) is the only UI entry point.
+2. The wizard talks to the `/api/native/flash/{target}/*` routes via [frontend/src/services/api.ts](frontend/src/services/api.ts).
+3. [backend/api/native_routes.py](backend/api/native_routes.py) forwards requests to [backend/services/flash_targets.py](backend/services/flash_targets.py).
 4. The service layer resolves target checkouts, loads Kconfig state, determines flash-device candidates, runs build/flash commands, and exposes artifacts.
 
 ### 6.9 Macro designer
@@ -246,7 +245,7 @@ If you need to change a specific area, start here.
 | Parser fidelity or round-trip correctness | [backend/parser/config_parser.py](backend/parser/config_parser.py), [backend/parser/config_writer.py](backend/parser/config_writer.py) | [tests/test_roundtrip.py](tests/test_roundtrip.py), [tests/test_save_config_handling.py](tests/test_save_config_handling.py), [tests/test_diff_roundtrip.py](tests/test_diff_roundtrip.py) |
 | Validation rules | [backend/parser/validator.py](backend/parser/validator.py) | [backend/parser/config_schema.py](backend/parser/config_schema.py), [tests/test_delta_validation.py](tests/test_delta_validation.py), [tests/test_warning_acknowledgments.py](tests/test_warning_acknowledgments.py) |
 | Native file/device behavior | [backend/services/native_services.py](backend/services/native_services.py) | [backend/api/native_routes.py](backend/api/native_routes.py), [frontend/src/stores/nativeStore.ts](frontend/src/stores/nativeStore.ts) |
-| Firmware build/flash behavior | [backend/services/flash_targets.py](backend/services/flash_targets.py), [backend/services/klipper_firmware.py](backend/services/klipper_firmware.py) | [backend/api/native_routes.py](backend/api/native_routes.py), [frontend/src/components/dialogs/FirmwareDialog.tsx](frontend/src/components/dialogs/FirmwareDialog.tsx) |
+| Firmware build/flash behavior | [backend/services/flash_targets.py](backend/services/flash_targets.py) | [backend/api/native_routes.py](backend/api/native_routes.py), [frontend/src/components/flash-wizard/FlashWizardDialog.tsx](frontend/src/components/flash-wizard/FlashWizardDialog.tsx) |
 | Macro designer behavior | [frontend/src/components/dialogs/MacroDesignerDialog.tsx](frontend/src/components/dialogs/MacroDesignerDialog.tsx) | [frontend/src/stores/macroDesignerStore.ts](frontend/src/stores/macroDesignerStore.ts), [frontend/src/utils/macroDesigner.ts](frontend/src/utils/macroDesigner.ts), [frontend/src/utils/gcodeSimulator.ts](frontend/src/utils/gcodeSimulator.ts) |
 | Installer/service lifecycle | [scripts/install.sh](scripts/install.sh) | [scripts/run-service.sh](scripts/run-service.sh), [README.md](README.md) |
 
