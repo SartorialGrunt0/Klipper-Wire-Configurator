@@ -124,7 +124,7 @@ AUTOMATED_SUITES = (
             "REQ-VAL-02",
             "REQ-OUT-01",
         ),
-        description="Strict pass/fail validation of the core editor API: single/multi-file import, validate, export, generate, examples, schema, reference docs, project persistence, and warning acknowledgements.",
+        description="Strict pass/fail validation of the core editor API: single/multi-file import, validate, export, generate, examples, schema, reference docs, and warning acknowledgements.",
         selectors=(
             "tests/test_api_routes.py",
         ),

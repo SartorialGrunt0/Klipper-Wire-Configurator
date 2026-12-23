@@ -252,7 +252,6 @@ def build_project_context(configs: dict) -> ProjectGcodeContext:
         flag_values=frozenset(flag_values))
 
 
-
 # ── gcode body token scan ───────────────────────────────────────────────
 
 _COMMENT_RE = re.compile(r";.*$")
