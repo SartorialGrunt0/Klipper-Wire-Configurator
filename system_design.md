@@ -11,7 +11,7 @@ The application is built from four main layers:
 1. Frontend SPA: React 19 + Zustand + React Flow under [frontend/src](frontend/src).
 2. API/backend: FastAPI routes and service logic under [backend](backend).
 3. Reference corpus and generated assets: bundled reference configs/docs under [reference](reference) and generated frontend copies under [frontend/public/reference](frontend/public/reference).
-4. Persistent local state: project saves under [backend/projects](backend/projects) and native app state under `~/.config/klipper-wire-configurator` for layout, settings, and acknowledged warnings.
+4. Persistent local state: native app state under `~/.config/klipper-wire-configurator` for layout, settings, and acknowledged warnings.
 
 At a high level the runtime path is:
 
@@ -111,7 +111,7 @@ The backend parser/exporter is the source of truth for config text. The graph an
 
 | Route layer | Responsibility | File |
 | --- | --- | --- |
-| Standard config API | Import, parse, validate, export, generate, examples, schema, and project save/load. | [backend/api/routes.py](backend/api/routes.py) |
+| Standard config API | Import, parse, validate, export, generate, examples, and schema. | [backend/api/routes.py](backend/api/routes.py) |
 | Native API | Native status, filesystem access, devices, layout, Klipper control, firmware tooling. | [backend/api/native_routes.py](backend/api/native_routes.py) |
 | AI chat API | Provider proxying, docs grounding, embedded MCP tools (native function calling for all providers by default; text ```` ```tool ```` protocol as a per-request escape hatch), stop-event signaling, and tool-mediated config editing behind an approval gate. | [backend/api/ai_routes.py](backend/api/ai_routes.py) |
 
@@ -260,7 +260,6 @@ If you need to change a specific area, start here.
 - The backend does not observe client disconnects, so the Stop feature needs both a client-side fetch abort and the `/ai/chat/stop` endpoint with a shared in-process `requestId` -> stop-event registry. Uvicorn reload must stay off (or `KWC_RELOAD=1` be used deliberately) so the registry is shared by the serving process.
 - A trailing system message (task anchor) points the model at the user's latest message; Anthropic's payload builder merges every system message into the top-level `system` field so the anchor survives alongside the main prompt; OpenAI-compatible requests merge system messages into a single leading `system` message by default (`mergeSystemMessages`) for the same reason on strict chat templates.
 - Printer memory is a backend-owned JSON file injected into every request; the model proposes updates via a fenced `printer-memory` block that the user reviews before anything is saved. A blank memory triggers an auto-fill prompt instructing the model to investigate config files and example configs.
-- The current frontend does not call the backend project save/load/list API in [backend/api/routes.py](backend/api/routes.py); treat those endpoints as backend-ready, not user-visible.
 - Native layout persistence and warning acknowledgement persistence are separate concerns stored in different files under the native app state directory.
 - The existing `tests/test_roundtrip.py` and `tests/test_diff_roundtrip.py` files are useful diagnostics, but they are not strict assertion suites. Treat them as informational until converted.
 - Security posture is trusted-LAN by decision, not omission (see [SECURITY.md](SECURITY.md)): the only key gate is route-level in `mcp_endpoint` in [backend/main.py](backend/main.py) (`services/api_keys.py` is the store; zero keys = open). The app has no auth path at all — the chat reaches MCP in-process, never over `/api/mcp`. Two guards run app-wide regardless of keys: the DNS-rebinding Host guard (state-changing methods must name this machine) and path containment in [backend/services/path_containment.py](backend/services/path_containment.py) for every request-supplied path in the native routes. Secrets law: stored secrets (AI provider key, Moonraker token) are write-only over HTTP — GETs return presence flags, and callers resolve values server-side (`ai_routes._resolve_api_key`, `native_services._moonraker_api_key`).

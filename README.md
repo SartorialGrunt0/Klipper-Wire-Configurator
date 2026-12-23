@@ -212,7 +212,7 @@ After startup:
 
 ## Environment variables
 
-Runtime overrides read by the backend (all optional):
+Selected runtime overrides read by the backend (all optional; security and AI-chat flags are documented in [SECURITY.md](SECURITY.md) and [docs/AI_CHAT.md](docs/AI_CHAT.md)):
 
 | Variable | Purpose | Default |
 | --- | --- | --- |
@@ -224,7 +224,9 @@ Runtime overrides read by the backend (all optional):
 | `KWC_KLIPPY_LOG` | `klippy.log` path used for error extraction | `~/printer_data/logs/klippy.log` |
 | `KWC_KLIPPER_PATH` | Klipper firmware checkout path (flash target) | `~/klipper` |
 | `KWC_KATAPULT_PATH` | Katapult firmware checkout path (flash target) | `~/katapult` |
-| `KWC_MINIMAL_PROMPT` | Set `1` to send only the tool list in AI chat (experiment gate) | off |
-| `KWC_NO_SYSTEM` | Set `1` to send no system content at all in AI chat (experiment gate) | off |
+| `KWC_MINIMAL_PROMPT` | Any non-`0` value sends only the tool list in AI chat (experiment gate) | off |
+| `KWC_NO_SYSTEM` | Any non-`0` value sends no system content at all in AI chat (experiment gate) | off |
 | `KWC_EDIT_APPROVAL_TIMEOUT` | Seconds before a pending edit approval times out | `90` |
 | `KWC_FLASH_DEBUG` | Set `1` for DEBUG-level logging in `backend/flash.log` | off |
+| `KWC_PORT` | Backend HTTP port (also used by the Mainsail sidebar link) | `8099` |
+| `KWC_RELOAD` | Set `1` to enable uvicorn auto-reload (dev only; splits the in-process chat stop/session registries) | off |

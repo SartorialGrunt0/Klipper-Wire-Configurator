@@ -104,10 +104,10 @@ On a non-Linux machine the backend boots with its off-host warning and the app i
 
 | ID | Requirement | Surface | Primary implementation |
 | --- | --- | --- | --- |
-| REQ-FW-01 | The UI shall expose firmware tooling for both Klipper and Katapult targets. | Native UI | [frontend/src/components/dialogs/FirmwareDialog.tsx](frontend/src/components/dialogs/FirmwareDialog.tsx), [backend/api/native_routes.py](backend/api/native_routes.py) |
+| REQ-FW-01 | The UI shall expose firmware tooling for both Klipper and Katapult targets. | Native UI | [frontend/src/components/flash-wizard/FlashWizardDialog.tsx](frontend/src/components/flash-wizard/FlashWizardDialog.tsx), [backend/api/native_routes.py](backend/api/native_routes.py) |
 | REQ-FW-02 | The backend shall load current Kconfig state, expose editable fields, preview changes, and persist target `.config` assignments. | Native UI | [backend/api/native_routes.py](backend/api/native_routes.py), [backend/services/flash_targets.py](backend/services/flash_targets.py) |
 | REQ-FW-03 | The backend shall build flash targets, run target-specific flash commands, and expose generated artifacts for download. | Native UI | [backend/api/native_routes.py](backend/api/native_routes.py), [backend/services/flash_targets.py](backend/services/flash_targets.py) |
-| REQ-FW-04 | The firmware workflow shall surface flash-device candidates such as USB serial, UART, DFU VID:PID, and RP2040 mass-storage shortcuts when the target supports them. | Native UI | [backend/services/flash_targets.py](backend/services/flash_targets.py), [frontend/src/components/dialogs/FirmwareDialog.tsx](frontend/src/components/dialogs/FirmwareDialog.tsx) |
+| REQ-FW-04 | The firmware workflow shall surface flash-device candidates such as USB serial, UART, DFU VID:PID, and RP2040 mass-storage shortcuts when the target supports them. | Native UI | [backend/services/flash_targets.py](backend/services/flash_targets.py), [frontend/src/components/flash-wizard/FlashWizardDialog.tsx](frontend/src/components/flash-wizard/FlashWizardDialog.tsx) |
 
 ### Macro Designer
 
@@ -116,12 +116,6 @@ On a non-Linux machine the backend boots with its off-host warning and the app i
 | REQ-MACRO-01 | The UI shall provide a macro designer for creating, updating, duplicating, and deleting macro drafts and no-go zones. | UI | [frontend/src/components/dialogs/MacroDesignerDialog.tsx](frontend/src/components/dialogs/MacroDesignerDialog.tsx), [frontend/src/stores/macroDesignerStore.ts](frontend/src/stores/macroDesignerStore.ts) |
 | REQ-MACRO-02 | The macro designer shall derive macros from loaded config files, normalize macro content for config output, and simulate motion/toolhead state. | UI | [frontend/src/components/dialogs/MacroDesignerDialog.tsx](frontend/src/components/dialogs/MacroDesignerDialog.tsx), [frontend/src/utils/macroDesigner.ts](frontend/src/utils/macroDesigner.ts), [frontend/src/utils/gcodeSimulator.ts](frontend/src/utils/gcodeSimulator.ts) |
 | REQ-MACRO-03 | Macro designer state shall persist in local storage and be included in saved layout payloads. | UI / Native UI | [frontend/src/stores/macroDesignerStore.ts](frontend/src/stores/macroDesignerStore.ts), [frontend/src/App.tsx](frontend/src/App.tsx), [backend/api/native_routes.py](backend/api/native_routes.py) |
-
-### Backend-only Project Persistence
-
-| ID | Requirement | Surface | Primary implementation |
-| --- | --- | --- | --- |
-| REQ-API-01 | The backend shall support save/list/load project endpoints for config files plus graph layout, even though the current primary frontend does not call them. | API | [backend/api/routes.py](backend/api/routes.py), [backend/models/config_models.py](backend/models/config_models.py), [backend/projects](backend/projects) |
 
 ## Non-Functional and Operational Constraints
 
@@ -132,5 +126,4 @@ On a non-Linux machine the backend boots with its off-host warning and the app i
 
 ## Current Gaps and Notes
 
-- Project save/load endpoints exist in the backend but are not currently wired to the main toolbar or startup workflow.
 - Automated test coverage is strongest for parser, validator, save-config, firmware route/service behavior, and AI chat backend routing. Browser-level AI edit-review flows (the keep/undo ledger, including new-file staging and saved-conversation restore), other UI interaction paths, and physical hardware flashing still require manual functional verification.
