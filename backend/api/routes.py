@@ -30,7 +30,7 @@ from parser.config_schema import (
     get_all_section_types,
     get_section_def,
 )
-from parser.config_writer import write_config, smart_export
+from parser.config_writer import smart_export
 from parser.validator import validate_config, validate_project_configs
 from services.board_detector import (
     BOARD_TYPE_DIRS,

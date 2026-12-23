@@ -33,10 +33,7 @@ import {
   resolveFlashDevice,
   resolveFlashMethod,
 } from '../utils/flashPanel';
-import {
-  findProfileForDevice,
-  normalizeDeviceKey,
-} from '../utils/flashWizard';
+import { findProfileForDevice } from '../utils/flashWizard';
 
 export type DialogStatus = 'idle' | 'loading' | 'previewing' | 'saving' | 'building' | 'flashing';
 export type MessageTone = 'info' | 'success' | 'error';
@@ -435,7 +432,3 @@ export const useWizardStore = create<WizardState>((set) => ({
     };
   }),
 }));
-
-function deviceKey(state: Pick<WizardState, 'device'>): string {
-  return normalizeDeviceKey(state.device);
-}

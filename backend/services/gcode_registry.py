@@ -206,9 +206,6 @@ def classify_command(
 
 # ── per-project resolver ────────────────────────────────────────────────
 
-# gcode body params: the `gcode` param of [gcode_macro]/[delayed_gcode], plus
-# display/other multiline values we must NOT scan for commands.
-_GCODE_PARAM_KEYS = {"gcode", "gcode_on_error"}
 # section types whose bodies are real gcode executed by the printer
 _GCODE_SECTION_TYPES = {"gcode_macro", "delayed_gcode"}
 
@@ -258,13 +255,8 @@ def build_project_context(configs: dict) -> ProjectGcodeContext:
 
 # ── gcode body token scan ───────────────────────────────────────────────
 
-_JINJA_BLOCK_RE = re.compile(r"^\s*\{%.*%\}\s*$")
 _COMMENT_RE = re.compile(r";.*$")
 _CMD_TOKEN_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
-# Lines that are macro definition/param plumbing, not executed commands:
-#   {% macro ... %} handled by block regex; `output +=` etc handled by
-#   token regex (has spaces / symbols).
-_PARAM_CONT_RE = re.compile(r"^(\w+):\s*(.*)$")  # key: value continuation start
 
 # Extended-GCode statement keywords (Klipper's SET/ADD commands and Jinja
 # flow words when bare at line start). Never command tokens.
@@ -288,7 +280,6 @@ def _strip_jinja_inline(line: str) -> str:
 _JINJA_IF_RE = re.compile(r"^\s*\{%-?\s*(?:el)?if\b(.*?)%}", re.S)
 _JINJA_ELIF_RE = re.compile(r"^\s*\{%-?\s*elif\b")
 _JINJA_ENDIF_RE = re.compile(r"^\s*\{%-?\s*endif\b.*%}")
-_JINJA_ENDFOR_RE = re.compile(r"^\s*\{%-?\s*end(for|while)\b.*%}")
 # {% set NAME = ... %} — alias tracking for the mainsail idiom
 #   {% set use_fw_retract = ... and (printer.firmware_retraction is defined) %}
 #   {% if use_fw_retract %} G10 {% endif %}

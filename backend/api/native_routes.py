@@ -11,8 +11,6 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from parser.config_parser import parse_config
-from parser.config_writer import smart_export
 from parser.validator import validate_project_configs
 from services import api_keys, path_containment
 from services.board_detector import detect_board_from_config

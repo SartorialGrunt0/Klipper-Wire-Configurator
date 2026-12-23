@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
-import api.routes as routes  # noqa: E402
 import api.ai_routes as ai_routes  # noqa: E402
 from main import app  # noqa: E402
 
