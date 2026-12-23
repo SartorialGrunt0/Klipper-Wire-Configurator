@@ -11,6 +11,7 @@ Special thanks to the Klipper, Mainsail, Moonraker, Fluidd, and other teams whos
 - [Troubleshooting](#troubleshooting)
 - [Security](#security)
 - [Development](#development)
+- [Environment variables](#environment-variables)
 
 ## Features
 
@@ -208,3 +209,22 @@ After startup:
 
 - Frontend: http://localhost:5173
 - Backend: http://localhost:8099
+
+## Environment variables
+
+Runtime overrides read by the backend (all optional):
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `KWC_KLIPPER_DIR` | Klipper checkout whose `docs/` are served by the docs tools and reference viewer | common install paths (`~/klipper`, `/home/pi/klipper`, `/usr/share/klipper`) |
+| `KWC_LAYOUT_DIR` | State directory for `layout.json`, `settings.json`, API keys, flash profiles, acknowledgements and aliases | `~/.config/klipper-wire-configurator` |
+| `KWC_MOONRAKER_URL` | Moonraker base URL | `http://127.0.0.1:7125` |
+| `KWC_KLIPPER_SOCKET` | Klipper Unix API socket path | `/tmp/klippy_uds`, `~/printer_data/comms/klippy.sock` |
+| `KWC_KLIPPER_SERVICE` | systemd service name for Klipper control | `klipper` |
+| `KWC_KLIPPY_LOG` | `klippy.log` path used for error extraction | `~/printer_data/logs/klippy.log` |
+| `KWC_KLIPPER_PATH` | Klipper firmware checkout path (flash target) | `~/klipper` |
+| `KWC_KATAPULT_PATH` | Katapult firmware checkout path (flash target) | `~/katapult` |
+| `KWC_MINIMAL_PROMPT` | Set `1` to send only the tool list in AI chat (experiment gate) | off |
+| `KWC_NO_SYSTEM` | Set `1` to send no system content at all in AI chat (experiment gate) | off |
+| `KWC_EDIT_APPROVAL_TIMEOUT` | Seconds before a pending edit approval times out | `90` |
+| `KWC_FLASH_DEBUG` | Set `1` for DEBUG-level logging in `backend/flash.log` | off |
