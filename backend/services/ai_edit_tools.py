@@ -801,6 +801,12 @@ def resolve_change_chain(chain, context_files: dict | None = None,
                          update_pushed: bool = True) -> dict:
     """Replay the KEPT ops of a whole CHAIN of requests, oldest first.
 
+    Declared tool substrate (DC-11/DC-13): the /ai/chat/changes resolve
+    routes are retired and production keeps/undoes client-side (frontend
+    reviewLedger), so this entry has no production caller today. It stays
+    as the binding point for future MCP/chat keep-undo and reflection
+    tooling, and is pinned by the post-hoc review tests.
+
     Post-hoc review's single mutation (plan hard rule 4): undo is
     ``replay(kept ops, baseline)``, never a text revert — dropping a rejected
     op therefore cannot leave any of its residue behind, including residue a

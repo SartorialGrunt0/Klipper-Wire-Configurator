@@ -746,6 +746,10 @@ async def chat_progress_poll(requestId: str = ""):
 # The bound is generous because the change set is a RUNNING TOTAL: a
 # decision can span edits staged across many messages, so every request
 # still carrying unreviewed edits has to stay resolvable.
+# Declared tool substrate (DC-11/DC-13): production registers each request's
+# session here and reads the local session object directly for changeSet /
+# stagedEdits; after the /ai/chat/changes resolve routes were retired,
+# get_edit_session is the only reader and it is test-pinned today.
 _edit_sessions: "OrderedDict[str, EditSession]" = OrderedDict()
 _EDIT_SESSIONS_MAX = 32
 
@@ -769,6 +773,12 @@ def register_edit_session(request_id: str | None, session) -> None:
 
 
 def get_edit_session(request_id: str | None):
+    """Resolve a registered request's session by id.
+
+    Declared tool substrate (DC-11/DC-13): no production caller after the
+    /ai/chat/changes routes retired — tests and future MCP/chat tooling
+    are the readers of the registry.
+    """
     if not request_id:
         return None
     session = _edit_sessions.get(request_id)
