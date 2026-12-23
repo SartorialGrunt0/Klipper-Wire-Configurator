@@ -640,13 +640,13 @@ def test_query_provider_stop_event_raises_chat_stopped():
         ))
 
 
-# ── _build_api_base_url / extraction helpers ────────────────────────────
+# ── _props_url_from_chat_url / extraction helpers ───────────────────────
 
 
-def test_build_api_base_url():
-    assert ai_routes._build_api_base_url('http://localhost:1234/v1/chat/completions') == 'http://localhost:1234'
-    assert ai_routes._build_api_base_url('https://api.openai.com/v1/chat/completions') == 'https://api.openai.com'
-    assert ai_routes._build_api_base_url('') == ''
+def test_props_url_from_chat_url():
+    assert ai_routes._props_url_from_chat_url('http://localhost:1234/v1/chat/completions') == 'http://localhost:1234/props'
+    assert ai_routes._props_url_from_chat_url('https://api.openai.com/v1/chat/completions') == 'https://api.openai.com/props'
+    assert ai_routes._props_url_from_chat_url('') == ''
 
 
 def test_is_local_provider():

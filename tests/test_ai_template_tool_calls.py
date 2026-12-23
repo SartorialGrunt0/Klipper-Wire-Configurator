@@ -53,7 +53,7 @@ def test_extract_pythonic_template_canonical_multi_arg():
         + "macros.cfg" + _SENT + "," + _SENT + "content:" + _SENT
         + _MACRO_BODY + _SENT + "}"
     )
-    calls = ai_routes._extract_template_pythonic_calls(text)
+    calls = ai_routes._extract_tool_calls(text)
     assert len(calls) == 1
     assert calls[0]["arguments"]["file"] == "macros.cfg"
     assert calls[0]["arguments"]["content"] == _MACRO_BODY
@@ -65,7 +65,7 @@ def test_extract_pythonic_template_json_quoted_values():
         '<|tool_call>call:config_write{"file": <|"|>macros.cfg<|"|>, '
         '"content": <|"|>' + _MACRO_BODY + _SENT + "}"
     )
-    calls = ai_routes._extract_template_pythonic_calls(text)
+    calls = ai_routes._extract_tool_calls(text)
     assert len(calls) == 1
     assert calls[0]["arguments"]["file"] == "macros.cfg"
     assert calls[0]["arguments"]["content"] == _MACRO_BODY
@@ -87,7 +87,7 @@ def test_pythonic_template_region_stripped_from_visible_text():
 def test_pythonic_template_needs_sentinel_and_known_name():
     # No sentinel => path fully inert (Klipper text with braces is safe).
     prose = "[gcode_macro FOO]\ngcode:\n  call:config_write{content: hi}\n"
-    assert ai_routes._extract_template_pythonic_calls(prose) == []
+    assert ai_routes._template_call_regions(prose) == []
     # Sentinel but unknown tool name => not extracted through the main
     # extractor (name-gated like the bracket-call format). The strip is
     # still sentinel+head gated, so unknown-name regions are consumed,
@@ -115,7 +115,7 @@ def test_pythonic_template_gcode_key_inside_value_not_reread_as_arg():
         "<|tool_call>call:config_write{content:" + _SENT + _MACRO_BODY
         + _SENT + "}"
     )
-    calls = ai_routes._extract_template_pythonic_calls(text)
+    calls = ai_routes._extract_tool_calls(text)
     assert len(calls) == 1
     assert calls[0]["arguments"] == {"content": _MACRO_BODY}
 

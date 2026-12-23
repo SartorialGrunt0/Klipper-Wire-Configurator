@@ -2371,6 +2371,34 @@ def test_validate_macro_geometry_move_zone_and_probe_checks():
     assert "Probe offset" in out
 
 
+@pytest.mark.parametrize(
+    "x,y,expected_in_bounds",
+    [
+        (100, 100, True),
+        (0, 0, True),
+        (200, 200, True),
+        (200.1, 100, False),
+        (-1, 100, False),
+        (100, -0.01, False),
+        (100, 200.01, False),
+    ],
+)
+def test_validate_macro_bed_bounds_boundary_table(x, y, expected_in_bounds):
+    # The inclusive-boundary law pinned through the live validate_macro
+    # entry (the retired macro_sim.is_point_in_move_bounds helper).
+    macro = (
+        "[gcode_macro B]\n"
+        "description: d\n"
+        "gcode:\n"
+        "    G90\n"
+        f"    G1 X{x} Y{y} F3000\n"
+    )
+    out = McpServer()._handle_validate_macro({
+        "macro_text": macro, "bed_x": 200, "bed_y": 200,
+    })
+    assert ("exceeds bed bounds" in out) is (not expected_in_bounds)
+
+
 def test_validate_macro_geometry_import_error_returns_skip_message(monkeypatch):
     monkeypatch.setitem(sys.modules, "services.macro_sim", None)
     macro = "[gcode_macro G]\ndescription: d\ngcode:\n    G28\n"
