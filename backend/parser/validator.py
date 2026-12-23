@@ -18,7 +18,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Optional
+from typing import Iterator, Optional
 
 import jinja2
 
@@ -245,6 +245,51 @@ def _get_printer_kinematics(config: ConfigFile) -> str | None:
     return kinematics or None
 
 
+
+def emit_error_once(result: ValidationResult, error: ValidationError) -> bool:
+    """Append `error` unless an identical finding (severity, section, param,
+    message) is already on `result`. Returns True when appended.
+
+    Replaces the hand-rolled `if any(e.severity == ... and e.section == ...
+    and e.message == ...)` guard (D-07); line numbers are deliberately not
+    part of the key — the same finding re-anchored on another line is still
+    one finding.
+    """
+    if any(
+        existing.severity == error.severity
+        and existing.section == error.section
+        and existing.param == error.param
+        and existing.message == error.message
+        for existing in result.errors
+    ):
+        return False
+    result.errors.append(error)
+    return True
+
+
+def _iter_live_sections(
+    configs: dict[str, ConfigFile],
+    active_files: set[str] | None = None,
+) -> Iterator[tuple[str, ConfigSection]]:
+    """Yield (filename, section) for live sections in the active closure.
+
+    Live = not commented out and not an [include] directive (includes are
+    file structure, not config sections). Closure semantics:
+      * active_files=None  -> no closure filter (single-file / all-files mode)
+      * active_files=set() -> EMPTY closure, yields NOTHING (not "all").
+    The empty-set reading is canonical; two older helpers used truthiness
+    (`if active_files:`), treating an empty set as "all files" while the
+    other call sites used `is not None`. The law test
+    tests/test_validator_live_sections.py pins it.
+    """
+    for filename, config in configs.items():
+        if active_files is not None and filename not in active_files:
+            continue
+        for section in config.sections:
+            if section.is_commented_out or section.section_type == "include":
+                continue
+            yield filename, section
+
 def _normalize_pin_values(value: str) -> list[str]:
     pins: list[str] = []
     for raw_pin in value.split(","):
@@ -342,6 +387,43 @@ def _project_file_order(configs: dict[str, ConfigFile], main_file: str) -> list[
     return ordered
 
 
+def _collect_file_pin_occurrences(config: ConfigFile) -> list[tuple[tuple[str, str], set[str]]]:
+    """Pin occurrences in one file, in definition order.
+
+    One scan shared by the project collector and the single-file collector so
+    both keep the same merge semantics (last definition of a (header, param)
+    key wins). Returns (key, normalized pin values) pairs.
+    """
+    occurrences: list[tuple[tuple[str, str], set[str]]] = []
+    for section in config.sections:
+        if section.is_commented_out or section.section_type == "include":
+            continue
+        sec_def = get_section_def(section.section_type)
+        for param in section.params:
+            if param.is_commented_out or param.key == "_comment_" or not param.value:
+                continue
+            param_def = _find_param_def(sec_def, param.key)
+            if param_def is None or param_def.param_type != ParamType.PIN:
+                continue
+            key = (section.full_header.lower(), param.key.lower())
+            occurrences.append((key, set(_normalize_pin_values(param.value))))
+    return occurrences
+
+
+def _live_pin_values_from_occurrences(
+    occurrences: list[tuple[tuple[str, str], set[str]]],
+) -> dict[tuple[str, str], set[str]]:
+    """Last occurrence wins per key; only keys seen more than once appear."""
+    values_by_key: dict[tuple[str, str], list[set[str]]] = {}
+    for key, values in occurrences:
+        values_by_key.setdefault(key, []).append(values)
+    return {
+        key: occs[-1]
+        for key, occs in values_by_key.items()
+        if len(occs) > 1
+    }
+
+
 def _collect_live_pin_values(configs: dict[str, ConfigFile], active_files: set[str]) -> dict[tuple[str, str], set[str]]:
     """Winning pin values per (section-header, param) under Klipper's merge.
 
@@ -356,52 +438,18 @@ def _collect_live_pin_values(configs: dict[str, ConfigFile], active_files: set[s
     if main_file is None:
         return {}
 
-    values_by_key: dict[tuple[str, str], list[set[str]]] = {}
+    occurrences: list[tuple[tuple[str, str], set[str]]] = []
     for filename in _project_file_order(configs, main_file):
         if filename not in active_files:
             continue
-        for section in configs[filename].sections:
-            if section.is_commented_out or section.section_type == "include":
-                continue
-            sec_def = get_section_def(section.section_type)
-            for param in section.params:
-                if param.is_commented_out or param.key == "_comment_" or not param.value:
-                    continue
-                param_def = _find_param_def(sec_def, param.key)
-                if param_def is None or param_def.param_type != ParamType.PIN:
-                    continue
-                key = (section.full_header.lower(), param.key.lower())
-                values_by_key.setdefault(key, []).append(set(_normalize_pin_values(param.value)))
-
-    return {
-        key: occs[-1]
-        for key, occs in values_by_key.items()
-        if len(occs) > 1
-    }
+        occurrences.extend(_collect_file_pin_occurrences(configs[filename]))
+    return _live_pin_values_from_occurrences(occurrences)
 
 
 def _collect_live_pin_values_single_file(config: ConfigFile) -> dict[tuple[str, str], set[str]]:
     """Same merge semantics as _collect_live_pin_values, scoped to one file:
     duplicate sections inside a file merge in definition order, last wins."""
-    values_by_key: dict[tuple[str, str], list[set[str]]] = {}
-    for section in config.sections:
-        if section.is_commented_out or section.section_type == "include":
-            continue
-        sec_def = get_section_def(section.section_type)
-        for param in section.params:
-            if param.is_commented_out or param.key == "_comment_" or not param.value:
-                continue
-            param_def = _find_param_def(sec_def, param.key)
-            if param_def is None or param_def.param_type != ParamType.PIN:
-                continue
-            key = (section.full_header.lower(), param.key.lower())
-            values_by_key.setdefault(key, []).append(set(_normalize_pin_values(param.value)))
-
-    return {
-        key: occs[-1]
-        for key, occs in values_by_key.items()
-        if len(occs) > 1
-    }
+    return _live_pin_values_from_occurrences(_collect_file_pin_occurrences(config))
 
 
 def _drop_shadowed_pin_uses(used_pins: dict[str, list[PinUse]], live_pin_values: dict[tuple[str, str], set[str]]) -> None:
@@ -615,6 +663,33 @@ def _project_duplicate_message(sec_type: str, other_files: list[str]) -> str:
     return message
 
 
+def _emit_project_duplicate(
+    results: dict[str, ValidationResult],
+    entries: list[tuple[str, ConfigSection]],
+    duplicate_name: str | None = None,
+) -> None:
+    """Emit the info finding for every occurrence of a cross-file duplicate.
+
+    Shared by the singleton-type pass and the exact-header pass; entries are
+    (filename, section) pairs of the duplicated group. `duplicate_name`
+    overrides the name in the message (singleton pass uses the section TYPE);
+    by default each entry's own full_header is used.
+    """
+    files = {filename for filename, _ in entries}
+    for filename, section in entries:
+        other_files = sorted(files - {filename})
+        name = duplicate_name if duplicate_name is not None else section.full_header
+        message = _project_duplicate_message(name, other_files)
+        emit_error_once(results[filename], ValidationError(
+            severity="info",
+            section=section.full_header,
+            param="",
+            message=message,
+            line_number=section.line_number,
+            code="project_duplicate",
+        ))
+
+
 def _append_same_file_duplicate_headers(
     config: ConfigFile,
     result: ValidationResult,
@@ -683,33 +758,29 @@ def _collect_special_temperature_sensor_uses(
 ) -> list[SpecialTemperatureSensorUse]:
     uses: list[SpecialTemperatureSensorUse] = []
 
-    for filename, config in configs.items():
-        if active_files is not None and filename not in active_files:
+    for filename, section in _iter_live_sections(configs, active_files):
+        if section.section_type != "temperature_sensor":
             continue
 
-        for section in config.sections:
-            if section.section_type != "temperature_sensor" or section.is_commented_out:
-                continue
+        sec_def = get_section_def(section.section_type)
+        if _is_suppressed_for_validation(section, sec_def.category if sec_def else None):
+            continue
 
-            sec_def = get_section_def(section.section_type)
-            if _is_suppressed_for_validation(section, sec_def.category if sec_def else None):
-                continue
-
-            sensor_type = section.get_value("sensor_type").strip()
-            if sensor_type == "temperature_host":
-                uses.append(SpecialTemperatureSensorUse(
-                    filename=filename,
-                    section=section,
-                    sensor_type=sensor_type,
-                    sensor_target="host",
-                ))
-            elif sensor_type == "temperature_mcu":
-                uses.append(SpecialTemperatureSensorUse(
-                    filename=filename,
-                    section=section,
-                    sensor_type=sensor_type,
-                    sensor_target=section.get_value("sensor_mcu", "mcu").strip() or "mcu",
-                ))
+        sensor_type = section.get_value("sensor_type").strip()
+        if sensor_type == "temperature_host":
+            uses.append(SpecialTemperatureSensorUse(
+                filename=filename,
+                section=section,
+                sensor_type=sensor_type,
+                sensor_target="host",
+            ))
+        elif sensor_type == "temperature_mcu":
+            uses.append(SpecialTemperatureSensorUse(
+                filename=filename,
+                section=section,
+                sensor_type=sensor_type,
+                sensor_target=section.get_value("sensor_mcu", "mcu").strip() or "mcu",
+            ))
 
     return uses
 
@@ -737,6 +808,36 @@ def _format_special_temperature_sensor_conflicts(
     return ", ".join(references)
 
 
+def _report_special_temperature_conflicts(
+    results_by_file: dict[str, ValidationResult],
+    uses: list[SpecialTemperatureSensorUse],
+    *,
+    label: str,
+    require_multiple_files: bool = False,
+) -> None:
+    """Emit the duplicate-special-sensor error for one conflict group.
+
+    `label` completes "Only one [temperature_sensor] may use <label>."
+    """
+    if len(uses) <= 1:
+        return
+    if require_multiple_files and len({use.filename for use in uses}) <= 1:
+        return
+
+    for use in uses:
+        message = f"Only one [temperature_sensor] may use {label}."
+        conflicts = _format_special_temperature_sensor_conflicts(uses, use)
+        if conflicts:
+            message += f" Also defined in: {conflicts}."
+        emit_error_once(results_by_file[use.filename], ValidationError(
+            severity="error",
+            section=use.section.full_header,
+            param="sensor_type",
+            message=message,
+            line_number=use.section.line_number,
+        ))
+
+
 def _append_special_temperature_sensor_errors(
     results_by_file: dict[str, ValidationResult],
     uses: list[SpecialTemperatureSensorUse],
@@ -744,28 +845,11 @@ def _append_special_temperature_sensor_errors(
     require_multiple_files: bool = False,
 ):
     host_uses = [use for use in uses if use.sensor_type == "temperature_host"]
-    if len(host_uses) > 1 and (not require_multiple_files or len({use.filename for use in host_uses}) > 1):
-        for use in host_uses:
-            message = "Only one [temperature_sensor] may use 'temperature_host'."
-            conflicts = _format_special_temperature_sensor_conflicts(host_uses, use)
-            if conflicts:
-                message += f" Also defined in: {conflicts}."
-
-            result = results_by_file[use.filename]
-            if not any(
-                error.severity == "error"
-                and error.section == use.section.full_header
-                and error.param == "sensor_type"
-                and error.message == message
-                for error in result.errors
-            ):
-                result.errors.append(ValidationError(
-                    severity="error",
-                    section=use.section.full_header,
-                    param="sensor_type",
-                    message=message,
-                    line_number=use.section.line_number,
-                ))
+    _report_special_temperature_conflicts(
+        results_by_file, host_uses,
+        label="'temperature_host'",
+        require_multiple_files=require_multiple_files,
+    )
 
     mcu_uses_by_target: dict[str, list[SpecialTemperatureSensorUse]] = {}
     for use in uses:
@@ -774,32 +858,11 @@ def _append_special_temperature_sensor_errors(
         mcu_uses_by_target.setdefault(use.sensor_target, []).append(use)
 
     for sensor_target, target_uses in mcu_uses_by_target.items():
-        if len(target_uses) <= 1:
-            continue
-        if require_multiple_files and len({use.filename for use in target_uses}) <= 1:
-            continue
-
-        for use in target_uses:
-            message = f"Only one [temperature_sensor] may use 'temperature_mcu' for MCU '{sensor_target}'."
-            conflicts = _format_special_temperature_sensor_conflicts(target_uses, use)
-            if conflicts:
-                message += f" Also defined in: {conflicts}."
-
-            result = results_by_file[use.filename]
-            if not any(
-                error.severity == "error"
-                and error.section == use.section.full_header
-                and error.param == "sensor_type"
-                and error.message == message
-                for error in result.errors
-            ):
-                result.errors.append(ValidationError(
-                    severity="error",
-                    section=use.section.full_header,
-                    param="sensor_type",
-                    message=message,
-                    line_number=use.section.line_number,
-                ))
+        _report_special_temperature_conflicts(
+            results_by_file, target_uses,
+            label=f"'temperature_mcu' for MCU '{sensor_target}'",
+            require_multiple_files=require_multiple_files,
+        )
 
 
 # Klipper's own macro template environment (klippy/extras/gcode_macro.py):
@@ -1835,21 +1898,14 @@ def validate_project_configs(configs: dict[str, ConfigFile], *,
     acknowledged_duplicate_types = load_acknowledged_duplicate_section_types()
 
     singleton_sections: dict[str, list[tuple[str, ConfigSection]]] = {}
-    for filename, config in configs.items():
-        if filename not in active_files:
+    for filename, section in _iter_live_sections(configs, active_files):
+        sec_def = get_section_def(section.section_type)
+        if _is_suppressed_for_validation(section, sec_def.category if sec_def else None):
+            continue
+        if sec_def is None or sec_def.max_instances != 1:
             continue
 
-        for section in config.sections:
-            if section.section_type == "include" or section.is_commented_out:
-                continue
-
-            sec_def = get_section_def(section.section_type)
-            if _is_suppressed_for_validation(section, sec_def.category if sec_def else None):
-                continue
-            if sec_def is None or sec_def.max_instances != 1:
-                continue
-
-            singleton_sections.setdefault(section.section_type, []).append((filename, section))
+        singleton_sections.setdefault(section.section_type, []).append((filename, section))
 
     for sec_type, entries in singleton_sections.items():
         files = {filename for filename, _ in entries}
@@ -1859,27 +1915,7 @@ def validate_project_configs(configs: dict[str, ConfigFile], *,
         if sec_type in acknowledged_duplicate_types:
             continue
 
-        for filename, section in entries:
-            other_files = sorted(files - {filename})
-            message = _project_duplicate_message(sec_type, other_files)
-
-            result = results[filename]
-            if any(
-                error.severity == "info"
-                and error.section == section.full_header
-                and error.message == message
-                for error in result.errors
-            ):
-                continue
-
-            result.errors.append(ValidationError(
-                severity="info",
-                section=section.full_header,
-                param="",
-                message=message,
-                line_number=section.line_number,
-                code="project_duplicate",
-            ))
+        _emit_project_duplicate(results, entries, sec_type)
 
     # Cross-file EXACT-header duplicates for multi-instance section types
     # (max_instances=0), e.g. two [gcode_macro FOO] or [tmc2209 stepper_x]
@@ -1889,22 +1925,15 @@ def validate_project_configs(configs: dict[str, ConfigFile], *,
     # info finding, not an error or warning. Ack (per section type) still
     # suppresses it, same store as the singleton path above.
     header_sections: dict[str, list[tuple[str, ConfigSection]]] = {}
-    for filename, config in configs.items():
-        if filename not in active_files:
+    for filename, section in _iter_live_sections(configs, active_files):
+        sec_def = get_section_def(section.section_type)
+        if _is_suppressed_for_validation(section, sec_def.category if sec_def else None):
+            continue
+        if sec_def is not None and sec_def.max_instances == 1:
+            # Singleton types are already covered by the pass above.
             continue
 
-        for section in config.sections:
-            if section.section_type == "include" or section.is_commented_out:
-                continue
-
-            sec_def = get_section_def(section.section_type)
-            if _is_suppressed_for_validation(section, sec_def.category if sec_def else None):
-                continue
-            if sec_def is not None and sec_def.max_instances == 1:
-                # Singleton types are already covered by the pass above.
-                continue
-
-            header_sections.setdefault(section.full_header.lower(), []).append((filename, section))
+        header_sections.setdefault(section.full_header.lower(), []).append((filename, section))
 
     for header_entries in header_sections.values():
         files = {filename for filename, _ in header_entries}
@@ -1915,27 +1944,7 @@ def validate_project_configs(configs: dict[str, ConfigFile], *,
         if sec_type in acknowledged_duplicate_types:
             continue
 
-        for filename, section in header_entries:
-            other_files = sorted(files - {filename})
-            message = _project_duplicate_message(section.full_header, other_files)
-
-            result = results[filename]
-            if any(
-                error.severity == "info"
-                and error.section == section.full_header
-                and error.message == message
-                for error in result.errors
-            ):
-                continue
-
-            result.errors.append(ValidationError(
-                severity="info",
-                section=section.full_header,
-                param="",
-                message=message,
-                line_number=section.line_number,
-                code="project_duplicate",
-            ))
+        _emit_project_duplicate(results, header_entries)
 
     _append_special_temperature_sensor_errors(
         results,
@@ -1946,29 +1955,12 @@ def validate_project_configs(configs: dict[str, ConfigFile], *,
     # Check for z_virtual_endstop without a probe section
     virtual_endstop_warnings = _check_virtual_endstop_without_probe(configs, active_files=active_files)
     for filename, warning in virtual_endstop_warnings:
-        # Avoid duplicate warnings
-        if any(
-            error.severity == warning.severity
-            and error.section == warning.section
-            and error.param == warning.param
-            and error.message == warning.message
-            for error in results[filename].errors
-        ):
-            continue
-        results[filename].errors.append(warning)
+        emit_error_once(results[filename], warning)
 
     # Check for cross-file dependency issues (e.g., bed_mesh requiring probe in another file)
     cross_file_warnings = _check_cross_file_dependencies(configs, active_files=active_files)
     for filename, warning in cross_file_warnings:
-        # Avoid duplicate warnings
-        if any(
-            error.severity == warning.severity
-            and error.section == warning.section
-            and error.message == warning.message
-            for error in results[filename].errors
-        ):
-            continue
-        results[filename].errors.append(warning)
+        emit_error_once(results[filename], warning)
 
     # Remove false single-file "requires probe" warnings when probe exists in another file.
     # The _check_dependencies function only checks within a single file, so if [bed_mesh] is
@@ -2011,15 +2003,7 @@ def validate_project_configs(configs: dict[str, ConfigFile], *,
                     f"Include file '{resolved}' was not found in the "
                     "loaded project."
                 )
-                result = results[filename]
-                if any(
-                    error.severity == "error"
-                    and error.section == section.full_header
-                    and error.message == message
-                    for error in result.errors
-                ):
-                    continue
-                result.errors.append(ValidationError(
+                emit_error_once(results[filename], ValidationError(
                     severity="error",
                     section=section.full_header,
                     param="",
@@ -2140,84 +2124,61 @@ def _check_tmc_stepper_references(
     # only fires when the DRIVER itself sits outside the closure.
     closure_sections: dict[str, tuple[str, ConfigSection]] = {}
     union_sections: dict[str, tuple[str, ConfigSection]] = {}
-    for filename, config in configs.items():
-        in_closure = filename in active_files
-        for section in config.sections:
-            if section.section_type == "include" or section.is_commented_out:
-                continue
-            key = section.full_header.lower()
-            if in_closure:
-                if key not in closure_sections:
-                    closure_sections[key] = (filename, section)
-            if key not in union_sections:
-                union_sections[key] = (filename, section)
+    for filename, section in _iter_live_sections(configs, active_files):
+        closure_sections.setdefault(section.full_header.lower(), (filename, section))
+    for filename, section in _iter_live_sections(configs):
+        union_sections.setdefault(section.full_header.lower(), (filename, section))
 
-    for filename, config in configs.items():
-        for section in config.sections:
-            if section.section_type not in TMC_STEPPER_DRIVER_TYPES:
+    for filename, section in _iter_live_sections(configs):
+        if section.section_type not in TMC_STEPPER_DRIVER_TYPES:
+            continue
+        ref_name = section.section_name.strip()
+        if not ref_name:
+            continue
+        ref_key = ref_name.lower()
+        result = results[filename]
+        in_closure = filename in active_files
+        # Existence: a driver IN the closure resolves against the
+        # closure (Klipper's world); a driver OUTSIDE it may be
+        # satisfied by any file the session carries.
+        lookup = closure_sections if in_closure else union_sections
+        if ref_key not in lookup:
+            # The out-of-closure leniency applies to VALUE only: an
+            # in-closure driver with NO in-closure stepper is a
+            # hard-fail even when a stray copy exists elsewhere.
+            if not (not in_closure and ref_key in union_sections):
+                emit_error_once(result, ValidationError(
+                    severity="error",
+                    section=section.full_header,
+                    param="",
+                    message=f"Could not find config section '[{ref_name}]' required by tmc driver.",
+                    line_number=section.line_number,
+                ))
                 continue
-            if section.is_commented_out:
-                continue
-            ref_name = section.section_name.strip()
-            if not ref_name:
-                continue
-            ref_key = ref_name.lower()
-            result = results[filename]
-            in_closure = filename in active_files
-            # Existence: a driver IN the closure resolves against the
-            # closure (Klipper's world); a driver OUTSIDE it may be
-            # satisfied by any file the session carries.
-            lookup = closure_sections if in_closure else union_sections
-            if ref_key not in lookup:
-                # The out-of-closure leniency applies to VALUE only: an
-                # in-closure driver with NO in-closure stepper is a
-                # hard-fail even when a stray copy exists elsewhere.
-                if not (not in_closure and ref_key in union_sections):
-                    if not any(
-                        error.severity == "error"
-                        and error.section == section.full_header
-                        and error.message == f"Could not find config section '[{ref_name}]' required by tmc driver."
-                        for error in result.errors
-                    ):
-                        result.errors.append(ValidationError(
-                            severity="error",
-                            section=section.full_header,
-                            param="",
-                            message=f"Could not find config section '[{ref_name}]' required by tmc driver.",
-                            line_number=section.line_number,
-                        ))
-                    continue
-            # Referenced stepper exists — check its microsteps is a TMC mres.
-            # Value comes from the closure copy when one exists (that is
-            # the section Klipper actually loads).
-            ref_source = closure_sections.get(ref_key) or lookup[ref_key]
-            _, ref_section = ref_source
-            ms_param = ref_section.get_param("microsteps")
-            if ms_param is None or not ms_param.value.strip():
-                continue
-            try:
-                ms = int(ms_param.value.strip())
-            except ValueError:
-                continue  # non-int microsteps are a type error, already reported
-            if ms not in TMC_MRES_VALUES:
-                message = (
-                    f"microsteps {ms} is not a valid TMC value "
-                    f"(must be one of {', '.join(str(v) for v in TMC_MRES_VALUES)})."
-                )
-                if not any(
-                    error.severity == "error"
-                    and error.section == section.full_header
-                    and error.param == "microsteps"
-                    and error.message == message
-                    for error in result.errors
-                ):
-                    result.errors.append(ValidationError(
-                        severity="error",
-                        section=section.full_header,
-                        param="microsteps",
-                        message=message,
-                        line_number=section.line_number,
-                    ))
+        # Referenced stepper exists — check its microsteps is a TMC mres.
+        # Value comes from the closure copy when one exists (that is
+        # the section Klipper actually loads).
+        ref_source = closure_sections.get(ref_key) or lookup[ref_key]
+        _, ref_section = ref_source
+        ms_param = ref_section.get_param("microsteps")
+        if ms_param is None or not ms_param.value.strip():
+            continue
+        try:
+            ms = int(ms_param.value.strip())
+        except ValueError:
+            continue  # non-int microsteps are a type error, already reported
+        if ms not in TMC_MRES_VALUES:
+            message = (
+                f"microsteps {ms} is not a valid TMC value "
+                f"(must be one of {', '.join(str(v) for v in TMC_MRES_VALUES)})."
+            )
+            emit_error_once(result, ValidationError(
+                severity="error",
+                section=section.full_header,
+                param="microsteps",
+                message=message,
+                line_number=section.line_number,
+            ))
 
 
 def _check_kinematics_stepper_requirements(
@@ -2881,20 +2842,16 @@ def _check_cross_file_pin_conflicts(
     active_virtual_chips: set[str] = set()
     for filename in sorted(active_files):
         active_virtual_chips |= _collect_active_virtual_endstop_chips(configs[filename].sections)
-    for filename in sorted(active_files):
-        config = configs[filename]
-        for section in config.sections:
-            if section.is_commented_out or section.section_type == "include":
+    for filename, section in _iter_live_sections(configs, active_files):
+        sec_def = get_section_def(section.section_type)
+        for param in section.params:
+            if param.is_commented_out or param.key == "_comment_":
                 continue
-            sec_def = get_section_def(section.section_type)
-            for param in section.params:
-                if param.is_commented_out or param.key == "_comment_":
+            param_def = _find_param_def(sec_def, param.key)
+            if param_def is not None and param_def.param_type == ParamType.PIN and param.value:
+                if _is_dead_tmc_diag_use(param, section, active_virtual_chips):
                     continue
-                param_def = _find_param_def(sec_def, param.key)
-                if param_def is not None and param_def.param_type == ParamType.PIN and param.value:
-                    if _is_dead_tmc_diag_use(param, section, active_virtual_chips):
-                        continue
-                    _track_pin_usage(param, section, used_pins, filename=filename)
+                _track_pin_usage(param, section, used_pins, filename=filename)
 
     # Uses shadowed by the duplicate-section merge (later definition wins)
     # are never allocated by Klipper — drop them before conflict detection.
@@ -3293,6 +3250,73 @@ def _extract_virtual_endstop_value(raw_value: str) -> str | None:
     return value.lower() if value else None
 
 
+def _scan_probe_endstops(
+    configs: dict[str, ConfigFile],
+    active_files: set[str] | None,
+    *,
+    accepted: set[str],
+) -> list[tuple[str, ValidationError]]:
+    """Report 'probe:' virtual endstop_pin values Klipper rejects at load.
+
+    `accepted` is the set of base values allowed for the current project:
+    {'z_virtual_endstop'} when a probe section exists (probe.py:238-240
+    rejects anything else in HomingViaProbeHelper.setup_pin), empty when no
+    probe exists (pins.py:81 'Unknown pin chip name probe' — ANY value
+    fails at config load).
+    """
+    results: list[tuple[str, ValidationError]] = []
+    for filename, section in _iter_live_sections(configs, active_files):
+        for param in section.params:
+            if param.is_commented_out or param.key != "endstop_pin":
+                continue
+            raw_value = param.value.strip()
+            if ":" not in raw_value:
+                continue
+            # Only 'probe:'-chip values are virtual endstops; an
+            # MCU-prefixed pin (e.g. 'EBBCan:PB0') is unrelated.
+            chip = raw_value.split(":", 1)[0].strip().lstrip("!^~")
+            if chip != "probe":
+                continue
+            base_value = _extract_virtual_endstop_value(raw_value)
+            if accepted:
+                if base_value in accepted:
+                    continue
+                message = (
+                    f"Section [{section.section_type}] uses "
+                    f"'probe:{base_value}' as the endstop_pin, "
+                    "but only 'z_virtual_endstop' is accepted — "
+                    "any other probe virtual value fails at"
+                    " config load even when a probe section is"
+                    " defined (probe.py:238-240)."
+                )
+            else:
+                if base_value not in ("z_virtual_endstop", "manually_set_z_virtual_endstop"):
+                    continue
+                message = (
+                    f"Section [{section.section_type}] uses "
+                    f"'{base_value}' as the endstop_pin, but no probe"
+                    " section (BLTouch, probe, scanner, etc.) is"
+                    " defined. Without one the 'probe:' pin chip never"
+                    " registers and Klipper fails at config load"
+                    " (pins.py:81)."
+                )
+                if base_value != "z_virtual_endstop":
+                    message += (
+                        f" Additionally '{base_value}' does not exist in"
+                        " current Klipper — only 'z_virtual_endstop' is"
+                        " accepted (probe.py:238-240)."
+                    )
+            results.append((filename, ValidationError(
+                severity="error",
+                section=section.full_header,
+                param="endstop_pin",
+                message=message,
+                line_number=param.line_number,
+                code="z_virtual_endstop_without_probe",
+            )))
+    return results
+
+
 def _check_virtual_endstop_without_probe(
     configs: dict[str, ConfigFile],
     active_files: set[str] | None = None,
@@ -3320,116 +3344,27 @@ def _check_virtual_endstop_without_probe(
     Returns a list of (filename, ValidationError) tuples so the caller can
     attach the finding to the correct file's results.
     """
-    results: list[tuple[str, ValidationError]] = []
-
-    # Collect all probe section headers across active files only.
+    # Collect all probe section headers across live sections only.
     # Note: save_config_sections (lines prefixed with #*#) are Klipper's
     # auto-generated saved configuration output — they should NOT count as
     # real probe definitions since they're just the saved output, not actual
     # probe hardware.
-    probe_sections: set[str] = set()
-    if active_files:
-        for filename, cfg in configs.items():
-            if filename not in active_files:
-                continue
-            for section in cfg.sections:
-                if section.is_commented_out:
-                    continue
-                if _is_probe_section(section):
-                    probe_sections.add(section.full_header)
-    else:
-        # No active_files specified — check all files (single-file mode)
-        for filename, cfg in configs.items():
-            for section in cfg.sections:
-                if section.is_commented_out:
-                    continue
-                if _is_probe_section(section):
-                    probe_sections.add(section.full_header)
+    probe_sections = {
+        section.full_header
+        for _filename, section in _iter_live_sections(configs, active_files)
+        if _is_probe_section(section)
+    }
 
     if probe_sections:
         # Probe present — case 1 can't fire. But case 2 still must: any
         # 'probe:' virtual value other than exactly 'z_virtual_endstop'
         # fails at load in HomingViaProbeHelper.setup_pin (probe.py:238-240)
         # even with a probe section defined.
-        for filename, cfg in configs.items():
-            if active_files is not None and filename not in active_files:
-                continue
-            for section in cfg.sections:
-                if section.is_commented_out:
-                    continue
-                for param in section.params:
-                    if param.is_commented_out or param.key != "endstop_pin":
-                        continue
-                    raw_value = param.value.strip()
-                    if ":" not in raw_value:
-                        continue
-                    # Only 'probe:'-chip values are virtual endstops; an
-                    # MCU-prefixed pin (e.g. 'EBBCan:PB0') is unrelated.
-                    chip = raw_value.split(":", 1)[0].strip().lstrip("!^~")
-                    if chip != "probe":
-                        continue
-                    base_value = _extract_virtual_endstop_value(raw_value)
-                    if base_value != "z_virtual_endstop":
-                        results.append((filename, ValidationError(
-                            severity="error",
-                            section=section.full_header,
-                            param="endstop_pin",
-                            message=(
-                                f"Section [{section.section_type}] uses "
-                                f"'probe:{base_value}' as the endstop_pin, "
-                                "but only 'z_virtual_endstop' is accepted — "
-                                "any other probe virtual value fails at"
-                                " config load even when a probe section is"
-                                " defined (probe.py:238-240)."
-                            ),
-                            line_number=param.line_number,
-                            code="z_virtual_endstop_without_probe",
-                        )))
-        return results
+        return _scan_probe_endstops(configs, active_files, accepted={"z_virtual_endstop"})
 
     # No probe found — the 'probe:' pin chip never registers, so ANY
     # 'probe:' virtual endstop value fails at load (pins.py:81 unknown chip).
-    for filename, cfg in configs.items():
-        if active_files is not None and filename not in active_files:
-            continue
-        for section in cfg.sections:
-            if section.is_commented_out:
-                continue
-            for param in section.params:
-                if param.is_commented_out or param.key != "endstop_pin":
-                    continue
-                raw_value = param.value.strip()
-                if ":" not in raw_value:
-                    continue
-                chip = raw_value.split(":", 1)[0].strip().lstrip("!^~")
-                if chip != "probe":
-                    continue
-                base_value = _extract_virtual_endstop_value(raw_value)
-                if base_value in ("z_virtual_endstop", "manually_set_z_virtual_endstop"):
-                    message = (
-                        f"Section [{section.section_type}] uses "
-                        f"'{base_value}' as the endstop_pin, but no probe"
-                        " section (BLTouch, probe, scanner, etc.) is"
-                        " defined. Without one the 'probe:' pin chip never"
-                        " registers and Klipper fails at config load"
-                        " (pins.py:81)."
-                    )
-                    if base_value != "z_virtual_endstop":
-                        message += (
-                            f" Additionally '{base_value}' does not exist in"
-                            " current Klipper — only 'z_virtual_endstop' is"
-                            " accepted (probe.py:238-240)."
-                        )
-                    results.append((filename, ValidationError(
-                        severity="error",
-                        section=section.full_header,
-                        param="endstop_pin",
-                        message=message,
-                        line_number=param.line_number,
-                        code="z_virtual_endstop_without_probe",
-                    )))
-
-    return results
+    return _scan_probe_endstops(configs, active_files, accepted=set())
 
 
 def _get_probe_section_types() -> set[str]:
@@ -3475,53 +3410,35 @@ def _check_cross_file_dependencies(
     
     # Collect all probe section headers across active files only.
     # save_config_sections are intentionally excluded (they're auto-generated).
-    probe_sections: set[str] = set()
-    if active_files:
-        for filename, cfg in configs.items():
-            if filename not in active_files:
-                continue
-            for section in cfg.sections:
-                if section.is_commented_out:
-                    continue
-                if section.section_type in probe_types or _is_probe_section(section):
-                    probe_sections.add(section.full_header)
-    else:
-        # No active_files specified — check all files (single-file mode)
-        for filename, cfg in configs.items():
-            for section in cfg.sections:
-                if section.is_commented_out:
-                    continue
-                if section.section_type in probe_types or _is_probe_section(section):
-                    probe_sections.add(section.full_header)
-    
-    # Check each file for sections that require probe
-    for filename, cfg in configs.items():
-        if active_files is not None and filename not in active_files:
+    probe_sections = {
+        section.full_header
+        for _filename, section in _iter_live_sections(configs, active_files)
+        if section.section_type in probe_types or _is_probe_section(section)
+    }
+
+    # Check each live section for sections that require probe
+    for filename, section in _iter_live_sections(configs, active_files):
+        sec_def = get_section_def(section.section_type)
+        if sec_def is None:
             continue
-        for section in cfg.sections:
-            if section.is_commented_out:
-                continue
-            sec_def = get_section_def(section.section_type)
-            if sec_def is None:
-                continue
-            # Check if this section requires probe
-            if "probe" not in sec_def.requires:
-                continue
-            # Check if probe exists in any active file
-            if probe_sections:
-                continue
-            # No probe found — this is a genuine missing dependency
-            results.append((filename, ValidationError(
-                severity="warning",
-                section=section.full_header,
-                param="",
-                message=(
-                    f"Section [{section.section_type}] requires [probe] which is not defined "
-                    "in any configuration file. A probe section (BLTouch, probe, "
-                    "probe_eddy_current, etc.) is needed for bed_mesh to work correctly."
-                ),
-                line_number=section.line_number,
-            )))
+        # Check if this section requires probe
+        if "probe" not in sec_def.requires:
+            continue
+        # Check if probe exists in any active file
+        if probe_sections:
+            continue
+        # No probe found — this is a genuine missing dependency
+        results.append((filename, ValidationError(
+            severity="warning",
+            section=section.full_header,
+            param="",
+            message=(
+                f"Section [{section.section_type}] requires [probe] which is not defined "
+                "in any configuration file. A probe section (BLTouch, probe, "
+                "probe_eddy_current, etc.) is needed for bed_mesh to work correctly."
+            ),
+            line_number=section.line_number,
+        )))
     
     return results
 

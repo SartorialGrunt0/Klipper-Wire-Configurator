@@ -53,7 +53,7 @@ from klipper_paths import (  # noqa: E402
     REFERENCE_DIR,
     resolve_config_path,
 )
-from services.native_services import is_backup_config_file  # noqa: E402
+from services.native_services import iter_user_config_files  # noqa: E402
 
 DOC_CATALOG_PATH = KLIPPER_DOCS_DIR
 # Scratch store scanned by the user-config tools alongside the system path.
@@ -147,28 +147,11 @@ def _disk_exact_user_config(rel: str) -> "Path | None":
     wanted = rel.strip().lower()
     if not wanted:
         return None
-    scan_paths: list[Path] = []
-    if LOCAL_CONFIGS_DIR.is_dir():
-        scan_paths.append(LOCAL_CONFIGS_DIR)
-    system_path = _system_config_path()
-    if system_path.is_dir():
-        scan_paths.append(system_path)
-    for scan_dir in scan_paths:
-        try:
-            for cfg_file in scan_dir.rglob("*.cfg"):
-                # Klipper SAVE_CONFIG backups are never user configs.
-                if is_backup_config_file(cfg_file.name):
-                    continue
-                if cfg_file.name.lower() == wanted:
-                    return cfg_file
-                try:
-                    rel_path = cfg_file.relative_to(scan_dir).as_posix()
-                except ValueError:
-                    continue
-                if rel_path.lower() == wanted:
-                    return cfg_file
-        except OSError:
-            continue
+    for cfg_file, rel_path, _label in iter_user_config_files(
+        scan_dir=LOCAL_CONFIGS_DIR, system_path=_system_config_path(),
+    ):
+        if cfg_file.name.lower() == wanted or rel_path.lower() == wanted:
+            return cfg_file
     return None
 
 
@@ -2216,36 +2199,24 @@ class McpServer:
             hit["working"] = _overlay_is_dirty(rel_path, text)
             results.append(hit)
 
-        # Collect config files from both the system path and local fallback
-        scan_paths: list[Path] = []
-        system_path = _system_config_path()
-        if system_path.is_dir():
-            scan_paths.append(system_path)
-        if LOCAL_CONFIGS_DIR.is_dir():
-            scan_paths.append(LOCAL_CONFIGS_DIR)
+        # Collect config files (canonical inventory: imported local dir
+        # first, then the system config path — same precedence a read serves).
+        for cfg_file, rel_path, _label in iter_user_config_files(
+            scan_dir=LOCAL_CONFIGS_DIR, system_path=_system_config_path(),
+        ):
+            if cfg_file.name in seen_filenames:
+                continue
+            seen_filenames.add(cfg_file.name)
 
-        for scan_dir in scan_paths:
             try:
-                for cfg_file in scan_dir.rglob("*.cfg"):
-                    # Klipper SAVE_CONFIG backups are never user configs.
-                    if is_backup_config_file(cfg_file.name):
-                        continue
-                    if cfg_file.name in seen_filenames:
-                        continue
-                    seen_filenames.add(cfg_file.name)
-
-                    rel_path = cfg_file.relative_to(scan_dir).as_posix()
-                    try:
-                        text = cfg_file.read_bytes().decode("utf-8", errors="replace")
-                    except OSError:
-                        continue
-
-                    hit = self._score_user_config_text(rel_path, text, query_terms, occ_terms)
-                    if hit is None:
-                        continue
-                    results.append(hit)
+                text = cfg_file.read_bytes().decode("utf-8", errors="replace")
             except OSError:
                 continue
+
+            hit = self._score_user_config_text(rel_path, text, query_terms, occ_terms)
+            if hit is None:
+                continue
+            results.append(hit)
 
         if not results:
             return (
@@ -2345,13 +2316,7 @@ class McpServer:
         configs/my_extra_configs/config.cfg). Displays the path relative to
         the scanned root so nested files are addressable by read_user_config.
         """
-        scan_paths: list[Path] = []
         system_path = _system_config_path()
-        if system_path.is_dir():
-            scan_paths.append(system_path)
-        if LOCAL_CONFIGS_DIR.is_dir():
-            scan_paths.append(LOCAL_CONFIGS_DIR)
-
         seen: dict[str, str] = {}
         # Working-state overlay first (chat): staged drafts — including
         # files that exist ONLY in the session (config_write) — join the
@@ -2368,18 +2333,13 @@ class McpServer:
                 seen.setdefault(rel, _config_label_for_path(on_disk))
             else:
                 seen.setdefault(rel, "working copy (unsaved)")
-        for scan_dir in scan_paths:
-            label = "pi-native" if scan_dir == system_path else "imported"
-            try:
-                for cfg_file in scan_dir.rglob("*.cfg"):
-                    # Klipper SAVE_CONFIG backups are never user configs.
-                    if is_backup_config_file(cfg_file.name):
-                        continue
-                    rel = cfg_file.relative_to(scan_dir).as_posix()
-                    if rel not in seen:
-                        seen[rel] = label
-            except OSError:
-                continue
+        local_label = "pi-native" if LOCAL_CONFIGS_DIR == system_path else "imported"
+        for _cfg_file, rel, label in iter_user_config_files(
+            scan_dir=LOCAL_CONFIGS_DIR, system_path=system_path,
+            label=local_label,
+        ):
+            if rel not in seen:
+                seen[rel] = label
 
         if not seen:
             return "No user config files found."
@@ -2438,42 +2398,25 @@ class McpServer:
         and system config directories. Returns the file path or None."""
         stem = Path(raw).stem.lower()
 
-        # Search both local and system config directories
-        scan_paths: list[Path] = []
-        if LOCAL_CONFIGS_DIR.is_dir():
-            scan_paths.append(LOCAL_CONFIGS_DIR)
-        system_path = _system_config_path()
-        if system_path.is_dir():
-            scan_paths.append(system_path)
+        # Canonical inventory: imported local dir first, then system path.
+        files = list(iter_user_config_files(
+            scan_dir=LOCAL_CONFIGS_DIR, system_path=_system_config_path(),
+        ))
 
         # First try exact match (basename or relative path like
         # configs/my_extra_configs/config.cfg)
-        for scan_dir in scan_paths:
-            try:
-                for cfg_file in scan_dir.rglob("*.cfg"):
-                    # Klipper SAVE_CONFIG backups are never user configs.
-                    if is_backup_config_file(cfg_file.name):
-                        continue
-                    rel = cfg_file.relative_to(scan_dir).as_posix()
-                    if cfg_file.name.lower() == raw.lower() or rel.lower() == raw.lower():
-                        return cfg_file
-            except OSError:
-                continue
+        for cfg_file, rel, _label in files:
+            if cfg_file.name.lower() == raw.lower() or rel.lower() == raw.lower():
+                return cfg_file
 
         # If no exact match, try fuzzy match
         query_tokens = set(stem.replace("-", " ").replace("_", " ").split())
-        for scan_dir in scan_paths:
-            try:
-                for cfg_file in scan_dir.rglob("*.cfg"):
-                    if is_backup_config_file(cfg_file.name):
-                        continue
-                    file_tokens = set(
-                        cfg_file.stem.lower().replace("-", " ").replace("_", " ").split()
-                    )
-                    if query_tokens and query_tokens <= file_tokens:
-                        return cfg_file
-            except OSError:
-                continue
+        for cfg_file, _rel, _label in files:
+            file_tokens = set(
+                cfg_file.stem.lower().replace("-", " ").replace("_", " ").split()
+            )
+            if query_tokens and query_tokens <= file_tokens:
+                return cfg_file
         return None
 
     def _handle_read_user_config(self, args: dict[str, Any]) -> str:
@@ -3825,23 +3768,17 @@ class McpServer:
         problem — first hit wins and the output labels the file, so the
         model can see which one it simulated."""
         want = macro_name.lower()
-        for scan_dir in (LOCAL_CONFIGS_DIR, _system_config_path()):
-            if not scan_dir.is_dir():
-                continue
+        for path, _rel, _label in iter_user_config_files(
+            scan_dir=LOCAL_CONFIGS_DIR, system_path=_system_config_path(),
+        ):
             try:
-                files = sorted(p for p in scan_dir.rglob("*.cfg")
-                               if not is_backup_config_file(p.name))
+                text = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            for path in files:
-                try:
-                    text = path.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                if "[gcode_macro" not in text:
-                    continue
-                if self._sim_extract_section(text, want) is not None:
-                    return path
+            if "[gcode_macro" not in text:
+                continue
+            if self._sim_extract_section(text, want) is not None:
+                return path
         return None
 
     def _sim_project_sections(self, diagnostics: dict | None = None) -> "frozenset[str] | None":
@@ -3873,21 +3810,15 @@ class McpServer:
             disk_names = self._sim_disk_config_names()
             names |= disk_names
         else:
-            for scan_dir in (LOCAL_CONFIGS_DIR, _system_config_path()):
-                if not scan_dir.is_dir():
-                    continue
+            for path, _rel, _label in iter_user_config_files(
+                scan_dir=LOCAL_CONFIGS_DIR, system_path=_system_config_path(),
+            ):
                 try:
-                    files = sorted(p for p in scan_dir.rglob("*.cfg")
-                                   if not is_backup_config_file(p.name))
+                    texts.append((path.name, path.read_text(
+                        encoding="utf-8", errors="replace")))
                 except OSError:
-                    continue
-                for path in files:
-                    try:
-                        texts.append((path.name, path.read_text(
-                            encoding="utf-8", errors="replace")))
-                    except OSError:
-                        return None
-                    names.add(path.name.lower())
+                    return None
+                names.add(path.name.lower())
         if not texts:
             return None
         if diagnostics is not None:
@@ -3936,20 +3867,14 @@ class McpServer:
         if overlay:
             texts = [content for _path, content in overlay]
         else:
-            for scan_dir in (LOCAL_CONFIGS_DIR, _system_config_path()):
-                if not scan_dir.is_dir():
-                    continue
+            for path, _rel, _label in iter_user_config_files(
+                scan_dir=LOCAL_CONFIGS_DIR, system_path=_system_config_path(),
+            ):
                 try:
-                    files = sorted(p for p in scan_dir.rglob("*.cfg")
-                                   if not is_backup_config_file(p.name))
+                    texts.append(path.read_text(encoding="utf-8",
+                                                errors="replace"))
                 except OSError:
-                    continue
-                for path in files:
-                    try:
-                        texts.append(path.read_text(encoding="utf-8",
-                                                    errors="replace"))
-                    except OSError:
-                        pass
+                    pass
         if diagnostics is not None:
             diagnostics["inventory"] = ("overlay" if overlay
                                         else "host" if texts
@@ -3961,15 +3886,10 @@ class McpServer:
         """Bare filenames of this host's config files, for include
         resolution when the working state is the project of record."""
         names: set[str] = set()
-        for scan_dir in (LOCAL_CONFIGS_DIR, _system_config_path()):
-            if not scan_dir.is_dir():
-                continue
-            try:
-                for path in scan_dir.rglob("*.cfg"):
-                    if not is_backup_config_file(path.name):
-                        names.add(path.name.lower())
-            except OSError:
-                continue
+        for path, _rel, _label in iter_user_config_files(
+            scan_dir=LOCAL_CONFIGS_DIR, system_path=_system_config_path(),
+        ):
+            names.add(path.name.lower())
         return names
 
     def _handle_simulate_macro(self, args: dict[str, Any]) -> str:

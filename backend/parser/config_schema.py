@@ -229,6 +229,53 @@ I2C_BUS_PARAMS = [
     _pin("i2c_software_sda_pin", "Software I2C SDA pin"),
 ]
 
+# Shared fan parameter family (fan.py Fan.__init__): every fan section
+# spreads this. heater_fan is the only outlier — Fan(default_shutdown_speed=1.0)
+# — so it calls the builder with shutdown_speed_default="1.0".
+def _fan_base_params(*, shutdown_speed_default: str = "0") -> list[ParamDef]:
+    return [
+        _pin("pin", "Fan output pin", required=True),
+        _float("max_power", "Maximum power", default="1.0", max_val=1, strict_above=0),
+        _float("shutdown_speed", "Shutdown speed", default=shutdown_speed_default, min_val=0, max_val=1),
+        _float("cycle_time", "PWM cycle time", default="0.010", unit="s", strict_above=0),
+        _bool("hardware_pwm", "Use hardware PWM", default="False"),
+        _float("kick_start_time", "Kick start time", default="0.100", unit="s", min_val=0),
+        _float("off_below", "Off below this speed", default="0.0", min_val=0, max_val=1),
+        _pin("tachometer_pin", "Tachometer input pin"),
+        _int("tachometer_ppr", "Tachometer pulses per revolution", default="2", min_val=1),
+        _float("tachometer_poll_interval", "Tachometer poll interval", default="0.0015", strict_above=0),
+        _pin("enable_pin", "Enable pin"),
+    ]
+
+
+FAN_BASE_PARAMS = _fan_base_params()
+
+# Shared heater/PID control family (heaters.py; watermark + pid). The PID
+# auto-saved lowercase set belongs to heater-like sections; temperature_fan
+# has a watermark default and no auto-saved params, so it calls the builder.
+def _pid_control_params(
+    *, control_default: str = "pid", autosave: bool = True,
+) -> list[ParamDef]:
+    params = [
+        _enum("control", ["watermark", "pid"], "Control algorithm", default=control_default),
+        _float("pid_Kp", "PID proportional"),
+        _float("pid_Ki", "PID integral"),
+        _float("pid_Kd", "PID derivative"),
+    ]
+    if autosave:
+        params += [
+            _float("pid_kp", "PID proportional (auto-saved)"),
+            _float("pid_ki", "PID integral (auto-saved)"),
+            _float("pid_kd", "PID derivative (auto-saved)"),
+        ]
+    params.append(
+        _float("max_delta", "Max temperature delta for watermark control", default="2.0", strict_above=0)
+    )
+    return params
+
+
+PID_CONTROL_PARAMS = _pid_control_params()
+
 # ─── Section Definitions ────────────────────────────────────────
 
 SECTION_DEFS: dict[str, SectionDef] = {}
@@ -399,14 +446,7 @@ _register(SectionDef(
         _float("pullup_resistor", "Sensor pullup resistor", default="4700", strict_above=0),
         _float("inline_resistor", "Sensor inline resistor", default="0", min_val=0),
         _float("smooth_time", "Temperature smoothing window", default="1.0", unit="s", strict_above=0),
-        _enum("control", ["watermark", "pid"], "Heater control algorithm (pid or watermark)", default="pid"),
-        _float("pid_Kp", "PID proportional"),
-        _float("pid_Ki", "PID integral"),
-        _float("pid_Kd", "PID derivative"),
-        _float("pid_kp", "PID proportional (auto-saved)"),
-        _float("pid_ki", "PID integral (auto-saved)"),
-        _float("pid_kd", "PID derivative (auto-saved)"),
-        _float("max_delta", "Max temperature delta for watermark control", default="2.0", strict_above=0),
+        *PID_CONTROL_PARAMS,
         _float("pwm_cycle_time", "PWM cycle time", default="0.100", unit="s", strict_above=0),
         _float("min_extrude_temp", "Minimum extrude temperature", default="170", unit="°C"),
         _float("min_temp", "Minimum allowed temperature", default="0", unit="°C", min_val=-273.15),
@@ -440,17 +480,10 @@ _register(SectionDef(
         _pin("heater_pin", "Heater GPIO pin", required=True),
         _enum("sensor_type", SENSOR_TYPE_ENUM, "Temperature sensor type", required=True),
         _pin("sensor_pin", "Sensor analog pin"),
-        _enum("control", ["watermark", "pid"], "Control algorithm", default="pid"),
-        _float("pid_Kp", "PID proportional"),
-        _float("pid_Ki", "PID integral"),
-        _float("pid_Kd", "PID derivative"),
-        _float("pid_kp", "PID proportional (auto-saved)"),
-        _float("pid_ki", "PID integral (auto-saved)"),
-        _float("pid_kd", "PID derivative (auto-saved)"),
+        *PID_CONTROL_PARAMS,
         _float("min_temp", "Minimum temperature", default="0", unit="°C", min_val=-273.15),
         _float("max_temp", "Maximum temperature", required=True, unit="°C"),
         _float("max_power", "Maximum heater power", default="1.0", max_val=1, strict_above=0),
-        _float("max_delta", "Max temperature delta for watermark control", default="2.0", strict_above=0),
         _float("pwm_cycle_time", "PWM cycle time", default="0.100", unit="s", strict_above=0),
         _float("smooth_time", "Temperature smoothing window", default="1.0", unit="s", strict_above=0),
         _float("pullup_resistor", "Pullup resistor", default="4700", strict_above=0),
@@ -475,17 +508,10 @@ _register(SectionDef(
         _pin("sensor_pin", "Sensor analog pin"),
         _str("gcode_id", "ID for M105 temperature reporting"),  # heaters.py:309
         _float("smooth_time", "Temperature smoothing window", default="1.0", unit="s", strict_above=0),  # heaters.py:42
-        _enum("control", ["watermark", "pid"], "Control algorithm", default="pid"),
-        _float("pid_Kp", "PID proportional"),
-        _float("pid_Ki", "PID integral"),
-        _float("pid_Kd", "PID derivative"),
-        _float("pid_kp", "PID proportional (auto-saved)"),
-        _float("pid_ki", "PID integral (auto-saved)"),
-        _float("pid_kd", "PID derivative (auto-saved)"),
+        *PID_CONTROL_PARAMS,
         _float("min_temp", "Minimum temperature", default="0", unit="°C", min_val=-273.15),
         _float("max_temp", "Maximum temperature", required=True, unit="°C"),
         _float("max_power", "Maximum heater power", default="1.0", max_val=1, strict_above=0),
-        _float("max_delta", "Max temperature delta for watermark control", default="2.0", strict_above=0),
         _float("pwm_cycle_time", "PWM cycle time", default="0.100", unit="s", strict_above=0),
         # SPI sensor chips read their bus from this section (setup_sensor).
         *SPI_BUS_PARAMS,
@@ -572,17 +598,7 @@ _register(SectionDef(
     description="Part cooling fan",
     max_instances=1,
     params=[
-        _pin("pin", "Fan output pin", required=True),
-        _float("max_power", "Maximum power", default="1.0", max_val=1, strict_above=0),
-        _float("shutdown_speed", "Shutdown speed", default="0", min_val=0, max_val=1),
-        _float("cycle_time", "PWM cycle time", default="0.010", unit="s", strict_above=0),
-        _bool("hardware_pwm", "Use hardware PWM", default="False"),
-        _float("kick_start_time", "Kick start time", default="0.100", unit="s", min_val=0),
-        _float("off_below", "Off below this speed", default="0.0", min_val=0, max_val=1),
-        _pin("tachometer_pin", "Tachometer input pin"),
-        _int("tachometer_ppr", "Tachometer pulses per revolution", default="2", min_val=1),
-        _float("tachometer_poll_interval", "Tachometer poll interval", default="0.0015", strict_above=0),
-        _pin("enable_pin", "Enable pin"),
+        *FAN_BASE_PARAMS,
     ],
 ))
 
@@ -594,17 +610,7 @@ _register(SectionDef(
     is_named=True,
     description="Fan that turns on when a heater is active",
     params=[
-        _pin("pin", "Fan output pin", required=True),
-        _float("max_power", "Maximum power", default="1.0", max_val=1, strict_above=0),
-        _float("shutdown_speed", "Shutdown speed", default="1.0", min_val=0, max_val=1),
-        _float("cycle_time", "PWM cycle time", default="0.010", strict_above=0),
-        _bool("hardware_pwm", "Use hardware PWM", default="False"),
-        _float("kick_start_time", "Kick start time", default="0.100", min_val=0),
-        _float("off_below", "Off below this speed", default="0.0", min_val=0, max_val=1),
-        _pin("tachometer_pin", "Tachometer input pin"),
-        _int("tachometer_ppr", "Tachometer pulses per revolution", default="2", min_val=1),
-        _float("tachometer_poll_interval", "Tachometer poll interval", default="0.0015", strict_above=0),
-        _pin("enable_pin", "Enable pin"),
+        *_fan_base_params(shutdown_speed_default="1.0"),
         _str("heater", "Associated heater", default="extruder"),
         _float("heater_temp", "Temp threshold to enable fan", default="50.0", unit="°C"),
         _float("fan_speed", "Fan speed when heater active", default="1.0", min_val=0, max_val=1),
@@ -619,17 +625,7 @@ _register(SectionDef(
     is_named=True,
     description="Fan for cooling controller board",
     params=[
-        _pin("pin", "Fan output pin", required=True),
-        _float("max_power", "Maximum power", default="1.0", max_val=1, strict_above=0),
-        _float("shutdown_speed", "Shutdown speed", default="0", min_val=0, max_val=1),
-        _float("cycle_time", "PWM cycle time", default="0.010", strict_above=0),
-        _bool("hardware_pwm", "Use hardware PWM", default="False"),
-        _float("kick_start_time", "Kick start time", default="0.100", min_val=0),
-        _float("off_below", "Off below this speed", default="0.0", min_val=0, max_val=1),
-        _pin("tachometer_pin", "Tachometer input pin"),
-        _int("tachometer_ppr", "Tachometer pulses per revolution", default="2", min_val=1),
-        _float("tachometer_poll_interval", "Tachometer poll interval", default="0.0015", strict_above=0),
-        _pin("enable_pin", "Enable pin"),
+        *FAN_BASE_PARAMS,
         _float("fan_speed", "Fan speed when active", default="1.0", min_val=0, max_val=1),
         _float("idle_timeout", "Idle timeout before turning off", default="30", unit="s", min_val=0),
         _float("idle_speed", "Fan speed during idle", default="fan_speed", min_val=0, max_val=1),
@@ -646,32 +642,18 @@ _register(SectionDef(
     is_named=True,
     description="Temperature-controlled fan",
     params=[
-        _pin("pin", "Fan output pin", required=True),
-        _float("max_power", "Maximum power", default="1.0", max_val=1, strict_above=0),
-        _float("shutdown_speed", "Shutdown speed", default="0", min_val=0, max_val=1),
-        _float("cycle_time", "PWM cycle time", default="0.010", strict_above=0),
-        _bool("hardware_pwm", "Use hardware PWM", default="False"),
-        _float("kick_start_time", "Kick start time", default="0.100", min_val=0),
-        _float("off_below", "Off below this speed", default="0.0", min_val=0, max_val=1),
-        _pin("tachometer_pin", "Tachometer input pin"),
-        _int("tachometer_ppr", "Tachometer pulses per revolution", default="2", min_val=1),
-        _float("tachometer_poll_interval", "Tachometer poll interval", default="0.0015", strict_above=0),
-        _pin("enable_pin", "Enable pin"),
+        *FAN_BASE_PARAMS,
         _enum("sensor_type", SENSOR_TYPE_ENUM, "Temperature sensor type", required=True),
         _pin("sensor_pin", "Sensor pin"),
         _str("sensor_mcu", "Sensor MCU (for DS18B20)"),
         _str("serial_no", "DS18B20 serial number"),
         _float("ds18_report_time", "DS18B20 report interval", default="3.0", unit="s", min_val=1.0),
-        _float("min_temp", "Minimum temperature", default="0", min_val=-273.15),
-        _float("max_temp", "Maximum temperature", required=True),
+        _float("min_temp", "Minimum temperature", default="0", unit="°C", min_val=-273.15),
+        _float("max_temp", "Maximum temperature", required=True, unit="°C"),
         _float("target_temp", "Target temperature", default="40.0", unit="°C"),
         _float("max_speed", "Maximum fan speed", default="1.0", max_val=1, strict_above=0),
         _float("min_speed", "Minimum fan speed", default="0.3", min_val=0, max_val=1),
-        _enum("control", ["watermark", "pid"], "Control algorithm", default="watermark"),
-        _float("max_delta", "Max temp delta for watermark control", default="2.0", strict_above=0),
-        _float("pid_Kp", "PID proportional"),
-        _float("pid_Ki", "PID integral"),
-        _float("pid_Kd", "PID derivative"),
+        *_pid_control_params(control_default="watermark", autosave=False),
         _float("pid_deriv_time", "PID derivative time", default="2.0", strict_above=0),
         _str("gcode_id", "G-code temperature report ID"),
         # SPI sensor chips read their bus from this section (setup_sensor).
@@ -688,17 +670,7 @@ _register(SectionDef(
     is_named=True,
     description="Manually controlled generic fan",
     params=[
-        _pin("pin", "Fan output pin", required=True),
-        _float("max_power", "Maximum power", default="1.0", max_val=1, strict_above=0),
-        _float("shutdown_speed", "Shutdown speed", default="0", min_val=0, max_val=1),
-        _float("cycle_time", "PWM cycle time", default="0.010", strict_above=0),
-        _bool("hardware_pwm", "Use hardware PWM", default="False"),
-        _float("kick_start_time", "Kick start time", default="0.100", min_val=0),
-        _float("off_below", "Off below this speed", default="0.0", min_val=0, max_val=1),
-        _pin("tachometer_pin", "Tachometer input pin"),
-        _int("tachometer_ppr", "Tachometer pulses per revolution", default="2", min_val=1),
-        _float("tachometer_poll_interval", "Tachometer poll interval", default="0.0015", strict_above=0),
-        _pin("enable_pin", "Enable pin"),
+        *FAN_BASE_PARAMS,
     ],
 ))
 

@@ -27,6 +27,7 @@ import api.native_routes as native_routes  # noqa: E402
 from services import api_keys  # noqa: E402
 import services.flash_targets as flash_targets  # noqa: E402
 import services.native_services as native_services  # noqa: E402
+import services.secure_state as secure_state  # noqa: E402
 
 client = TestClient(main_mod.app)
 
@@ -211,11 +212,13 @@ def test_atomic_write_survives_replace_failure(key_store, monkeypatch):
     temp+replace: a failed rename leaves the PREVIOUS store intact."""
     good = api_keys.create_key(name='keeper')
     real_replace = os.replace
-    monkeypatch.setattr(api_keys.os, 'replace',
+    # The writer lives in services.secure_state (shared private-state
+    # writer); patch the owner's seam so the injection stays live.
+    monkeypatch.setattr(secure_state.os, 'replace',
                         lambda *a, **k: (_ for _ in ()).throw(OSError('ENOSPC')))
     with pytest.raises(OSError):
         api_keys.delete_key(good['id'])
-    monkeypatch.setattr(api_keys.os, 'replace', real_replace)
+    monkeypatch.setattr(secure_state.os, 'replace', real_replace)
     assert api_keys.validate(good['key']) is not None       # pre-state intact
     assert stat.S_IMODE(key_store.stat().st_mode) == 0o600  # mode never regressed
 

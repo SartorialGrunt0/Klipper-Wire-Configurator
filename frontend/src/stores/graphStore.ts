@@ -33,38 +33,12 @@ import {
   GRID_SIZE,
 } from '../constants/graphLayout';
 import { getHardwareHexColor } from '../constants/graphColors';
-
-const STEPPER_SECTION_RE = /^stepper_[a-z]+(\d+)?$/;
-const EXTRUDER_SECTION_RE = /^extruder(\d+)?$/;
-
-// Map section types to component groups for coloring
-const COMPONENT_GROUP_MAP: Record<string, string> = {
-  stepper_a: 'stepper', stepper_b: 'stepper', stepper_c: 'stepper',
-  manual_stepper: 'stepper', extruder_stepper: 'stepper', dual_carriage: 'stepper',
-  tmc2209: 'stepper_driver', tmc2208: 'stepper_driver', tmc2130: 'stepper_driver',
-  tmc2240: 'stepper_driver', tmc5160: 'stepper_driver', tmc2660: 'stepper_driver',
-  heater_bed: 'heater', heater_generic: 'heater',
-  fan: 'fan', heater_fan: 'fan', controller_fan: 'fan', temperature_fan: 'fan', fan_generic: 'fan',
-  temperature_sensor: 'temperature',
-  probe: 'probe', bltouch: 'probe', smart_effector: 'probe', probe_eddy_current: 'probe',
-  neopixel: 'led', dotstar: 'led', led: 'led', pca9533: 'led', pca9632: 'led',
-  display: 'display', servo: 'servo',
-  output_pin: 'pin', gcode_button: 'pin', pwm_tool: 'pin',
-  filament_switch_sensor: 'filament_sensor', filament_motion_sensor: 'filament_sensor',
-  adxl345: 'accelerometer', lis2dw: 'accelerometer', lis3dh: 'accelerometer',
-  bmi160: 'accelerometer', mpu9250: 'accelerometer', icm20948: 'accelerometer',
-  mcu: 'mcu', printer: 'printer',
-};
-
-function isDynamicSubComponentType(sectionType: string): boolean {
-  return STEPPER_SECTION_RE.test(sectionType) || EXTRUDER_SECTION_RE.test(sectionType);
-}
-
-function getComponentGroup(sectionType: string, isFeature = false): string {
-  if (STEPPER_SECTION_RE.test(sectionType)) return 'stepper';
-  if (EXTRUDER_SECTION_RE.test(sectionType)) return 'extruder';
-  return COMPONENT_GROUP_MAP[sectionType] || (isFeature ? sectionType : 'other');
-}
+import {
+  FEATURE_TYPES,
+  SUB_COMPONENT_TYPES,
+  getComponentGroup,
+  isDynamicSubComponentType,
+} from '../constants/sectionGroups';
 
 /**
  * Detect the communication type for a hardware node by inspecting its MCU section
@@ -1990,36 +1964,12 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         }
       }
 
-      const SUB_TYPES = new Set([
-        'stepper_a', 'stepper_b', 'stepper_c', 'manual_stepper', 'extruder_stepper',
-        'dual_carriage',
-        'tmc2209', 'tmc2208', 'tmc2130', 'tmc2240', 'tmc5160', 'tmc2660',
-        'heater_bed', 'heater_generic',
-        'fan', 'heater_fan', 'controller_fan', 'temperature_fan', 'fan_generic',
-        'temperature_sensor',
-        'probe', 'bltouch', 'smart_effector', 'probe_eddy_current',
-        'neopixel', 'dotstar', 'led', 'pca9533', 'pca9632',
-        'display', 'servo', 'output_pin', 'gcode_button', 'pwm_tool',
-        'filament_switch_sensor', 'filament_motion_sensor',
-        'adxl345', 'lis2dw', 'lis3dh', 'bmi160', 'mpu9250', 'icm20948',
-        'printer', 'mcu',
-      ]);
-      const FEAT_TYPES = new Set([
-        'bed_mesh', 'z_tilt', 'quad_gantry_level', 'screws_tilt_adjust',
-        'bed_screws', 'bed_tilt', 'skew_correction', 'axis_twist_compensation',
-        'safe_z_home', 'homing_override', 'endstop_phase',
-        'input_shaper', 'resonance_tester',
-        'virtual_sdcard', 'pause_resume', 'firmware_retraction', 'force_move',
-        'idle_timeout', 'gcode_macro', 'delayed_gcode', 'gcode_arcs',
-        'respond', 'exclude_object', 'save_variables', 'display_status',
-      ]);
-
       for (const sec of cf.sections) {
         if (sec.section_type === 'include') continue;
         if (currentGraphHeaders.has(sectionIdentityForSection(sec))) continue;
 
-        const isFeature = FEAT_TYPES.has(sec.section_type);
-        const isSub = SUB_TYPES.has(sec.section_type) || isDynamicSubComponentType(sec.section_type);
+        const isFeature = FEATURE_TYPES.has(sec.section_type);
+        const isSub = SUB_COMPONENT_TYPES.has(sec.section_type) || isDynamicSubComponentType(sec.section_type);
         if (!isFeature && !isSub) continue;
 
         const label = sec.section_name

@@ -39,6 +39,7 @@ from services.board_detector import (
     get_available_examples,
 )
 from services.gcode_registry import load_registry
+from services.project_summary import build_project_summary
 from services.warning_acknowledgments import (
     acknowledge_duplicate_section_type,
     acknowledge_warning_for_section,
@@ -169,43 +170,11 @@ async def import_project(files: List[UploadFile] = File(...)):
         for filename, config in configs.items()
     }
 
-    # Detect main file
-    main_file = "printer.cfg" if "printer.cfg" in configs else None
-    if not main_file:
-        # Pick file with most includes
-        main_file = max(configs.keys(), key=lambda fn: len(configs[fn].includes))
-
-    # Discover all MCUs across files
-    mcus = []
-    for filename, config in configs.items():
-        for sec in config.sections:
-            if sec.section_type == "mcu":
-                mcus.append({
-                    "name": sec.section_name or "",
-                    "file": filename,
-                    "params": {p.key: p.value for p in sec.params if not p.is_commented_out},
-                })
-
-    # Map includes from main file to imported files
-    resolved_includes = []
-    if main_file and main_file in configs:
-        for inc in configs[main_file].includes:
-            inc_basename = inc.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
-            matched = inc_basename in configs
-            resolved_includes.append({
-                "path": inc,
-                "resolved": matched,
-                "filename": inc_basename if matched else None,
-            })
+    project = build_project_summary(configs)
 
     return {
         "files": results,
-        "project": {
-            "main_file": main_file,
-            "mcus": mcus,
-            "includes": resolved_includes,
-            "file_count": len(results),
-        },
+        "project": project,
     }
 
 

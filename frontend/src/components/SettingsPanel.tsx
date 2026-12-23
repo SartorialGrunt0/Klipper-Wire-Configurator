@@ -1,5 +1,15 @@
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
-import { withAlpha } from '../constants/graphColors';
+import {
+  COMM_COLORS,
+  COMM_DESCRIPTIONS,
+  COMM_LABELS,
+  withAlpha,
+} from '../constants/graphColors';
+import {
+  FEATURE_GROUPS,
+  GROUP_DISPLAY_NAMES,
+  subComponentGroupsForKinematics,
+} from '../constants/sectionGroups';
 import { useConfigStore } from '../stores/configStore';
 import { useGraphStore } from '../stores/graphStore';
 import { useNativeStore } from '../stores/nativeStore';
@@ -855,9 +865,6 @@ export default function SettingsPanel() {
           <div className="flex-1 overflow-y-auto">
             <div className="p-3 space-y-2">
               {(['usb', 'canbus', 'uart'] as const).map((type) => {
-                const COLORS = { usb: 'var(--color-usb)', canbus: 'var(--color-canbus)', uart: 'var(--color-uart)' };
-                const LABELS = { usb: 'USB', canbus: 'CAN Bus', uart: 'UART' };
-                const DESCS = { usb: 'Universal Serial Bus', canbus: 'Controller Area Network', uart: 'Universal Async Receiver-Transmitter' };
                 // Params that should be active for each comm type
                 const SERIAL_PARAMS = ['serial', 'baud'];
                 const CANBUS_PARAMS = ['canbus_uuid', 'canbus_interface'];
@@ -929,12 +936,12 @@ export default function SettingsPanel() {
                         ? 'border-transparent text-[var(--color-on-accent)]'
                         : 'border-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:border-[var(--color-accent)]'
                     }`}
-                    style={commType === type ? { backgroundColor: COLORS[type] } : {}}
+                    style={commType === type ? { backgroundColor: COMM_COLORS[type] } : {}}
                   >
-                    <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: COLORS[type] }} />
+                    <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: COMM_COLORS[type] }} />
                     <div className="text-left">
-                      <div className="text-xs font-semibold">{LABELS[type]}</div>
-                      <div className="text-[10px] opacity-70">{DESCS[type]}</div>
+                      <div className="text-xs font-semibold">{COMM_LABELS[type]}</div>
+                      <div className="text-[10px] opacity-70">{COMM_DESCRIPTIONS[type]}</div>
                     </div>
                     {commType === type && <span className="ml-auto text-xs">✓</span>}
                   </button>
@@ -1753,54 +1760,6 @@ function sectionToText(section: { full_header: string; params: ConfigParam[] }):
 
 /* ── Hardware Overview Panel ─────────────────────────── */
 
-const CARTESIAN_STEPPERS_QUICK = ['stepper_x', 'stepper_y', 'stepper_z', 'extruder'];
-const DELTA_STEPPERS_QUICK = ['stepper_a', 'stepper_b', 'stepper_c', 'extruder'];
-const DELTA_KINEMATICS_QUICK = new Set(['delta', 'rotary_delta']);
-
-const BASE_SUB_COMPONENT_QUICK: Array<{ group: string; label: string; types: string[] }> = [
-  { group: 'stepper', label: 'Steppers', types: CARTESIAN_STEPPERS_QUICK },
-  { group: 'stepper_driver', label: 'Stepper Drivers', types: ['tmc2209', 'tmc2208', 'tmc5160', 'tmc2240', 'tmc2130'] },
-  { group: 'heater', label: 'Heaters', types: ['heater_bed', 'heater_generic'] },
-  { group: 'fan', label: 'Fans', types: ['fan', 'heater_fan', 'controller_fan', 'temperature_fan', 'fan_generic'] },
-  { group: 'temperature', label: 'Sensors', types: ['temperature_sensor'] },
-  { group: 'probe', label: 'Probes', types: ['probe', 'bltouch', 'probe_eddy_current'] },
-  { group: 'led', label: 'LEDs', types: ['neopixel', 'dotstar', 'led'] },
-  { group: 'filament_sensor', label: 'Filament', types: ['filament_switch_sensor', 'filament_motion_sensor'] },
-  { group: 'pin', label: 'Pins', types: ['output_pin', 'servo', 'pwm_tool'] },
-  { group: 'mcu', label: 'MCU', types: ['mcu'] },
-];
-
-const FEATURE_QUICK: Array<{ group: string; label: string; types: string[] }> = [
-  { group: 'bed_leveling', label: 'Bed Leveling', types: ['bed_mesh', 'z_tilt', 'quad_gantry_level', 'screws_tilt_adjust'] },
-  { group: 'homing', label: 'Homing', types: ['safe_z_home', 'homing_override'] },
-  { group: 'resonance', label: 'Resonance', types: ['input_shaper', 'resonance_tester'] },
-  { group: 'gcode', label: 'G-Code', types: ['virtual_sdcard', 'pause_resume', 'firmware_retraction', 'gcode_macro', 'idle_timeout', 'exclude_object'] },
-];
-
-// Component group display names for the sidebar
-const SIDEBAR_GROUP_NAMES: Record<string, string> = {
-  stepper: 'Steppers',
-  stepper_driver: 'Stepper Drivers',
-  extruder: 'Extruders',
-  heater: 'Heaters',
-  fan: 'Fans',
-  temperature: 'Temperature Sensors',
-  probe: 'Probes',
-  led: 'LEDs',
-  display: 'Displays',
-  servo: 'Servos',
-  pin: 'Output Pins',
-  filament_sensor: 'Filament Sensors',
-  accelerometer: 'Accelerometers',
-  gcode_macro: 'G-Code Macros',
-  bed_leveling: 'Bed Leveling',
-  homing: 'Homing',
-  resonance: 'Resonance',
-  printer: 'Printer',
-  mcu: 'MCU',
-  other: 'Other',
-};
-
 function ChildNodesList({
   childNodes,
   onSelectSection,
@@ -1891,7 +1850,7 @@ function ChildNodesList({
 
           // Multiple nodes in same group — foldable section
           const isExpanded = !!expandedGroups[group];
-          const groupLabel = SIDEBAR_GROUP_NAMES[group] || group;
+          const groupLabel = GROUP_DISPLAY_NAMES[group] || group;
           const groupStatus = nodes.some((n) => (n.data as Record<string, unknown>).validationStatus === 'error')
             ? 'error'
             : nodes.some((n) => (n.data as Record<string, unknown>).validationStatus === 'warning')
@@ -2035,11 +1994,7 @@ function HardwareOverviewPanel({
     return 'cartesian';
   })();
 
-  const subComponentQuick = BASE_SUB_COMPONENT_QUICK.map((g) =>
-    g.group === 'stepper'
-      ? { ...g, types: DELTA_KINEMATICS_QUICK.has(kinematics) ? DELTA_STEPPERS_QUICK : CARTESIAN_STEPPERS_QUICK }
-      : g,
-  );
+  const subComponentQuick = subComponentGroupsForKinematics(kinematics);
 
   const isSbc = hwData.hardwareType === 'sbc';
   const isMcu = !!(hwData as Record<string, unknown>).isMcu;
@@ -2252,7 +2207,7 @@ function HardwareOverviewPanel({
                 </div>
                 ) : (
                 <div className="border border-[var(--color-bg-tertiary)] rounded-lg p-3 space-y-3">
-              {FEATURE_QUICK.map((group) => (
+              {FEATURE_GROUPS.map((group) => (
                 <div key={group.group}>
                   <h4 className="text-[10px] font-semibold text-[var(--color-text-secondary)] uppercase tracking-wider mb-1">
                     {group.label}

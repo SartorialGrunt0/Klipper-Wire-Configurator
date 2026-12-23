@@ -7,16 +7,16 @@ import logging
 import os
 import json
 import re
-import stat
 import platform
 import socket
 import subprocess
 import time
 import httpx
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, Iterator, TypedDict
 
 from services import stop_klipper_port_holder
+from services.secure_state import write_private_json
 from urllib.parse import quote, unquote
 
 # Regex for extracting CAN bus UUIDs from canbus_query.py output
@@ -261,6 +261,52 @@ def is_backup_config_file(name: str) -> bool:
     return bool(_BACKUP_CONFIG_RE.match(Path(name).name))
 
 
+def iter_user_config_files(
+    *,
+    scan_dir: Path | None,
+    system_path: Path | None = None,
+    label: str = "imported",
+) -> Iterator[tuple[Path, str, str]]:
+    """Yield ``(cfg_file, rel_path, label)`` for every user-config .cfg file.
+
+    THE single user-config inventory iterator — one place owns:
+
+    * **root precedence**: ``scan_dir`` (the imported/local dir, labelled
+      ``label``) FIRST, then ``system_path`` (always labelled ``"pi-native"``).
+      Local-first is the order ``mcp_server._resolve_user_config_file`` serves
+      reads in, so listing, search, mirror and resolution agree on which file
+      owns a duplicated name.
+    * the Klipper SAVE_CONFIG backup filter (``is_backup_config_file``);
+    * OSError skipping for missing/unreadable roots;
+    * deterministic sorted order within each root.
+
+    Pure over its injected paths: callers resolve their own module constants
+    (``LOCAL_CONFIGS_DIR`` / ``_system_config_path()``) at call time so tests
+    that patch those stay live. ``None`` for a root skips it.
+    """
+    roots: list[tuple[Path | None, str]] = [
+        (scan_dir, label),
+        (system_path, "pi-native"),
+    ]
+    for root, root_label in roots:
+        if root is None:
+            continue
+        try:
+            if not root.is_dir():
+                continue
+            candidates = sorted(root.rglob("*.cfg"))
+        except OSError:
+            continue
+        for cfg_file in candidates:
+            if is_backup_config_file(cfg_file.name):
+                continue
+            try:
+                rel = cfg_file.relative_to(root).as_posix()
+            except ValueError:
+                continue
+            yield cfg_file, rel, root_label
+
+
 def load_native_project(base: Path, seed_files: list[str]) -> tuple[dict, dict, list[str]]:
     """Read seed config files from ``base`` and expand to the ON-DISK include
     closure, mirroring Klipper's configfile.py _resolve_include.
@@ -348,14 +394,11 @@ def list_config_files(config_dir: str) -> list[dict]:
         return []
     resolved_base = path.resolve()
     files = []
-    for f in sorted(path.rglob("*.cfg")):
+    for f, rel_posix, _label in iter_user_config_files(scan_dir=path):
         if not f.is_file():
             continue
-        rel = f.relative_to(path)
-        # Klipper SAVE_CONFIG backups (printer-YYYYMMDD_HHMMSS.cfg) are noise —
-        # exclude them from listings so no UI or AI surface ever offers them.
-        if is_backup_config_file(rel.as_posix()):
-            continue
+        # Klipper SAVE_CONFIG backups are excluded by the inventory iterator
+        # so no UI or AI surface ever offers them.
         # Guard against symlinks inside the config dir pointing outside it.
         # Resolve once and reuse for both the containment check and stat calls.
         resolved_f = f.resolve()
@@ -365,7 +408,7 @@ def list_config_files(config_dir: str) -> list[dict]:
             continue
         stat = resolved_f.stat()
         files.append({
-            "name": rel.as_posix(),
+            "name": rel_posix,
             "path": str(f),
             "size": stat.st_size,
             "modified": stat.st_mtime,
@@ -451,38 +494,13 @@ def save_settings(data: dict) -> None:
     """Save native settings.
 
     settings.json can carry the Moonraker token, so it gets the same
-    owner-only mode api_keys.json promises (PR #48 B-08). Written
-    temp+os.replace at 0600 like the key store — write_text-then-chmod
-    left a world-readable create window (round-2), which is the exact
-    pattern A-05 retired for api_keys.json."""
-    path = _settings_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
-                 stat.S_IRUSR | stat.S_IWUSR)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=2)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        raise
-    mode = stat.S_IMODE(path.stat().st_mode)
-    if mode & 0o077:
-        try:
-            os.chmod(path, 0o600)
-            mode = stat.S_IMODE(path.stat().st_mode)
-        except OSError:
-            pass
-    if mode & 0o077:
-        logging.getLogger(__name__).warning(
-            "settings.json is group/world-readable (mode %s) on a "
-            "filesystem that ignores file modes — a stored Moonraker "
-            "token in it may be readable by other local users.",
-            oct(mode))
+    owner-only mode api_keys.json promises (PR #48 B-08). Written through
+    the shared secure_state writer — temp file created 0600 + os.replace,
+    mode verified — the pattern A-05 retired for api_keys.json.
+    """
+    write_private_json(
+        _settings_file(), data,
+        logger=logging.getLogger(__name__), label="settings.json")
 
 
 # ── Flash profile persistence ─────────────────────────────────

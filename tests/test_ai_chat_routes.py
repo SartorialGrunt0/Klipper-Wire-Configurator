@@ -3563,7 +3563,7 @@ def test_t48c_mirror_precedence_and_backup_skip(tmp_path, monkeypatch):
     monkeypatch.setattr(mcp_server, "LOCAL_CONFIGS_DIR", loc_dir)
     files = ai_routes._mirror_user_config_files()
     assert files == {
-        "shared.cfg": {"content": "SYSTEM"},  # system dir wins (first rule)
+        "shared.cfg": {"content": "LOCAL"},  # imported dir wins — matches the read resolver
         "sub/inc.cfg": {"content": "INC"},    # subdir keyed by rel posix path
         "local_only.cfg": {"content": "L2"},
     }
