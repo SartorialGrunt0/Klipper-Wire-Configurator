@@ -1,5 +1,10 @@
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
-import { withAlpha } from '../constants/graphColors';
+import {
+  COMM_COLORS,
+  COMM_DESCRIPTIONS,
+  COMM_LABELS,
+  withAlpha,
+} from '../constants/graphColors';
 import {
   FEATURE_GROUPS,
   GROUP_DISPLAY_NAMES,
@@ -860,9 +865,6 @@ export default function SettingsPanel() {
           <div className="flex-1 overflow-y-auto">
             <div className="p-3 space-y-2">
               {(['usb', 'canbus', 'uart'] as const).map((type) => {
-                const COLORS = { usb: 'var(--color-usb)', canbus: 'var(--color-canbus)', uart: 'var(--color-uart)' };
-                const LABELS = { usb: 'USB', canbus: 'CAN Bus', uart: 'UART' };
-                const DESCS = { usb: 'Universal Serial Bus', canbus: 'Controller Area Network', uart: 'Universal Async Receiver-Transmitter' };
                 // Params that should be active for each comm type
                 const SERIAL_PARAMS = ['serial', 'baud'];
                 const CANBUS_PARAMS = ['canbus_uuid', 'canbus_interface'];
@@ -934,12 +936,12 @@ export default function SettingsPanel() {
                         ? 'border-transparent text-[var(--color-on-accent)]'
                         : 'border-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:border-[var(--color-accent)]'
                     }`}
-                    style={commType === type ? { backgroundColor: COLORS[type] } : {}}
+                    style={commType === type ? { backgroundColor: COMM_COLORS[type] } : {}}
                   >
-                    <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: COLORS[type] }} />
+                    <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: COMM_COLORS[type] }} />
                     <div className="text-left">
-                      <div className="text-xs font-semibold">{LABELS[type]}</div>
-                      <div className="text-[10px] opacity-70">{DESCS[type]}</div>
+                      <div className="text-xs font-semibold">{COMM_LABELS[type]}</div>
+                      <div className="text-[10px] opacity-70">{COMM_DESCRIPTIONS[type]}</div>
                     </div>
                     {commType === type && <span className="ml-auto text-xs">✓</span>}
                   </button>
