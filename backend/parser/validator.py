@@ -270,6 +270,8 @@ def emit_error_once(result: ValidationResult, error: ValidationError) -> bool:
 def _iter_live_sections(
     configs: dict[str, ConfigFile],
     active_files: set[str] | None = None,
+    *,
+    sorted_files: bool = False,
 ) -> Iterator[tuple[str, ConfigSection]]:
     """Yield (filename, section) for live sections in the active closure.
 
@@ -281,10 +283,20 @@ def _iter_live_sections(
     (`if active_files:`), treating an empty set as "all files" while the
     other call sites used `is not None`. The law test
     tests/test_validator_live_sections.py pins it.
+
+    `sorted_files=True` walks files in ascending name order — required
+    wherever file order determines a finding's anchor/order (the
+    cross-file pin-conflict pass walks sorted(active_files) historically;
+    dict-insertion order made its error anchor session-dependent).
     """
-    for filename, config in configs.items():
-        if active_files is not None and filename not in active_files:
-            continue
+    if active_files is not None:
+        filenames = [f for f in configs if f in active_files]
+    else:
+        filenames = list(configs)
+    if sorted_files:
+        filenames.sort()
+    for filename in filenames:
+        config = configs[filename]
         for section in config.sections:
             if section.is_commented_out or section.section_type == "include":
                 continue
@@ -2842,7 +2854,9 @@ def _check_cross_file_pin_conflicts(
     active_virtual_chips: set[str] = set()
     for filename in sorted(active_files):
         active_virtual_chips |= _collect_active_virtual_endstop_chips(configs[filename].sections)
-    for filename, section in _iter_live_sections(configs, active_files):
+    for filename, section in _iter_live_sections(
+        configs, active_files, sorted_files=True
+    ):
         sec_def = get_section_def(section.section_type)
         for param in section.params:
             if param.is_commented_out or param.key == "_comment_":
