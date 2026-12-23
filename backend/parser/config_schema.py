@@ -229,10 +229,6 @@ I2C_BUS_PARAMS = [
     _pin("i2c_software_sda_pin", "Software I2C SDA pin"),
 ]
 
-# Backward-compatible aliases (previously an incomplete 4/5-param set).
-SOFTWARE_SPI_PARAMS = SPI_BUS_PARAMS
-SOFTWARE_I2C_PARAMS = I2C_BUS_PARAMS
-
 # ─── Section Definitions ────────────────────────────────────────
 
 SECTION_DEFS: dict[str, SectionDef] = {}

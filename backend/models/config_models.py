@@ -92,16 +92,6 @@ class AcknowledgementRemovalRequest(BaseModel):
     key: str
 
 
-class ProjectFile(BaseModel):
-    filename: str
-    content: str
-
-
-class Project(BaseModel):
-    name: str
-    files: list[ProjectFile]
-
-
 class GraphNode(BaseModel):
     id: str
     type: str  # "hardware", "sub_component", "feature"

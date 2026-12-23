@@ -2191,7 +2191,7 @@ def _check_tmc_stepper_references(
             # Value comes from the closure copy when one exists (that is
             # the section Klipper actually loads).
             ref_source = closure_sections.get(ref_key) or lookup[ref_key]
-            ref_filename, ref_section = ref_source
+            _, ref_section = ref_source
             ms_param = ref_section.get_param("microsteps")
             if ms_param is None or not ms_param.value.strip():
                 continue

@@ -24,7 +24,7 @@ from backend.services.macro_sim import (
 @pytest.fixture
 def bounds() -> MoveBounds:
     return MoveBounds(
-        min_x=0, max_x=200, min_y=0, max_y=200, min_z=0, max_z=200,
+        min_x=0, max_x=200, min_y=0, max_y=200, max_z=200,
         zones=[
             NoGoZone(x=10, y=10, width=20, height=20),
             NoGoZone(x=100, y=100, width=10, height=10),

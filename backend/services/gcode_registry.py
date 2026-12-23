@@ -71,7 +71,6 @@ class ProjectGcodeContext:
     """Per-project command availability inputs."""
     section_types: frozenset[str]
     user_macros: frozenset[str]
-    registry_alias_collisions: frozenset[str] = field(default_factory=frozenset)
     # "section_type.param" for params set truthy in the project — the
     # runtime gates a section's mere existence cannot express
     # (force_move.py:42-57 registers FORCE_MOVE only when

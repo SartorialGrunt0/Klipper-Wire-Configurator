@@ -461,14 +461,6 @@ def _find_include_target(lines: list[str], target: str,
            "written." if present else f" {in_file} has no include lines."))
 
 
-def _section_body_text(lines: list[str], header_index: int, end: int) -> str:
-    body = lines[header_index + 1:end]
-    # Trim trailing blank lines for display purposes only.
-    while body and not body[-1].strip():
-        body.pop()
-    return '\n'.join(body)
-
-
 def _splice_blank_gutter(lines: list[str], splice: int) -> None:
     """Cap the blank-line run meeting at ``splice`` after a deletion.
 

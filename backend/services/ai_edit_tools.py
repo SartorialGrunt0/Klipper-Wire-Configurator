@@ -2185,7 +2185,7 @@ class EditSession:
         earlier edit to the SAME target superseded.
 
         The record is what the chat renders (file/section, counts, the
-        op's own unified diff) and what :meth:`resolve_change_set`
+        op's own unified diff) and what :func:`resolve_change_chain`
         replays, so it keeps the raw op under an underscore key that
         :meth:`change_set_payload` strips before anything ships.
         """
@@ -2343,11 +2343,6 @@ class EditSession:
             "createdFiles": [r["file"] for r in self.edit_records
                              if r["op"] == "new_file" and not r["superseded"]],
         }
-
-    def resolve_change_set(self, kept_ids, context_files: dict | None = None,
-                           ) -> dict:
-        """Replay ONE request's KEPT ops (see :func:`resolve_change_chain`)."""
-        return resolve_change_chain([(self, kept_ids, None)], context_files)
 
     def has_inert_draft(self, blocks: list[str]) -> bool:
         """True when a ```cfg block contains config substance that is NOT
@@ -2731,17 +2726,3 @@ def format_approval_result(name: str, decision: dict) -> tuple[str, dict | None]
         "earlier plan.",
         None,
     )
-
-
-def edit_tool_details_from_content(result_text: str) -> bool:
-    """Heuristic for logs/tests: whether a result line was a success."""
-    return result_text.startswith("config_edit applied") or result_text.startswith(
-        "config_write applied"
-    )
-
-
-def format_edit_attempt_log(session: EditSession) -> str:
-    return json.dumps({
-        "editAttempts": session.edit_attempts,
-        "stagedFiles": [e["file"] for e in session.pending_edits],
-    })

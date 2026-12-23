@@ -3543,7 +3543,7 @@ class McpServer:
             bounds = MoveBounds(
                 min_x=0.0, max_x=float(bed_x),
                 min_y=0.0, max_y=float(bed_y),
-                min_z=0.0, max_z=float(max_z) if max_z else 200.0,
+                max_z=float(max_z) if max_z else 200.0,
                 zones=zones,
             )
             margin_x = (probe_off_x or 0) * 1.5

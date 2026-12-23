@@ -37,7 +37,6 @@ class MoveBounds:
     max_x: float = 200.0
     min_y: float = 0.0
     max_y: float = 200.0
-    min_z: float = 0.0
     max_z: float = 200.0
     zones: list[NoGoZone] = field(default_factory=list)
 
