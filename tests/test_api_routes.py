@@ -251,6 +251,35 @@ def test_export_config_returns_cfg_text():
     assert '[mcu]' in response.text
 
 
+def test_export_rejects_escaping_filenames(tmp_path):
+    # ConfigUpdate.filename containment lives at the model edge: every
+    # consumer inherits the 422 before the route body runs. Pinned here via
+    # the live /api/export entrance after the server-projects surface was
+    # retired.
+    for bad in ('../escaped.cfg',
+                str(tmp_path / 'abs.cfg'),      # absolute join replaces base
+                'sub/../../escaped2.cfg',
+                'a\x00b.cfg',                   # NUL crashes the join
+                '',
+                'sub/',                         # trailing slash: pathlib drops
+                                                # the empty segment
+                'a//b.cfg'):                    # empty interior segment
+        resp = client.post('/api/export', json=_config_update(filename=bad))
+        assert resp.status_code == 422, bad
+
+
+def test_export_allows_plain_and_nested_filenames():
+    # Containment, not basename-maximalism: real Klipper installs include
+    # '[include calibrations/shell.cfg]', so inner separators are legal as
+    # long as the join cannot leave its directory.
+    for legal in ('printer.cfg', 'calib/shell.cfg', 'a..b.cfg', './nested/x.cfg'):
+        resp = client.post(
+            '/api/export',
+            json=_config_update(filename=legal, raw_text=SIMPLE_CFG),
+        )
+        assert resp.status_code == 200, legal
+
+
 def test_export_project_returns_files():
     response = client.post('/api/export-project', json={
         'project': {
