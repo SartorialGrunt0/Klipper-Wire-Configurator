@@ -5,6 +5,11 @@ import * as api from '../services/api';
 import { applyBoardTypeMarkerToMcuSections, buildBoardTypeMarker } from '../utils/boardTypeMarker';
 import { buildUniqueSectionDraft } from '../utils/sectionNaming';
 import { hasFeatureSectionType as hasFeatureSectionTypeInFiles } from '../utils/featureSections';
+import {
+  FEATURE_GROUPS,
+  FEATURE_TYPES as FEATURE_TYPE_SET,
+  subComponentGroupsForKinematics,
+} from '../constants/sectionGroups';
 import type { ConfigSection, CommunicationType, ExampleConfig, HardwareType } from '../types/config';
 import McuNameDialog from './dialogs/McuNameDialog';
 import Modal from './Modal';
@@ -28,35 +33,6 @@ const HARDWARE_OPTIONS: Array<{ type: HardwareType; label: string; icon: string;
   { type: 'probe', label: 'Probe', icon: '', description: 'Probe with dedicated MCU' },
   { type: 'accelerometer', label: 'Accelerometer', icon: '', description: 'Standalone accelerometer board' },
   { type: 'other', label: 'Other Component', icon: '', description: 'Custom hardware component' },
-];
-
-const CARTESIAN_STEPPERS = ['stepper_x', 'stepper_y', 'stepper_z', 'stepper_z1', 'stepper_z2', 'stepper_z3', 'manual_stepper', 'extruder_stepper', 'dual_carriage'];
-const DELTA_STEPPERS = ['stepper_a', 'stepper_b', 'stepper_c', 'manual_stepper', 'extruder_stepper'];
-
-const DELTA_KINEMATICS = new Set(['delta', 'rotary_delta']);
-
-const BASE_SUB_COMPONENT_GROUPS: Array<{ group: string; label: string; types: string[] }> = [
-  { group: 'stepper', label: 'Steppers', types: CARTESIAN_STEPPERS },
-  { group: 'stepper_driver', label: 'Stepper Drivers', types: ['tmc2209', 'tmc2208', 'tmc2130', 'tmc2240', 'tmc5160', 'tmc2660'] },
-  { group: 'extruder', label: 'Extruders', types: ['extruder', 'extruder1', 'extruder2'] },
-  { group: 'heater', label: 'Heaters', types: ['heater_bed', 'heater_generic'] },
-  { group: 'fan', label: 'Fans', types: ['fan', 'heater_fan', 'controller_fan', 'temperature_fan', 'fan_generic'] },
-  { group: 'temperature', label: 'Temperature Sensors', types: ['temperature_sensor'] },
-  { group: 'probe', label: 'Probes', types: ['probe', 'bltouch', 'smart_effector', 'probe_eddy_current'] },
-  { group: 'led', label: 'LEDs', types: ['neopixel', 'dotstar', 'led', 'pca9533', 'pca9632'] },
-  { group: 'display', label: 'Displays', types: ['display'] },
-  { group: 'servo', label: 'Servos', types: ['servo'] },
-  { group: 'pin', label: 'Output Pins', types: ['output_pin', 'gcode_button', 'pwm_tool'] },
-  { group: 'filament_sensor', label: 'Filament Sensors', types: ['filament_switch_sensor', 'filament_motion_sensor'] },
-  { group: 'accelerometer', label: 'Accelerometers', types: ['adxl345', 'lis2dw', 'lis3dh', 'bmi160', 'mpu9250', 'icm20948'] },
-  { group: 'mcu', label: 'MCU', types: ['mcu'] },
-];
-
-const FEATURE_TYPES = [
-  { group: 'bed_leveling', label: 'Bed Leveling', types: ['bed_mesh', 'z_tilt', 'quad_gantry_level', 'screws_tilt_adjust', 'bed_screws', 'bed_tilt', 'skew_correction', 'axis_twist_compensation'] },
-  { group: 'homing', label: 'Homing', types: ['safe_z_home', 'homing_override', 'endstop_phase'] },
-  { group: 'resonance', label: 'Resonance', types: ['input_shaper', 'resonance_tester'] },
-  { group: 'gcode', label: 'G-Code Features', types: ['virtual_sdcard', 'pause_resume', 'firmware_retraction', 'force_move', 'idle_timeout', 'gcode_macro', 'delayed_gcode', 'gcode_arcs', 'respond', 'exclude_object', 'save_variables'] },
 ];
 
 const TEMPLATE_CATEGORIES = new Set<ExampleConfig['category']>(['generic', 'example', 'sample', 'kit']);
@@ -138,11 +114,7 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
     return 'cartesian';
   })();
 
-  const subComponentGroups = BASE_SUB_COMPONENT_GROUPS.map((g) =>
-    g.group === 'stepper'
-      ? { ...g, types: DELTA_KINEMATICS.has(kinematics) ? DELTA_STEPPERS : CARTESIAN_STEPPERS }
-      : g,
-  );
+  const subComponentGroups = subComponentGroupsForKinematics(kinematics);
 
   // Board types that support template selection
   const TEMPLATE_TYPES = new Set<HardwareType>(['mainboard', 'toolhead', 'expander', 'probe', 'accelerometer', 'other']);
@@ -332,7 +304,7 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
           if (sec.section_type === 'include') continue;
           const displayName = schemas[sec.section_type]?.display_name || sec.section_type;
           const sLabel = sec.section_name ? `${displayName}: ${sec.section_name}` : displayName;
-          const isFeature = FEATURE_TYPES.some((g) => g.types.includes(sec.section_type));
+          const isFeature = FEATURE_TYPE_SET.has(sec.section_type);
           if (isFeature) {
             graphStore.addFeatureNode(nodeId, sec.section_type, sLabel, sec.full_header);
           } else {
@@ -673,7 +645,7 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
                 </div>
               )}
 
-              {FEATURE_TYPES.map((group) => (
+              {FEATURE_GROUPS.map((group) => (
                 <div key={group.group} className="mb-4">
                   <h3 className="text-xs font-semibold text-[var(--color-text-secondary)] uppercase tracking-wider mb-2">
                     {group.label}

@@ -8,8 +8,8 @@ import type {
   SimulationPoint,
 } from '../types/macroDesigner';
 import { logMacroDesignerEvent } from './macroDesignerLog';
+import { DELTA_KINEMATICS, PROBE_SECTION_TYPES } from '../constants/sectionGroups';
 
-const DELTA_KINEMATICS = new Set(['delta', 'rotary_delta']);
 const SPECIAL_MACRO_PARAM_KEYS = new Set(['gcode', 'rename_existing', 'description']);
 
 const BUILT_IN_MACROS: BuiltInMacroDefinition[] = [
@@ -297,7 +297,7 @@ export function deriveCurrentMacroItems(configFiles: Record<string, ConfigFile>)
 
 export function deriveAvailableBuiltInMacros(configFiles: Record<string, ConfigFile>): MacroSourceItem[] {
   const sectionTypes = new Set(getSections(configFiles).map((section) => section.section_type));
-  const hasAnyProbe = ['probe', 'bltouch', 'smart_effector', 'probe_eddy_current'].some((type) => sectionTypes.has(type));
+  const hasAnyProbe = PROBE_SECTION_TYPES.some((type) => sectionTypes.has(type));
   return BUILT_IN_MACROS.filter((definition) => (
     definition.requiredSections.every((required) => (
       required === 'probe' ? hasAnyProbe : sectionTypes.has(required)
@@ -392,7 +392,7 @@ export function createMachineProfile(
   const homeY = isRound ? 0 : asNumber(getParamValue(stepperY, 'position_endstop'), moveMinY);
   const homeZ = asNumber(getParamValue(stepperZ, 'position_endstop'), minZ);
 
-  const probeSection = sections.find((section) => ['probe', 'bltouch', 'smart_effector', 'probe_eddy_current'].includes(section.section_type));
+  const probeSection = sections.find((section) => PROBE_SECTION_TYPES.includes(section.section_type));
   const probeSpeed = Math.max(0.1, asNumber(getParamValue(probeSection, 'speed'), 5));
   const configuredProbeLiftSpeed = asOptionalNumber(getParamValue(probeSection, 'lift_speed'));
   const probeLiftSpeed = configuredProbeLiftSpeed !== null && configuredProbeLiftSpeed > 0
