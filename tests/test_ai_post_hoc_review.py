@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 from fastapi.testclient import TestClient  # noqa: E402
 
 import api.ai_routes as ai_routes  # noqa: E402
+from services.ai_edit_tools import resolve_change_chain  # noqa: E402
 from main import app  # noqa: E402
 
 client = TestClient(app)
@@ -122,6 +123,18 @@ def _run(monkeypatch, replies, request_id, on_call=None, **overrides):
     resp = client.post('/ai/chat', json=_payload(request_id, **overrides))
     assert resp.status_code == 200, resp.text
     return resp.json()
+
+
+def _resolve(*segments, context_files=None):
+    """Replay a change-set decision through the live chat-pipeline entry
+    (services.ai_edit_tools.resolve_change_chain). Each segment is
+    (request_id, kept_ids); sessions come from the chat pipeline's own
+    registry (ai_routes.get_edit_session)."""
+    chain = [
+        (ai_routes.get_edit_session(request_id), list(kept_ids), request_id)
+        for request_id, kept_ids in segments
+    ]
+    return resolve_change_chain(chain, context_files or None)
 
 
 def _post_chat_bg(payload_holder):
@@ -251,15 +264,15 @@ def test_the_frame_is_one_copy_per_file_not_per_edit(monkeypatch):
     assert len(payload) < 3 * len(long_cfg)
 
 
-def test_changes_endpoint_serves_the_same_set(monkeypatch):
+def test_chat_response_change_set_matches_the_session_payload(monkeypatch):
     body = _run(monkeypatch, [
         _tool_call('config_edit', SET_ACCEL),
         _final_reply('Done.'),
     ], 'cs-get-1')
-    served = client.get('/ai/chat/changes?requestId=cs-get-1').json()
-    assert served['found'] is True
-    assert served['edits'] == body['changeSet']['edits']
-    assert client.get('/ai/chat/changes?requestId=nope').json() == {'found': False}
+    session = ai_routes.get_edit_session('cs-get-1')
+    assert session is not None
+    assert session.change_set_payload() == body['changeSet']
+    assert ai_routes.get_edit_session('nope') is None
 
 
 # ══ Resolution: keep / undo is a replay, never a text revert ════════════
@@ -273,13 +286,10 @@ def test_resolve_undoes_only_the_dropped_edit(monkeypatch):
     ], 'resolve-keep-1')
     # Keep only the accel edit: the velocity edit's effect must be GONE,
     # not merely marked.
-    out = client.post('/ai/chat/changes/resolve', json={
-        'requestId': 'resolve-keep-1',
-        'keptEditIds': ['e0'],
-        'contextFiles': {'printer.cfg': {'content': (
+    out = _resolve(('resolve-keep-1', ['e0']), context_files={
+        'printer.cfg': {'content': (
             PRINTER_CFG.replace('max_accel: 1000', 'max_accel: 3000')
-                       .replace('max_velocity: 200', 'max_velocity: 300'))}},
-    }).json()
+                       .replace('max_velocity: 200', 'max_velocity: 300'))}})
     assert out['status'] == 'ok'
     text = out['files']['printer.cfg']['content']
     assert 'max_accel: 3000' in text      # kept op survives
@@ -293,9 +303,7 @@ def test_resolve_with_nothing_kept_restores_the_baseline(monkeypatch):
         _tool_call('config_edit', SET_VELOCITY),
         _final_reply('Both set.'),
     ], 'resolve-none-1')
-    out = client.post('/ai/chat/changes/resolve', json={
-        'requestId': 'resolve-none-1', 'keptEditIds': [],
-    }).json()
+    out = _resolve(('resolve-none-1', []))
     assert out['files']['printer.cfg']['content'].strip() == PRINTER_CFG.strip()
 
 
@@ -314,37 +322,35 @@ def test_resolve_returns_the_frame_for_the_still_unreviewed_edits(monkeypatch):
     edited = PRINTER_CFG.replace('max_accel: 1000', 'max_accel: 3000') \
                         .replace('max_velocity: 200', 'max_velocity: 300')
 
-    out = client.post('/ai/chat/changes/resolve', json={
-        'segments': [{
-            'requestId': 'frame-resolve-1',
-            'keptEditIds': ['e0', 'e1'],       # what the text keeps
-            'frameKeptEditIds': ['e0'],        # what has been DECIDED
-        }],
-        'contextFiles': {'printer.cfg': {'content': edited}},
-    }).json()
+    out = _resolve(('frame-resolve-1', ['e0', 'e1']),   # what the text keeps
+                   context_files=_ctx(edited))
 
     assert out['status'] == 'ok'
     assert 'max_accel: 3000' in out['files']['printer.cfg']['content']
     assert 'max_velocity: 300' in out['files']['printer.cfg']['content']
-    frame = out['frames']['printer.cfg']
+    # The pane's frame = the chain replayed with only the DECIDED ops (a
+    # read-only replay: update_pushed=False).
+    session = ai_routes.get_edit_session('frame-resolve-1')
+    frame = resolve_change_chain(
+        [(session, ['e0'], 'frame-resolve-1')], None,
+        update_pushed=False)['files']['printer.cfg']['content']
     assert 'max_accel: 3000' in frame            # decided: in the frame
     assert 'max_velocity: 200' in frame          # undecided: still the old text
     assert 'max_velocity: 300' not in frame
 
 
-def test_resolve_with_nothing_decided_carries_no_frame(monkeypatch):
+def test_resolve_with_nothing_decided_matches_the_payload_baseline(monkeypatch):
     """With nothing decided the frame IS the baseline, which the change-set
-    payload already ships — no second replay, and the client falls back."""
-    _run(monkeypatch, [
+    payload already ships — a caller may skip the frame replay."""
+    body = _run(monkeypatch, [
         _tool_call('config_edit', SET_ACCEL),
         _final_reply('Set.'),
     ], 'frame-resolve-2')
-    out = client.post('/ai/chat/changes/resolve', json={
-        'segments': [{'requestId': 'frame-resolve-2',
-                      'keptEditIds': ['e0'], 'frameKeptEditIds': []}],
-    }).json()
-    assert out['status'] == 'ok'
-    assert 'frames' not in out
+    session = ai_routes.get_edit_session('frame-resolve-2')
+    frame = resolve_change_chain(
+        [(session, [], 'frame-resolve-2')], None,
+        update_pushed=False)['files']['printer.cfg']['content']
+    assert frame == body['changeSet']['files'][0]['beforeText']
 
 
 def test_the_frame_pass_never_rewrites_what_the_client_holds(monkeypatch):
@@ -358,23 +364,19 @@ def test_the_frame_pass_never_rewrites_what_the_client_holds(monkeypatch):
     ], 'frame-resolve-3')
     edited = PRINTER_CFG.replace('max_accel: 1000', 'max_accel: 3000') \
                         .replace('max_velocity: 200', 'max_velocity: 300')
-    first = client.post('/ai/chat/changes/resolve', json={
-        'segments': [{'requestId': 'frame-resolve-3',
-                      'keptEditIds': ['e0', 'e1'], 'frameKeptEditIds': ['e0']}],
-        'contextFiles': {'printer.cfg': {'content': edited}},
-    }).json()
-    assert first['frames']                       # the frame pass ran
+    first = _resolve(('frame-resolve-3', ['e0', 'e1']), context_files=_ctx(edited))
+    session = ai_routes.get_edit_session('frame-resolve-3')
+    frame = resolve_change_chain(
+        [(session, ['e0'], 'frame-resolve-3')], None,
+        update_pushed=False)
+    assert frame['files']['printer.cfg']['content']   # the frame pass ran
 
     # The client now holds exactly what that resolve returned. The session
     # must agree — otherwise this second call reports a hand edit that never
     # happened.
-    second = client.post('/ai/chat/changes/resolve', json={
-        'segments': [{'requestId': 'frame-resolve-3',
-                      'keptEditIds': ['e0', 'e1']}],
-        'contextFiles': {
-            'printer.cfg': {'content': first['files']['printer.cfg']['content']},
-        },
-    }).json()
+    second = _resolve(('frame-resolve-3', ['e0', 'e1']), context_files={
+        'printer.cfg': {'content': first['files']['printer.cfg']['content']},
+    })
     assert second['clientEdited'] == []
     assert second['stale'] == []
 
@@ -391,10 +393,8 @@ def test_resolve_reports_a_stale_op_instead_of_clobbering_a_manual_edit(
         _final_reply('Park lifts to Z10.'),
     ], 'resolve-stale-1')
     edited = PRINTER_CFG.replace('G1 Z5', 'G1 Z7')
-    out = client.post('/ai/chat/changes/resolve', json={
-        'requestId': 'resolve-stale-1', 'keptEditIds': ['e0'],
-        'contextFiles': {'printer.cfg': {'content': edited}},
-    }).json()
+    out = _resolve(('resolve-stale-1', ['e0']),
+                   context_files=_ctx(edited))
     assert out['clientEdited'] == ['printer.cfg']
     assert [s['id'] for s in out['stale']] == ['e0']
     assert 'G1 Z7' in out['files']['printer.cfg']['content']  # manual edit kept
@@ -409,14 +409,10 @@ def test_resolve_deletes_a_file_the_request_created_when_it_is_rejected(
         _final_reply('Created macros.cfg.'),
     ], 'resolve-newfile-1')
     assert body['changeSet']['createdFiles'] == ['macros.cfg']
-    out = client.post('/ai/chat/changes/resolve', json={
-        'requestId': 'resolve-newfile-1', 'keptEditIds': [],
-    }).json()
+    out = _resolve(('resolve-newfile-1', []))
     assert out['files']['macros.cfg'] == {'content': '', 'deleted': True}
     # Keeping it keeps the file.
-    out2 = client.post('/ai/chat/changes/resolve', json={
-        'requestId': 'resolve-newfile-1', 'keptEditIds': ['e0'],
-    }).json()
+    out2 = _resolve(('resolve-newfile-1', ['e0']))
     assert out2['files']['macros.cfg']['deleted'] is False
     assert 'gcode_macro HI' in out2['files']['macros.cfg']['content']
 
@@ -453,10 +449,7 @@ def test_the_replay_validates_against_the_whole_project(monkeypatch):
         _final_reply('Renamed.'),
     ], 'replay-world-1', contextFiles=context)
 
-    out = client.post('/ai/chat/changes/resolve', json={
-        'segments': [{'requestId': 'replay-world-1', 'keptEditIds': ['e0']}],
-        'contextFiles': context,
-    }).json()
+    out = _resolve(('replay-world-1', ['e0']), context_files=context)
     assert out['status'] == 'ok'
     assert out['stale'] == []
     assert '[gcode_macro bed_mesh_calibrate]' in out['files']['printer.cfg']['content']
@@ -465,12 +458,11 @@ def test_the_replay_validates_against_the_whole_project(monkeypatch):
 
 
 def test_resolve_unknown_request_is_not_found():
-    out = client.post('/ai/chat/changes/resolve', json={
-        'requestId': 'nope', 'keptEditIds': []}).json()
-    assert out == {'status': 'not_found', 'missing': ['nope']}
+    assert ai_routes.get_edit_session('nope') is None
+    assert resolve_change_chain([(None, [], 'nope')]) == {
+        'status': 'not_found', 'missing': ['nope']}
     # No segment at all is not_found too (nothing to replay).
-    assert client.post('/ai/chat/changes/resolve', json={}).json() == {
-        'status': 'not_found'}
+    assert resolve_change_chain([]) == {'status': 'not_found'}
 
 
 def test_a_decision_can_span_several_requests(monkeypatch):
@@ -492,13 +484,8 @@ def test_a_decision_can_span_several_requests(monkeypatch):
 
     # Drop the FIRST request's edit: the second's survives, because the chain
     # replays it onto the oldest baseline.
-    out = client.post('/ai/chat/changes/resolve', json={
-        'segments': [
-            {'requestId': 'chain-1', 'keptEditIds': []},
-            {'requestId': 'chain-2', 'keptEditIds': ['e0']},
-        ],
-        'contextFiles': {'printer.cfg': {'content': after_second}},
-    }).json()
+    out = _resolve(('chain-1', []), ('chain-2', ['e0']),
+                   context_files={'printer.cfg': {'content': after_second}})
     assert out['status'] == 'ok'
     text = out['files']['printer.cfg']['content']
     assert 'max_accel: 1000' in text        # dropped, back to the baseline
@@ -509,13 +496,8 @@ def test_a_decision_can_span_several_requests(monkeypatch):
     # top: replay order is what makes that possible. The client now holds the
     # text the previous decision produced, and sends that back — which is what
     # tells the server nobody edited by hand in between.
-    out2 = client.post('/ai/chat/changes/resolve', json={
-        'segments': [
-            {'requestId': 'chain-1', 'keptEditIds': ['e0']},
-            {'requestId': 'chain-2', 'keptEditIds': []},
-        ],
-        'contextFiles': {'printer.cfg': {'content': text}},
-    }).json()
+    out2 = _resolve(('chain-1', ['e0']), ('chain-2', []),
+                    context_files={'printer.cfg': {'content': text}})
     text2 = out2['files']['printer.cfg']['content']
     assert out2['clientEdited'] == []
     assert 'max_accel: 3000' in text2
@@ -523,12 +505,7 @@ def test_a_decision_can_span_several_requests(monkeypatch):
 
     # A missing segment fails the whole call rather than replaying a partial
     # chain (that would silently drop a request's edits).
-    out3 = client.post('/ai/chat/changes/resolve', json={
-        'segments': [
-            {'requestId': 'chain-1', 'keptEditIds': []},
-            {'requestId': 'gone-request', 'keptEditIds': []},
-        ],
-    }).json()
+    out3 = _resolve(('chain-1', []), ('gone-request', []))
     assert out3 == {'status': 'not_found', 'missing': ['gone-request']}
 
 
@@ -567,8 +544,7 @@ def test_change_set_is_resolvable_while_the_request_is_still_running(
     assert session is not None and session.edit_records, 'no staged edit seen'
     assert t.is_alive(), 'precondition: the request must still be running'
 
-    out = client.post('/ai/chat/changes/resolve', json={
-        'requestId': 'resolve-midloop-1', 'keptEditIds': []}).json()
+    out = _resolve(('resolve-midloop-1', []))
     assert out['status'] == 'ok'
     assert 'max_accel: 1000' in out['files']['printer.cfg']['content']
     t.join(timeout=20)

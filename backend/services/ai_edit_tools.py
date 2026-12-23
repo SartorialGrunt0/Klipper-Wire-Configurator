@@ -825,8 +825,16 @@ def resolve_change_chain(chain, context_files: dict | None = None,
     clientEdited}``. The caller feeds ``files`` to the same apply path the
     staged edits use, so keep/undo and stage share one mutation surface.
     """
+    missing = [request_id for session, _kept, request_id in chain
+               if session is None]
+    if missing:
+        # A segment whose session is gone (server restart, LRU eviction)
+        # fails the whole call rather than replaying a partial chain: the
+        # text that would come back silently drops the missing request's
+        # edits.
+        return {"status": "not_found", "missing": missing}
     entries = [(session, kept_ids, request_id)
-               for session, kept_ids, request_id in chain if session is not None]
+               for session, kept_ids, request_id in chain]
     if not entries:
         return {"status": "not_found"}
 
