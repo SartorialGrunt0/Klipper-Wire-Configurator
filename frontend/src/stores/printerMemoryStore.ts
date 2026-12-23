@@ -54,7 +54,8 @@ interface PrinterMemoryStore {
   load: () => Promise<void>;
   /** Save printer memory to the backend. */
   save: (memory: PrinterMemory) => Promise<void>;
-  /** Update a single field in memory and save. */
+  /** Test scaffolding (DC-13): no production caller — exercised by
+   *  printerMemoryStore.test.ts only. Updates one field in memory and saves. */
   updateField: (field: keyof PrinterMemory, value: string) => Promise<void>;
 }
 
