@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import stat
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -52,13 +53,23 @@ def write_private_text(
 ) -> None:
     """Atomically write ``content`` to ``path`` owner-only (0600)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, _PRIVATE_MODE)
+    # Unique temp per write (mkstemp is 0600 on POSIX and O_EXCL-safe):
+    # a pid-only suffix let concurrent writes in one process share a temp
+    # inode (O_TRUNC) and interleave/corrupt each other.
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+    tmp = Path(tmp_name)
     try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, _PRIVATE_MODE)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(content)
         os.replace(tmp, path)
     except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
         try:
             tmp.unlink()
         except OSError:

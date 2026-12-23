@@ -1,0 +1,47 @@
+"""D-03 unit laws for the shared private-state writer."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
+
+import services.secure_state as secure_state  # noqa: E402
+
+
+def test_private_writer_uses_a_unique_temp_name_per_write(tmp_path, monkeypatch):
+    """Two writes must never share one temp path: the old pid-only suffix
+    made concurrent in-process writes open the same temp inode (O_TRUNC),
+    so they could interleave and corrupt the store."""
+    seen: list[str] = []
+    real_replace = secure_state.os.replace
+
+    def spy(src, dst):
+        seen.append(str(src))
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(secure_state.os, "replace", spy)
+    path = tmp_path / "store.txt"
+    secure_state.write_private_text(path, "first\n")
+    secure_state.write_private_text(path, "second\n")
+    assert len(seen) == 2
+    assert seen[0] != seen[1], f"temp path reused across writes: {seen}"
+    assert path.read_text(encoding="utf-8") == "second\n"
+
+
+def test_private_writer_leaves_no_temp_litter_and_keeps_content_on_replace_failure(
+    tmp_path, monkeypatch,
+):
+    path = tmp_path / "store.txt"
+    path.write_text("original\n", encoding="utf-8")
+
+    def fail_replace(src, dst):
+        raise OSError("simulated replace failure")
+
+    monkeypatch.setattr(secure_state.os, "replace", fail_replace)
+    try:
+        secure_state.write_private_text(path, "new\n")
+    except OSError:
+        pass
+    else:  # pragma: no cover - the writer must propagate the failure
+        raise AssertionError("write_private_text swallowed the replace failure")
+    assert path.read_text(encoding="utf-8") == "original\n"
+    assert list(tmp_path.iterdir()) == [path]
