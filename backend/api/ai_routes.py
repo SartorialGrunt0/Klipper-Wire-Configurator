@@ -2717,15 +2717,14 @@ def _strip_tool_residue(text: str) -> str:
 def _strip_tool_markup(content: str) -> str:
     """THE ordered cleanup chain for tool-call markup in visible text.
 
-    One helper for every place that strips tool syntax from assistant content
-    (final visible reply, narration, follow-up assistant messages, assistant
-    history fed back to the model, intent checks) so the chains cannot drift.
-    EVERY call site runs the FULL chain — the union of the six historical
-    per-site chains — so each site can strip strictly more than it did before
-    (declared in the phase-2 review follow-up: narration/follow-up gained
-    fence+residue, the intent guard gained template+fence+residue, the
-    empty-reprompt path gained template+residue, the final reply gained
-    template+residue). Order matters:
+    One helper for EVERY site that strips tool syntax from assistant content
+    (final visible reply, narration, follow-up assistant messages, the three
+    assistant-history feeds, intent checks) so the chains cannot drift. All
+    sites run the FULL chain — the union of the six historical per-site
+    chains. The phase-2 review follow-up moved the last three holdouts (the
+    edit-nudge, verdict-guard and ack-guard assistant-history feeds, which
+    ran MCP_TOOL_BLOCK_RE only) onto this chain; the other sites already
+    ran it and are unchanged. Order matters:
 
     1. template-pythonic regions first — they consume the multi-line bodies
        the line-bounded regexes below would only eat the head of;
@@ -5295,20 +5294,39 @@ def _mirror_user_config_files() -> dict[str, dict]:
     from services.native_services import iter_user_config_files
 
     files: dict[str, str] = {}
-    # rel paths OWNED by a higher-precedence root — recorded even when the
-    # file is skipped by the size budget or an OSError, so a lower root can
-    # never supply a name the read resolver serves from local.
-    seen: set[str] = set()
+    # Names OWNED by a higher-precedence root — recorded even when the
+    # file is skipped by the size budget or an OSError. Two keys, because
+    # the read resolver (_resolve_user_config_file) matches EITHER the
+    # exact rel path OR the bare basename anywhere, first hit local-first:
+    #  * rel paths, so a lower root cannot supply the same rel;
+    #  * basenames, collected per root and blocked for LOWER roots, so
+    #    local 'sub/shared.cfg' also owns the name 'shared.cfg' that the
+    #    resolver serves from local (basename match), while two local
+    #    files that merely share a basename stay armed under their rels.
+    seen_rel: set[str] = set()
+    prior_root_names: set[str] = set()
+    current_root_names: set[str] = set()
+    current_label: str | None = None
     total = 0
-    for cfg_file, rel, _label in iter_user_config_files(
+    for cfg_file, rel, label in iter_user_config_files(
         scan_dir=LOCAL_CONFIGS_DIR, system_path=_system_config_path(),
     ):
-        if rel in seen:
+        if label != current_label:
+            prior_root_names |= current_root_names
+            current_root_names = set()
+            current_label = label
+        name = cfg_file.name.lower()
+        if rel in seen_rel or name in prior_root_names:
             continue
-        seen.add(rel)
+        seen_rel.add(rel)
+        current_root_names.add(name)
         try:
             size = cfg_file.stat().st_size
             if size > _MIRROR_MAX_FILE_BYTES or total + size > _MIRROR_MAX_TOTAL_BYTES:
+                logger.warning(
+                    "Mirror skip | over budget cfg %s (%d bytes; "
+                    "mirror total %d/%d)",
+                    cfg_file, size, total, _MIRROR_MAX_TOTAL_BYTES)
                 continue
             content = cfg_file.read_bytes().decode("utf-8", errors="replace")
         except OSError:

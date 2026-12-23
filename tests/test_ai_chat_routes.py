@@ -3581,10 +3581,11 @@ def test_t48c_mirror_size_cap_skips_oversize_file(tmp_path, monkeypatch):
     assert ai_routes._mirror_user_config_files() == {"ok.cfg": {"content": "small"}}
 
 
-def test_t48c_mirror_budget_skipped_local_claims_name_from_lower_root(tmp_path, monkeypatch):
-    """A local file skipped by the size budget still OWNS its rel path:
-    the system copy with the same name must not be armed, because the read
-    resolver serves the local file (local-first)."""
+def test_t48c_mirror_budget_skipped_local_claims_name_from_lower_root(tmp_path, monkeypatch, caplog):
+    """A local file skipped by the size budget still OWNS its rel path and
+    basename: the system copy with the same name must not be armed, because
+    the read resolver serves the local file (local-first). The budget skip
+    is logged so a missing file is always explainable."""
     sys_dir = tmp_path / "system"
     loc_dir = tmp_path / "local"
     sys_dir.mkdir()
@@ -3594,17 +3595,41 @@ def test_t48c_mirror_budget_skipped_local_claims_name_from_lower_root(tmp_path, 
     monkeypatch.setattr(ai_routes, "_MIRROR_MAX_FILE_BYTES", 10)
     monkeypatch.setattr(mcp_server, "_system_config_path", lambda: sys_dir)
     monkeypatch.setattr(mcp_server, "LOCAL_CONFIGS_DIR", loc_dir)
-    assert ai_routes._mirror_user_config_files() == {}
+    with caplog.at_level("WARNING"):
+        assert ai_routes._mirror_user_config_files() == {}
+    assert any("over budget cfg" in rec.message for rec in caplog.records)
+
+
+def test_t48c_mirror_local_basename_blocks_lower_root_at_other_rel(tmp_path, monkeypatch):
+    """The read resolver matches a basename ANYWHERE local-first, so local
+    'sub/shared.cfg' owns the request name 'shared.cfg' too — the system
+    root's 'shared.cfg' at a different rel path must not be armed under a
+    name the resolver serves from local."""
+    sys_dir = tmp_path / "system"
+    loc_dir = tmp_path / "local"
+    (loc_dir / "sub").mkdir(parents=True)
+    sys_dir.mkdir()
+    (loc_dir / "sub" / "shared.cfg").write_text("LOCAL-SUB")
+    (sys_dir / "shared.cfg").write_text("SYSTEM")
+    monkeypatch.setattr(mcp_server, "_system_config_path", lambda: sys_dir)
+    monkeypatch.setattr(mcp_server, "LOCAL_CONFIGS_DIR", loc_dir)
+    files = ai_routes._mirror_user_config_files()
+    assert files == {"sub/shared.cfg": {"content": "LOCAL-SUB"}}
 
 
 def test_t48c_mirror_unreadable_cfg_file_skipped_sibling_survives(tmp_path, monkeypatch):
     scan = tmp_path / "scan"
     scan.mkdir()
-    (scan / "broken.cfg").mkdir()  # rglob finds it; read_bytes raises IsADirectoryError
+    broken = scan / "broken.cfg"
+    broken.write_text("B")
+    broken.chmod(0)  # read_bytes fails -> OSError skip branch, sibling survives
     (scan / "good.cfg").write_text("G")
     monkeypatch.setattr(mcp_server, "_system_config_path", lambda: scan)
     monkeypatch.setattr(mcp_server, "LOCAL_CONFIGS_DIR", tmp_path / "none")
-    assert ai_routes._mirror_user_config_files() == {"good.cfg": {"content": "G"}}
+    try:
+        assert ai_routes._mirror_user_config_files() == {"good.cfg": {"content": "G"}}
+    finally:
+        broken.chmod(0o644)
 
 
 def test_t48c_mirror_unreadable_scan_dir_oserror_branch(tmp_path, monkeypatch):

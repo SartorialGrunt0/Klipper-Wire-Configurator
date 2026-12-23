@@ -294,13 +294,31 @@ def iter_user_config_files(
         try:
             if not root.is_dir():
                 continue
-            candidates = sorted(root.rglob("*.cfg"))
         except OSError:
             logging.getLogger(__name__).warning(
                 "iter_user_config_files: skipping unreadable root %s",
                 root, exc_info=True,
             )
             continue
+        # os.walk (not Path.rglob) because pathlib's rglob SWALLOWS
+        # PermissionError and returns [], so an unreadable root/subdir
+        # would silently yield nothing with no diagnostics; os.walk's
+        # onerror surfaces it. Same deterministic sorted-path order as
+        # the old sorted(root.rglob("*.cfg")).
+        candidates: list[Path] = []
+
+        def _on_walk_error(exc: OSError, _root: Path = root) -> None:
+            logging.getLogger(__name__).warning(
+                "iter_user_config_files: skipping unreadable path %s under %s: %s",
+                getattr(exc, "filename", None) or _root, _root, exc,
+            )
+
+        for dirpath, _dirnames, filenames in os.walk(root, onerror=_on_walk_error):
+            base = Path(dirpath)
+            for name in filenames:
+                if name.endswith(".cfg"):
+                    candidates.append(base / name)
+        candidates.sort()
         for cfg_file in candidates:
             if is_backup_config_file(cfg_file.name):
                 continue
