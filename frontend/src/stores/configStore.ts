@@ -167,6 +167,8 @@ interface ConfigState {
 
   /* Bulk */
   clearAll: () => void;
+  /** Test scaffolding (DC-13): no production caller — exercised by
+   *  configStore.test.ts and layoutPersistence.test.ts only. */
   loadConfigs: (configs: Record<string, ConfigFile>) => void;
 
   /* Original text tracking */
@@ -192,6 +194,8 @@ interface ConfigState {
 
   /* Helpers */
   getSection: (filename: string, fullHeader: string, lineNumber?: number) => ConfigSection | undefined;
+  /** Test scaffolding (DC-13): no production caller — exercised by
+   *  configStore.test.ts only. */
   getSectionErrors: (fullHeader: string) => string[];
   revalidateFile: (filename: string) => Promise<void>;
   /** Full-project revalidation (no-op while the master toggle is off). */

@@ -122,9 +122,6 @@ const ALLOWED_PRINTER_MEMORY_KEYS = new Set([
   'additionalNotes',
 ]);
 
-/** extruderType is a closed set (Sir's spec): direct | bowden. */
-export const EXTRUDER_TYPE_VALUES = ['direct', 'bowden'] as const;
-
 /** Canonicalize a proposed extruderType value; '' = unknown/absent.
  *  Returns null for values outside the closed set (rejected). */
 export function canonicalizeExtruderType(

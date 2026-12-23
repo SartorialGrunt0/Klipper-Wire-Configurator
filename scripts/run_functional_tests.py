@@ -74,12 +74,10 @@ AUTOMATED_SUITES = (
             "REQ-FW-04",
             "REQ-NATIVE-06",
         ),
-        description="Strict pass/fail validation of native firmware routes, flash-target services, flash profiles, and Klipper log excerpt handling.",
+        description="Strict pass/fail validation of flash-target services/routes, flash profiles, and Klipper log excerpt handling.",
         selectors=(
-            "tests/test_native_firmware_routes.py",
             "tests/test_flash_target_routes.py",
             "tests/test_flash_target_service.py",
-            "tests/test_klipper_firmware_service.py",
             "tests/test_flash_profile_service.py",
             "tests/test_native_klipper_service.py",
         ),
@@ -126,7 +124,7 @@ AUTOMATED_SUITES = (
             "REQ-VAL-02",
             "REQ-OUT-01",
         ),
-        description="Strict pass/fail validation of the core editor API: single/multi-file import, validate, export, generate, examples, schema, reference docs, project persistence, and warning acknowledgements.",
+        description="Strict pass/fail validation of the core editor API: single/multi-file import, validate, export, generate, examples, schema, reference docs, and warning acknowledgements.",
         selectors=(
             "tests/test_api_routes.py",
         ),

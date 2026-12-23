@@ -801,6 +801,12 @@ def resolve_change_chain(chain, context_files: dict | None = None,
                          update_pushed: bool = True) -> dict:
     """Replay the KEPT ops of a whole CHAIN of requests, oldest first.
 
+    Declared tool substrate (DC-11/DC-13): the /ai/chat/changes resolve
+    routes are retired and production keeps/undoes client-side (frontend
+    reviewLedger), so this entry has no production caller today. It stays
+    as the binding point for future MCP/chat keep-undo and reflection
+    tooling, and is pinned by the post-hoc review tests.
+
     Post-hoc review's single mutation (plan hard rule 4): undo is
     ``replay(kept ops, baseline)``, never a text revert — dropping a rejected
     op therefore cannot leave any of its residue behind, including residue a
@@ -825,8 +831,16 @@ def resolve_change_chain(chain, context_files: dict | None = None,
     clientEdited}``. The caller feeds ``files`` to the same apply path the
     staged edits use, so keep/undo and stage share one mutation surface.
     """
+    missing = [request_id for session, _kept, request_id in chain
+               if session is None]
+    if missing:
+        # A segment whose session is gone (server restart, LRU eviction)
+        # fails the whole call rather than replaying a partial chain: the
+        # text that would come back silently drops the missing request's
+        # edits.
+        return {"status": "not_found", "missing": missing}
     entries = [(session, kept_ids, request_id)
-               for session, kept_ids, request_id in chain if session is not None]
+               for session, kept_ids, request_id in chain]
     if not entries:
         return {"status": "not_found"}
 
@@ -1086,7 +1100,6 @@ class EditSession:
         # they were committed in, and the duplicate-target ledger only
         # sees the current one — a steer is permission to re-edit.
         self._steer_epoch = 0
-        self._last_file: str | None = None
 
     def has_files(self) -> bool:
         return bool(self.state.files)
@@ -1273,7 +1286,6 @@ class EditSession:
         self.applied_write_calls = 0
         self._failed_targets.clear()
         self._open_failures.clear()
-        self._last_file = None
 
     @staticmethod
     def _call_key(name: str, args: dict) -> str:
@@ -1985,7 +1997,6 @@ class EditSession:
                     f"source side: section left {staged_file}"
                     if result.get("op") == "move_section" else entry["summary"])
             self.pending_edits.append(entry)
-        self._last_file = file_name
         self.committed_ops.append(
             {"name": name, "op": result.get("op", name),
              "raw_op": dict(raw_op) if raw_op else {},
@@ -2126,7 +2137,6 @@ class EditSession:
         self.state = cur
         self.committed_ops = chain
         self.pending_edits = list(staged.values())
-        self._last_file = result.get("file", "")
         self.last_write_outcome = "success"
         result["details"] = staged.get(result.get("file", ""),
                                        self._details_for(name, result))
@@ -2185,7 +2195,7 @@ class EditSession:
         earlier edit to the SAME target superseded.
 
         The record is what the chat renders (file/section, counts, the
-        op's own unified diff) and what :meth:`resolve_change_set`
+        op's own unified diff) and what :func:`resolve_change_chain`
         replays, so it keeps the raw op under an underscore key that
         :meth:`change_set_payload` strips before anything ships.
         """
@@ -2343,11 +2353,6 @@ class EditSession:
             "createdFiles": [r["file"] for r in self.edit_records
                              if r["op"] == "new_file" and not r["superseded"]],
         }
-
-    def resolve_change_set(self, kept_ids, context_files: dict | None = None,
-                           ) -> dict:
-        """Replay ONE request's KEPT ops (see :func:`resolve_change_chain`)."""
-        return resolve_change_chain([(self, kept_ids, None)], context_files)
 
     def has_inert_draft(self, blocks: list[str]) -> bool:
         """True when a ```cfg block contains config substance that is NOT
@@ -2731,17 +2736,3 @@ def format_approval_result(name: str, decision: dict) -> tuple[str, dict | None]
         "earlier plan.",
         None,
     )
-
-
-def edit_tool_details_from_content(result_text: str) -> bool:
-    """Heuristic for logs/tests: whether a result line was a success."""
-    return result_text.startswith("config_edit applied") or result_text.startswith(
-        "config_write applied"
-    )
-
-
-def format_edit_attempt_log(session: EditSession) -> str:
-    return json.dumps({
-        "editAttempts": session.edit_attempts,
-        "stagedFiles": [e["file"] for e in session.pending_edits],
-    })

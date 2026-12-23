@@ -28,7 +28,6 @@ _IMPORT_MAIN = "import platform; platform.system = lambda: {target!r}\nimport ma
 
 def _import_main(target: str, tmp_path: Path) -> subprocess.CompletedProcess:
     env = dict(os.environ)
-    env["KWC_PROJECTS_DIR"] = str(tmp_path / "projects")
     env["PYTHONPATH"] = str(BACKEND_DIR)
     return subprocess.run(
         [sys.executable, "-c", _IMPORT_MAIN.format(target=target)],

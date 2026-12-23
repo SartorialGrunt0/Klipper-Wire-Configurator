@@ -254,11 +254,6 @@ export function reviewStops(): ReviewStop[] {
   return stopsFrom(reviewFiles());
 }
 
-/** The chat bar's rows, read live from the stores. */
-export function reviewSections(): LedgerSectionFile[] {
-  return groupLedgerSections(reviewFiles());
-}
-
 // ── The active-file applier ──────────────────────────────────────────
 // A splice into the ACTIVE file must move the textarea's own state, not the
 // model (the editor is the source of truth there, and its debounced parse will

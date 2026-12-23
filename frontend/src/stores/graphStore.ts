@@ -209,6 +209,9 @@ interface GraphState {
   onConnect: (connection: Connection) => void;
 
   /* Node operations */
+  /** Test scaffolding (DC-13): no production caller — exercised by
+   *  graphStore.test.ts / graphSync.test.ts only. Grouped with addEdge and
+   *  addCustomGroupNode (LF-F4). */
   addNode: (node: AppNode) => void;
   removeNode: (id: string) => void;
   removeNodeFromGraph: (id: string) => void;
@@ -218,6 +221,8 @@ interface GraphState {
   setDragHoverHardwareId: (id: string | null) => void;
 
   /* Edge operations */
+  /** Test scaffolding (DC-13): no production caller — exercised by
+   *  graphStore.test.ts only. */
   addEdge: (edge: AppEdge) => void;
   removeEdge: (id: string) => void;
   updateEdgeData: (id: string, data: Partial<AppEdge['data']>) => void;
@@ -236,6 +241,8 @@ interface GraphState {
 
   toggleHardwareCollapse: (id: string) => void;
 
+  /** Test scaffolding (DC-13): no production caller — exercised by
+   *  graphStore.test.ts only. */
   addCustomGroupNode: (
     label: string,
     color: string,

@@ -72,7 +72,6 @@ def _server(tmp_path):
 
     # Isolated user config storage.
     mcp_server.LOCAL_CONFIGS_DIR = tmp_path / "user_configs"
-    mcp_server.SYSTEM_CONFIG_PATH = tmp_path / "system_config"
     # Handlers resolve per call via _system_config_path(); point it at the
     # isolated dir so tests don't read the real host settings.
     mcp_server._system_config_path = lambda: tmp_path / "system_config"
@@ -2370,6 +2369,34 @@ def test_validate_macro_geometry_move_zone_and_probe_checks():
     assert "Move path crosses a no-go zone" in out
     assert "exceeds configured Z range" in out
     assert "Probe offset" in out
+
+
+@pytest.mark.parametrize(
+    "x,y,expected_in_bounds",
+    [
+        (100, 100, True),
+        (0, 0, True),
+        (200, 200, True),
+        (200.1, 100, False),
+        (-1, 100, False),
+        (100, -0.01, False),
+        (100, 200.01, False),
+    ],
+)
+def test_validate_macro_bed_bounds_boundary_table(x, y, expected_in_bounds):
+    # The inclusive-boundary law pinned through the live validate_macro
+    # entry (the retired macro_sim.is_point_in_move_bounds helper).
+    macro = (
+        "[gcode_macro B]\n"
+        "description: d\n"
+        "gcode:\n"
+        "    G90\n"
+        f"    G1 X{x} Y{y} F3000\n"
+    )
+    out = McpServer()._handle_validate_macro({
+        "macro_text": macro, "bed_x": 200, "bed_y": 200,
+    })
+    assert ("exceeds bed bounds" in out) is (not expected_in_bounds)
 
 
 def test_validate_macro_geometry_import_error_returns_skip_message(monkeypatch):

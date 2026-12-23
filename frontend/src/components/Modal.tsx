@@ -19,7 +19,7 @@ import type { DialogMotion } from '../hooks/useDialogMotion';
 /** Elements the trap walks; tabbability is then filtered via isTabbable.
  *  [contenteditable="true"] covers rich inputs (the chat composer) that lack
  *  an interactive tag or tabindex but still receive sequential focus. */
-export const FOCUSABLE_SELECTOR =
+const FOCUSABLE_SELECTOR =
   'a[href],button,input,select,textarea,audio[controls],video[controls],[tabindex],[contenteditable="true"]';
 
 export interface ModalProps {

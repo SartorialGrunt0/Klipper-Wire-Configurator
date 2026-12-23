@@ -33,6 +33,8 @@ export interface ChatReferenceState {
   /** Move the preview into `pinned` and free the slot. */
   promotePreview: () => ChatReference | null;
   addPinned: (reference: ChatReference) => void;
+  /** Test scaffolding (DC-13): no production caller — exercised by
+   *  chatReferenceStore.test.ts only. */
   removePinned: (id: string) => void;
   /**
    * Detach a PINNED reference and hand it back as a suggestion.

@@ -12,7 +12,7 @@ import { logMacroDesignerEvent } from './macroDesignerLog';
 const DELTA_KINEMATICS = new Set(['delta', 'rotary_delta']);
 const SPECIAL_MACRO_PARAM_KEYS = new Set(['gcode', 'rename_existing', 'description']);
 
-export const BUILT_IN_MACROS: BuiltInMacroDefinition[] = [
+const BUILT_IN_MACROS: BuiltInMacroDefinition[] = [
   {
     id: 'quad_gantry_level',
     title: 'QGL',

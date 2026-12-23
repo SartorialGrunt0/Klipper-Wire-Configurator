@@ -11,8 +11,6 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from parser.config_parser import parse_config
-from parser.config_writer import smart_export
 from parser.validator import validate_project_configs
 from services import api_keys, path_containment
 from services.board_detector import detect_board_from_config
@@ -41,14 +39,6 @@ from services.native_services import (
     query_klipper_status,
     resolve_checkout_version,
     save_settings,
-)
-from services.klipper_firmware import (
-    build_klipper_firmware,
-    flash_klipper_firmware,
-    get_klipper_firmware_artifact_path,
-    get_klipper_firmware_state,
-    preview_klipper_menuconfig,
-    save_klipper_menuconfig,
 )
 from services.flash_jobs import FlashJobRunner
 from services.firmware_status import build_firmware_status, enumerate_config_mcus
@@ -499,15 +489,6 @@ class FirmwareAssignment(BaseModel):
     value: str
 
 
-class FirmwareConfigUpdate(BaseModel):
-    klipper_path: str | None = None
-    assignments: list[FirmwareAssignment] = []
-
-
-class FirmwareBuildRequest(BaseModel):
-    klipper_path: str | None = None
-
-
 class FlashTargetConfigUpdate(BaseModel):
     checkout_path: str | None = None
     assignments: list[FirmwareAssignment] = []
@@ -830,55 +811,6 @@ async def delete_saved_flash_profile_api(target: str, name: str):
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Flash profile not found: {name}")
     return {"status": "deleted", "name": name}
-
-
-@router.get("/firmware")
-def klipper_firmware_state(klipper_path: str | None = None):
-    """Return Klipper menuconfig options and current firmware artifacts."""
-    return get_klipper_firmware_state(klipper_path)
-
-
-@router.put("/firmware")
-def update_klipper_firmware_config(data: FirmwareConfigUpdate):
-    """Persist menuconfig selections to Klipper's active .config file."""
-    assignments = [(item.symbol, item.value) for item in data.assignments]
-    return save_klipper_menuconfig(assignments, data.klipper_path)
-
-
-@router.post("/firmware/preview")
-def preview_klipper_firmware_config(data: FirmwareConfigUpdate):
-    """Preview Klipper menuconfig changes without writing `.config`."""
-    assignments = [(item.symbol, item.value) for item in data.assignments]
-    return preview_klipper_menuconfig(assignments, data.klipper_path)
-
-
-@router.post("/firmware/build")
-def build_klipper_firmware_api(data: FirmwareBuildRequest):
-    """Run Klipper's firmware build using the active local checkout."""
-    return build_klipper_firmware(data.klipper_path)
-
-
-@router.post("/firmware/flash")
-def flash_klipper_firmware_api(data: FlashTargetCommandRequest):
-    """Run the selected flash method in the active Klipper checkout."""
-    return flash_klipper_firmware(data.checkout_path, data.flash_device, data.flash_method)
-
-
-@router.get("/firmware/artifacts/{filename}")
-async def download_klipper_firmware_artifact(filename: str, klipper_path: str | None = None):
-    """Download a generated firmware artifact from Klipper's out directory."""
-    try:
-        artifact_path = get_klipper_firmware_artifact_path(filename, klipper_path)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    return FileResponse(
-        artifact_path,
-        media_type="application/octet-stream",
-        filename=Path(artifact_path).name,
-    )
 
 
 # ── Layout persistence ─────────────────────────────────────────

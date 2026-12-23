@@ -55,21 +55,6 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 
 /* ── Import ──────────────────────────────────────────── */
 
-export async function importConfig(file: File): Promise<{
-  config: ConfigFile;
-  validation: ValidationResult;
-  board_info: BoardInfo;
-}> {
-  const formData = new FormData();
-  formData.append('file', file);
-  const res = await fetch(`${BASE_URL}/import`, {
-    method: 'POST',
-    body: formData,
-  });
-  if (!res.ok) throw new Error(`Import failed: ${res.statusText}`);
-  return res.json();
-}
-
 export interface ProjectImportResult {
   files: Record<string, {
     config: ConfigFile;
@@ -215,13 +200,6 @@ export async function exportConfig(config: ConfigFile): Promise<string> {
   return res.text();
 }
 
-export async function exportProject(project: unknown): Promise<{ files: Record<string, string> }> {
-  return request('/export-project', {
-    method: 'POST',
-    body: JSON.stringify({ project }),
-  });
-}
-
 /* ── Generate ────────────────────────────────────────── */
 
 export async function generateConfig(opts: {
@@ -304,15 +282,6 @@ export async function getConfigReference(): Promise<{ content: string; source?: 
   return request('/reference/config-reference');
 }
 
-export interface KlipperDocResponse {
-  filename: string;
-  content: string;
-}
-
-export async function getKlipperDoc(filename: string): Promise<KlipperDocResponse> {
-  return request(`/reference/klipper-docs/${encodeURIComponent(filename)}`);
-}
-
 /* ── Schema ──────────────────────────────────────────── */
 
 async function fetchSchema(): Promise<{ schemas: Record<string, SectionSchema> }> {
@@ -338,33 +307,6 @@ export function getSchema(): Promise<{ schemas: Record<string, SectionSchema> }>
     });
   }
   return schemaInFlight;
-}
-
-export async function getSectionSchema(sectionType: string): Promise<SectionSchema> {
-  return request(`/schema/${encodeURIComponent(sectionType)}`);
-}
-
-/* ── Projects ────────────────────────────────────────── */
-
-export async function saveProject(data: unknown): Promise<{ status: string; name: string }> {
-  return request('/projects/save', {
-    method: 'POST',
-    body: JSON.stringify(data),
-  });
-}
-
-export async function listProjects(): Promise<{
-  projects: Array<{ name: string; files: string[]; has_layout: boolean }>;
-}> {
-  return request('/projects');
-}
-
-export async function loadProject(name: string): Promise<{
-  name: string;
-  configs: Record<string, ConfigFile>;
-  layout: unknown;
-}> {
-  return request(`/projects/${encodeURIComponent(name)}`);
 }
 
 /* ── Native (host) API ───────────────────────────────── */
@@ -592,17 +534,6 @@ export interface NativeFlashProfile {
   modified: number;
 }
 
-export interface NativeFlashArtifactDeleteResult {
-  status: string;
-  target: FlashTargetKey;
-  display_name: string;
-  filename: string;
-  checkout_path: string;
-  out_path: string;
-  artifacts: NativeFlashArtifact[];
-  primary_artifact: NativeFlashArtifact | null;
-}
-
 export interface NativeFlashMethodCandidate {
   value: string;
   label: string;
@@ -672,12 +603,6 @@ export interface NativeFlashCommandResult {
   flash_device: string;
   flash_method: string;
 }
-
-export type NativeFirmwareArtifact = NativeFlashArtifact;
-export type NativeFirmwareChoiceOption = NativeFlashChoiceOption;
-export type NativeFirmwareField = NativeFlashField;
-export type NativeFirmwareState = NativeFlashState;
-export type NativeFirmwareBuildResult = NativeFlashCommandResult;
 
 export async function getNativeFlashState(
   target: FlashTargetKey,
@@ -904,17 +829,6 @@ export async function downloadNativeFlashArtifact(
   return res.blob();
 }
 
-export async function deleteNativeFlashArtifact(
-  target: FlashTargetKey,
-  filename: string,
-  checkoutPath?: string,
-): Promise<NativeFlashArtifactDeleteResult> {
-  const q = checkoutPath ? `?checkout_path=${encodeURIComponent(checkoutPath)}` : '';
-  return request(`/native/flash/${encodeURIComponent(target)}/artifacts/${encodeURIComponent(filename)}${q}`, {
-    method: 'DELETE',
-  });
-}
-
 export async function listNativeFlashProfiles(target: FlashTargetKey): Promise<NativeFlashProfileSummary[]> {
   const result = await request<{ profiles: NativeFlashProfileSummary[] }>(`/native/flash/${encodeURIComponent(target)}/profiles`);
   return result.profiles;
@@ -954,24 +868,6 @@ export async function deleteNativeFlashProfile(target: FlashTargetKey, name: str
   });
 }
 
-export async function getNativeFirmwareState(klipperPath?: string): Promise<NativeFirmwareState> {
-  return getNativeFlashState('klipper', klipperPath);
-}
-
-export async function updateNativeFirmwareConfig(
-  assignments: Array<{ symbol: string; value: string }>,
-  klipperPath?: string,
-): Promise<NativeFirmwareState> {
-  return updateNativeFlashConfig('klipper', assignments, klipperPath);
-}
-
-export async function downloadNativeFirmwareArtifact(
-  filename: string,
-  klipperPath?: string,
-): Promise<Blob> {
-  return downloadNativeFlashArtifact('klipper', filename, klipperPath);
-}
-
 export async function loadNativeLayout(): Promise<{ layout: unknown | null }> {
   return request('/native/layout');
 }
@@ -992,14 +888,6 @@ export async function saveNativeLayout(
     ...(keepalive ? { keepalive: true } : {}),
   });
 }
-
-export async function deleteNativeLayout(): Promise<{ status: string }> {
-  return request('/native/layout', {
-    method: 'DELETE',
-  });
-}
-
-
 
 /* ── AI Chat ─────────────────────────────────────────── */
 

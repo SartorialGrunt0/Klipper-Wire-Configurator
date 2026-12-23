@@ -26,7 +26,6 @@ import difflib
 import logging
 from functools import lru_cache
 import re
-from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -460,14 +459,6 @@ def _find_include_target(lines: list[str], target: str,
         f"[include {target}] not present in {in_file}."
         + (f" Includes in {in_file}: {present}. Pass the exact path as "
            "written." if present else f" {in_file} has no include lines."))
-
-
-def _section_body_text(lines: list[str], header_index: int, end: int) -> str:
-    body = lines[header_index + 1:end]
-    # Trim trailing blank lines for display purposes only.
-    while body and not body[-1].strip():
-        body.pop()
-    return '\n'.join(body)
 
 
 def _splice_blank_gutter(lines: list[str], splice: int) -> None:

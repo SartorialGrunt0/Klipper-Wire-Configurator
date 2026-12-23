@@ -33,10 +33,7 @@ import {
   resolveFlashDevice,
   resolveFlashMethod,
 } from '../utils/flashPanel';
-import {
-  findProfileForDevice,
-  normalizeDeviceKey,
-} from '../utils/flashWizard';
+import { findProfileForDevice } from '../utils/flashWizard';
 
 export type DialogStatus = 'idle' | 'loading' | 'previewing' | 'saving' | 'building' | 'flashing';
 export type MessageTone = 'info' | 'success' | 'error';
@@ -189,7 +186,7 @@ export interface FirmwareSliceState {
   stale: boolean;
 }
 
-export const emptyFirmwareSlice = (): FirmwareSliceState => ({
+const emptyFirmwareSlice = (): FirmwareSliceState => ({
   payload: null,
   loading: false,
   error: null,
@@ -435,10 +432,3 @@ export const useWizardStore = create<WizardState>((set) => ({
     };
   }),
 }));
-
-export function deviceKey(state: Pick<WizardState, 'device'>): string {
-  return normalizeDeviceKey(state.device);
-}
-
-/** For tests / callers that want the pure matcher without a hook. */
-export { matchProfileName };

@@ -44,7 +44,6 @@ from services.ai_edit_tools import (
     format_approval_result,
     get_approval,
     remove_approval,
-    resolve_change_chain,
     was_decided,
 )
 
@@ -747,6 +746,10 @@ async def chat_progress_poll(requestId: str = ""):
 # The bound is generous because the change set is a RUNNING TOTAL: a
 # decision can span edits staged across many messages, so every request
 # still carrying unreviewed edits has to stay resolvable.
+# Declared tool substrate (DC-11/DC-13): production registers each request's
+# session here and reads the local session object directly for changeSet /
+# stagedEdits; after the /ai/chat/changes resolve routes were retired,
+# get_edit_session is the only reader and it is test-pinned today.
 _edit_sessions: "OrderedDict[str, EditSession]" = OrderedDict()
 _EDIT_SESSIONS_MAX = 32
 
@@ -770,6 +773,12 @@ def register_edit_session(request_id: str | None, session) -> None:
 
 
 def get_edit_session(request_id: str | None):
+    """Resolve a registered request's session by id.
+
+    Declared tool substrate (DC-11/DC-13): no production caller after the
+    /ai/chat/changes routes retired — tests and future MCP/chat tooling
+    are the readers of the registry.
+    """
     if not request_id:
         return None
     session = _edit_sessions.get(request_id)
@@ -796,102 +805,6 @@ def _publish_staged_edits(request_id: str | None, session) -> None:
     entry["changeSet"] = session.change_set_payload()
 
 
-class ChangeSetSegment(BaseModel):
-    """One request's share of a change set, in the order it was made."""
-    requestId: str
-    # The edit ids this request KEPT. Everything else it staged is dropped.
-    keptEditIds: list[str] = []
-    # The ids the user has DECIDED to keep (undecided ones excluded): the
-    # frame the text view's pane diffs against, so its marks follow the
-    # decisions. Empty means "nothing decided" — the pane falls back to the
-    # file's pre-review text.
-    frameKeptEditIds: list[str] = []
-
-
-class ChangeSetResolveRequest(BaseModel):
-    # Single-request form (kept for the harness + older clients).
-    requestId: str = ""
-    keptEditIds: list[str] = []
-    # Multi-request form: the change set is a RUNNING TOTAL, so a decision can
-    # cover edits staged by several requests. Chronological order matters —
-    # each request's ops replay onto the state the previous one left.
-    segments: list[ChangeSetSegment] = []
-    # The frontend's current working text ({file: {content, label}}). Used
-    # only to detect a file the human edited (hard rule 6): their text wins
-    # and stale anchors are reported instead of clobbered.
-    contextFiles: dict[str, dict[str, str]] = {}
-
-
-@router.get("/ai/chat/changes")
-async def chat_changes(requestId: str = ""):
-    """The change set of a recent request (rows + grouped summary)."""
-    session = get_edit_session(requestId)
-    if session is None:
-        return {"found": False}
-    return {"found": True, **session.change_set_payload()}
-
-
-@router.post("/ai/chat/changes/resolve")
-async def chat_changes_resolve(req: ChangeSetResolveRequest):
-    """Keep/undo a change set (or a chain of them): replay the kept ops.
-
-    Undo is ``replay(kept ops, baseline)`` — never a text revert — so a
-    rejected op cannot leave residue behind, including residue a later op
-    depended on. Ops whose anchors no longer apply come back in ``stale``
-    with an honest reason; nothing is forced through.
-
-    A segment whose session is gone (server restart, LRU eviction) fails the
-    whole call rather than replaying a partial chain: the text that would come
-    back silently drops the missing request's edits.
-    """
-    specs = list(req.segments)
-    if not specs and req.requestId:
-        specs = [ChangeSetSegment(requestId=req.requestId,
-                                  keptEditIds=req.keptEditIds)]
-    if not specs:
-        return {"status": "not_found"}
-
-    chain = []
-    missing: list[str] = []
-    for spec in specs:
-        session = get_edit_session(spec.requestId)
-        if session is None:
-            missing.append(spec.requestId)
-            continue
-        chain.append((session, spec.keptEditIds, spec.requestId))
-    if missing:
-        logger.warning(
-            "Change set resolve | missing sessions requestIds=%s", missing)
-        return {"status": "not_found", "missing": missing}
-
-    outcome = resolve_change_chain(chain, req.contextFiles or None)
-    logger.info(
-        "Change set resolved | segments=%d files=%d stale=%d",
-        len(chain), len(outcome.get("files", {})),
-        len(outcome.get("stale", [])),
-    )
-
-    # The pane's FRAME (Sir, 2026-10-03): the same chain replayed with only
-    # the ops the user has DECIDED to keep, so the text view can diff "the
-    # document as far as the decisions go" against the document now and mark
-    # exactly what is still awaiting a decision. With nothing decided the
-    # frame IS the baseline, which the change-set payload already carries, so
-    # this pass is skipped — no work, no field, and the client falls back to
-    # the pre-review text it was given.
-    if any(spec.frameKeptEditIds for spec in specs):
-        frame_chain = [
-            (session, spec.frameKeptEditIds, spec.requestId)
-            for spec, (session, _kept, _rid) in zip(specs, chain)
-        ]
-        frame = resolve_change_chain(frame_chain, None, update_pushed=False)
-        outcome["frames"] = {
-            file_name: entry.get("content", "")
-            for file_name, entry in (frame.get("files") or {}).items()
-            if not entry.get("deleted")
-        }
-    return outcome
-
-
 def _is_local_provider(provider: str, api_url: str = "") -> bool:
     """Check if the provider is a local server (OpenAI Compatible).
 
@@ -904,16 +817,6 @@ def _is_local_provider(provider: str, api_url: str = "") -> bool:
     if provider != "openai-compatible":
         return False
     return not api_url.strip().lower().startswith("https://")
-
-
-def _get_openai_compatible_default_url(provider: str) -> str:
-    """Get the default API URL for an OpenAI-compatible provider."""
-    defaults = {
-        "chatgpt": "https://api.openai.com/v1/chat/completions",
-        "google": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-        "openai-compatible": "http://localhost:11434/api/chat",
-    }
-    return defaults.get(provider, "")
 
 
 CONTEXT_REFERENCE_FINDING_CAP = 20
@@ -2785,13 +2688,6 @@ def _template_call_regions(
             break
         regions.append((head.start(), stop, name, args))
     return regions
-
-
-def _extract_template_pythonic_calls(text: str) -> list[dict]:
-    return [
-        {"name": name, "arguments": args}
-        for _start, _stop, name, args in _template_call_regions(text)
-    ]
 
 
 def _strip_template_pythonic_calls(text: str) -> str:
@@ -4955,13 +4851,6 @@ def _extract_usage_info(data: dict) -> dict | None:
     }
 
 
-def _build_api_base_url(api_url: str) -> str:
-    parsed = urlparse(api_url)
-    if not parsed.scheme or not parsed.netloc:
-        return api_url.rstrip("/")
-    return urlunparse((parsed.scheme, parsed.netloc, "", "", "", "")).rstrip("/")
-
-
 def _models_url_from_chat_url(api_url: str) -> str:
     """Derive the provider's model-list URL from its chat-completions URL.
 
@@ -6804,8 +6693,8 @@ async def chat_proxy(req: ChatRequest, request: Request):
                 # Post-hoc edit review (2026-10-02): the request's change
                 # set — one record per edit, chronological, plus the
                 # summary grouped by file and section. The chat renders the
-                # records as rows; the footer and POST /ai/chat/changes/
-                # resolve work off the same set. null when nothing staged.
+                # records as rows (the review engine owns keep/undo).
+                # null when nothing staged.
                 "changeSet": (
                     edit_session.change_set_payload()
                     if edit_session is not None and edit_session.edit_records

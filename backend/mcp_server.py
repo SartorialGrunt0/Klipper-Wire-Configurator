@@ -56,16 +56,6 @@ from klipper_paths import (  # noqa: E402
 from services.native_services import is_backup_config_file  # noqa: E402
 
 DOC_CATALOG_PATH = KLIPPER_DOCS_DIR
-CONFIG_REFERENCE_PATH = KLIPPER_DOCS_DIR / "Config_Reference.md"
-GCODE_MACRO_SUMMARY_PATH = KWC_CUSTOM_DOCS_DIR / "Klipper_GCode_Macro_AI_Summary.md"
-DOCS_SUMMARY_PATH = KWC_CUSTOM_DOCS_DIR / "Klipper_Docs_AI_Summary.md"
-# The import-time system path for Klipper configs (see resolve_config_path).
-# Handlers re-resolve per call via _system_config_path() so a path change
-# made in the frontend ("Open from Host" → PUT /native/settings) takes effect
-# without a backend restart. Resolution priority: KLIPPER_CONFIG_PATH env
-# override, then the saved native setting, then the modern
-# ~/printer_data/config layout, then the legacy /home/pi/.klipper/config.
-SYSTEM_CONFIG_PATH = resolve_config_path()
 # Scratch store scanned by the user-config tools alongside the system path.
 # Nothing writes here any more (the browser-mode Save endpoint is gone), so it
 # is normally empty — kept because the tools are part of the advertised
@@ -216,8 +206,7 @@ def _overlay_is_dirty(rel: str, content: str) -> bool:
 def _system_config_path() -> Path:
     """Resolve the system config dir per call so a path change made in the
     frontend ("Open from Host" → PUT /native/settings) takes effect without a
-    backend restart. Falls back to the import-time SYSTEM_CONFIG_PATH when
-    settings resolve to the default (env override / modern / legacy chain).
+    backend restart.
     """
     return resolve_config_path()
 
@@ -689,8 +678,6 @@ class McpServer:
 
     def __init__(self, index: DocIndex | None = None) -> None:
         self.index = index or get_index()
-        self._initialized = False
-        self._client_capabilities: dict[str, Any] = {}
 
     # ── Tool Definitions ──────────────────────────────────────────
 
@@ -3554,7 +3541,7 @@ class McpServer:
             bounds = MoveBounds(
                 min_x=0.0, max_x=float(bed_x),
                 min_y=0.0, max_y=float(bed_y),
-                min_z=0.0, max_z=float(max_z) if max_z else 200.0,
+                max_z=float(max_z) if max_z else 200.0,
                 zones=zones,
             )
             margin_x = (probe_off_x or 0) * 1.5
@@ -5008,7 +4995,6 @@ class McpServer:
 
         # Notifications (no id) don't get a response
         if method == "notifications/initialized":
-            self._initialized = True
             return None
 
         if method == "initialize":
