@@ -59,17 +59,21 @@ def write_private_text(
     fd, tmp_name = tempfile.mkstemp(
         prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
     tmp = Path(tmp_name)
+    # mkstemp creates the descriptor 0600 on POSIX; _enforce_private_mode
+    # re-checks the final mode and warns when a filesystem drops it.
+    owned_fd = True
     try:
-        if hasattr(os, "fchmod"):
-            os.fchmod(fd, _PRIVATE_MODE)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh = os.fdopen(fd, "w", encoding="utf-8")
+        owned_fd = False  # the file object owns the descriptor from here
+        with fh:
             fh.write(content)
         os.replace(tmp, path)
     except BaseException:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
+        if owned_fd:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         try:
             tmp.unlink()
         except OSError:

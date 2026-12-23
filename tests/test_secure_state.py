@@ -1,6 +1,9 @@
 """D-03 unit laws for the shared private-state writer."""
+import os
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
@@ -43,5 +46,43 @@ def test_private_writer_leaves_no_temp_litter_and_keeps_content_on_replace_failu
         pass
     else:  # pragma: no cover - the writer must propagate the failure
         raise AssertionError("write_private_text swallowed the replace failure")
+    assert path.read_text(encoding="utf-8") == "original\n"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_private_writer_closes_fd_and_cleans_temp_on_write_failure(
+    tmp_path, monkeypatch,
+):
+    """A failure INSIDE the file write (fd still open under the with-block)
+    must close the descriptor, remove the temp file and keep old content."""
+    path = tmp_path / "store.txt"
+    path.write_text("original\n", encoding="utf-8")
+    opened: list[int] = []
+    real_fdopen = secure_state.os.fdopen
+
+    class Wrapping:
+        def __init__(self, fh):
+            self._fh = fh
+
+        def __enter__(self):
+            self._fh.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self._fh.__exit__(*exc)
+
+        def write(self, data):
+            raise OSError("simulated write failure")
+
+    def fake_fdopen(fd, *a, **k):
+        opened.append(fd)
+        return Wrapping(real_fdopen(fd, *a, **k))
+
+    monkeypatch.setattr(secure_state.os, "fdopen", fake_fdopen)
+    with pytest.raises(OSError):
+        secure_state.write_private_text(path, "new\n")
+    assert len(opened) == 1
+    with pytest.raises(OSError):
+        os.fstat(opened[0])  # descriptor was closed by the with-block
     assert path.read_text(encoding="utf-8") == "original\n"
     assert list(tmp_path.iterdir()) == [path]
