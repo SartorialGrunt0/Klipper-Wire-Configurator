@@ -179,3 +179,31 @@ def test_cross_file_conflict_anchor_is_independent_of_file_insertion_order():
     pb0 = [s for s in signature(forward) if "PB0" in s[3]]
     assert pb0 and pb0[0][0] == "extra.cfg"
 
+
+def test_tmc_microsteps_attribution_is_independent_of_file_insertion_order():
+    """Determinism law (D-07 review): when a closure holds two copies of
+    the same stepper header with different microsteps, the driver check
+    must pick the same closure copy regardless of the configs dict
+    insertion order (_check_tmc_stepper_references walks closure files
+    sorted)."""
+    valid = STEPPER_X
+    invalid = STEPPER_X.replace("microsteps: 16", "microsteps: 13")
+    driver = "[tmc2208 stepper_x]\nrun_current: 0.8\n"
+    files = {
+        "printer.cfg": "[include extra.cfg]\n" + valid + driver,
+        "extra.cfg": invalid,
+    }
+    forward = _project(files)
+    backward = _project(dict(reversed(list(files.items()))))
+
+    def micro_signature(results):
+        return sorted(
+            (filename, err.section, err.line_number, err.message)
+            for filename, file_result in results.items()
+            for err in file_result.errors
+            if err.param == "microsteps"
+        )
+
+    assert micro_signature(forward)
+    assert micro_signature(forward) == micro_signature(backward)
+

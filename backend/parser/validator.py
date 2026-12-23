@@ -2136,9 +2136,11 @@ def _check_tmc_stepper_references(
     # only fires when the DRIVER itself sits outside the closure.
     closure_sections: dict[str, tuple[str, ConfigSection]] = {}
     union_sections: dict[str, tuple[str, ConfigSection]] = {}
-    for filename, section in _iter_live_sections(configs, active_files):
+    for filename, section in _iter_live_sections(
+        configs, active_files, sorted_files=True
+    ):
         closure_sections.setdefault(section.full_header.lower(), (filename, section))
-    for filename, section in _iter_live_sections(configs):
+    for filename, section in _iter_live_sections(configs, sorted_files=True):
         union_sections.setdefault(section.full_header.lower(), (filename, section))
 
     for filename, section in _iter_live_sections(configs):
