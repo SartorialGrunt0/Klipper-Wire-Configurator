@@ -5276,7 +5276,7 @@ def _mirror_user_config_files() -> dict[str, dict]:
     """Read the backend's user-config mirror as a contextFiles-shaped dict.
 
     Same source and precedence as the read_user_config/list_user_configs
-    MCP tools (system config path first, then the imported local dir;
+    MCP tools (imported local dir first, then the system config path;
     first occurrence of a relative path wins; SAVE_CONFIG backups
     skipped). Used to ARM the edit session when a client requests
     editTools but sends no contextFiles (TRIDENT-16: an un-armed session
@@ -5286,47 +5286,31 @@ def _mirror_user_config_files() -> dict[str, dict]:
     contextFiles, so a stale mirror can never clobber unsaved edits.
     """
     from mcp_server import LOCAL_CONFIGS_DIR, _system_config_path
-    from services.native_services import is_backup_config_file
+    from services.native_services import iter_user_config_files
 
     files: dict[str, str] = {}
     total = 0
-    scan_paths: list[Path] = []
-    system_path = _system_config_path()
-    if system_path.is_dir():
-        scan_paths.append(system_path)
-    if LOCAL_CONFIGS_DIR.is_dir():
-        scan_paths.append(LOCAL_CONFIGS_DIR)
-    for scan_dir in scan_paths:
+    for cfg_file, rel, _label in iter_user_config_files(
+        scan_dir=LOCAL_CONFIGS_DIR, system_path=_system_config_path(),
+    ):
+        if rel in files:
+            continue
         try:
-            for cfg_file in sorted(scan_dir.rglob("*.cfg")):
-                if is_backup_config_file(cfg_file.name):
-                    continue
-                try:
-                    rel = cfg_file.relative_to(scan_dir).as_posix()
-                except ValueError:
-                    continue
-                if rel in files:
-                    continue
-                try:
-                    size = cfg_file.stat().st_size
-                    if size > _MIRROR_MAX_FILE_BYTES or total + size > _MIRROR_MAX_TOTAL_BYTES:
-                        continue
-                    content = cfg_file.read_bytes().decode("utf-8", errors="replace")
-                except OSError:
-                    # Final-pass review 2026-09-29: best-effort stays
-                    # best-effort (never raise from the arm path), but a
-                    # silently skipped file meant a partially-armed edit
-                    # session ('File X is not in the project') with
-                    # nothing in the log to explain it.
-                    logger.warning("Mirror skip | unreadable cfg %s", cfg_file,
-                                   exc_info=True)
-                    continue
-                files[rel] = {"content": content}
-                total += size
+            size = cfg_file.stat().st_size
+            if size > _MIRROR_MAX_FILE_BYTES or total + size > _MIRROR_MAX_TOTAL_BYTES:
+                continue
+            content = cfg_file.read_bytes().decode("utf-8", errors="replace")
         except OSError:
-            logger.warning("Mirror skip | scan dir %s unreadable", scan_dir,
+            # Final-pass review 2026-09-29: best-effort stays
+            # best-effort (never raise from the arm path), but a
+            # silently skipped file meant a partially-armed edit
+            # session ('File X is not in the project') with
+            # nothing in the log to explain it.
+            logger.warning("Mirror skip | unreadable cfg %s", cfg_file,
                            exc_info=True)
             continue
+        files[rel] = {"content": content}
+        total += size
     return files
 
 

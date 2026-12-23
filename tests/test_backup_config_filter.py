@@ -119,3 +119,74 @@ def test_read_user_config_cannot_target_backup(tmp_path):
     # Normal configs remain readable.
     out2 = _call_tool(server, "read_user_config", {"filename": "printer.cfg"})
     assert "[printer]" in out2
+
+
+# ── canonical user-config inventory precedence (D-02) ───────────
+
+from services.native_services import iter_user_config_files  # noqa: E402
+
+
+def test_iter_user_config_files_local_first_canonical_order(tmp_path):
+    """The single inventory iterator owns root precedence (imported local
+    dir FIRST, system dir second — the order the read resolver serves in),
+    the backup filter, sorted per-root order, and the per-root labels."""
+    local = tmp_path / "user_configs"
+    system = tmp_path / "system_config"
+    (local / "sub").mkdir(parents=True)
+    system.mkdir()
+    (local / "shared.cfg").write_text("LOCAL")
+    (local / "sub" / "nested.cfg").write_text("NESTED")
+    (local / "printer-20250810_142619.cfg").write_text("BAK")
+    (system / "shared.cfg").write_text("SYSTEM")
+    (system / "native.cfg").write_text("NATIVE")
+    (system / "printer-20250901_120000.cfg").write_text("BAK2")
+
+    files = list(iter_user_config_files(scan_dir=local, system_path=system))
+    assert files == [
+        (local / "shared.cfg", "shared.cfg", "imported"),
+        (local / "sub" / "nested.cfg", "sub/nested.cfg", "imported"),
+        (system / "native.cfg", "native.cfg", "pi-native"),
+        (system / "shared.cfg", "shared.cfg", "pi-native"),
+    ]
+
+
+def test_iter_user_config_files_skips_missing_and_none_roots(tmp_path):
+    system = tmp_path / "system_config"
+    system.mkdir()
+    (system / "a.cfg").write_text("A")
+    assert list(iter_user_config_files(
+        scan_dir=tmp_path / "missing", system_path=system,
+    )) == [(system / "a.cfg", "a.cfg", "pi-native")]
+    assert list(iter_user_config_files(scan_dir=None, system_path=None)) == []
+
+
+def test_listing_search_and_resolution_agree_on_duplicate_name(tmp_path, monkeypatch):
+    """Law: for a filename present in BOTH roots, the read resolver, the
+    listing, and the search must all serve the SAME file (the imported local
+    one — resolver precedence)."""
+    local = tmp_path / "user_configs"
+    system = tmp_path / "system_config"
+    local.mkdir()
+    system.mkdir()
+    (local / "printer.cfg").write_text(
+        "[printer]\nquadrature LOCAL_ONLY_MARKER: 1\n")
+    (system / "printer.cfg").write_text(
+        "[printer]\nquadrature SYSTEM_ONLY_MARKER: 1\n")
+    monkeypatch.setattr(mcp_server, "LOCAL_CONFIGS_DIR", local)
+    monkeypatch.setattr(mcp_server, "_system_config_path", lambda: system)
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    server = mcp_server.McpServer(index=mcp_server.DocIndex(docs_dir=docs))
+    server.index.load()
+
+    read_out = _call_tool(server, "read_user_config", {"filename": "printer.cfg"})
+    assert "LOCAL_ONLY_MARKER" in read_out
+    assert "SYSTEM_ONLY_MARKER" not in read_out
+
+    list_out = _call_tool(server, "list_user_configs", {})
+    assert "printer.cfg  (imported)" in list_out
+    assert "printer.cfg  (pi-native)" not in list_out
+
+    search_out = _call_tool(server, "search_user_configs", {"query": "quadrature"})
+    assert "LOCAL_ONLY_MARKER" in search_out
+    assert "SYSTEM_ONLY_MARKER" not in search_out
