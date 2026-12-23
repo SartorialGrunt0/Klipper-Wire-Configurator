@@ -1,7 +1,6 @@
 """API routes for Klipper Wire Configurator."""
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import List
 
@@ -16,7 +15,6 @@ from models.config_models import (
     GenerateRequest,
     ParamUpdate,
     ProjectValidationRequest,
-    ProjectSave,
     SectionUpdate,
     WarningAcknowledgementRequest,
 )
@@ -83,8 +81,6 @@ from klipper_paths import (  # noqa: E402
     KLIPPER_INSTALL_DIR,
     REFERENCE_DIR,
 )
-
-PROJECTS_DIR = Path(__file__).parent.parent / "projects"
 
 
 def _resolve_config_path(filename: str) -> Path | None:
@@ -580,82 +576,6 @@ async def get_section_schema(section_type: str):
             }
             for p in sec_def.params
         ],
-    }
-
-
-# ── Projects ────────────────────────────────────────────────────
-
-
-@router.post("/projects/save")
-async def save_project(data: ProjectSave):
-    """Save a project to disk."""
-    PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
-    # Sanitize name
-    safe_name = "".join(c for c in data.name if c.isalnum() or c in "-_ ")
-    if not safe_name:
-        raise HTTPException(status_code=400, detail="Invalid project name")
-
-    project_dir = PROJECTS_DIR / safe_name
-    project_dir.mkdir(parents=True, exist_ok=True)
-
-    # Save config files (filename containment enforced at the model
-    # edge — ConfigUpdate._filename_stays_contained)
-    for cfg in data.config_files:
-        config = _config_update_to_config_file(cfg)
-        text = write_config(config)
-        target = project_dir / cfg.filename
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
-
-    # Save graph layout
-    layout_data = data.graph_layout.model_dump()
-    (project_dir / "layout.json").write_text(
-        json.dumps(layout_data, indent=2), encoding="utf-8"
-    )
-
-    return {"status": "saved", "name": safe_name}
-
-
-@router.get("/projects")
-async def list_projects():
-    """List saved projects."""
-    PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
-    projects = []
-    for d in PROJECTS_DIR.iterdir():
-        if d.is_dir():
-            cfg_files = list(d.glob("*.cfg"))
-            projects.append({
-                "name": d.name,
-                "files": [f.name for f in cfg_files],
-                "has_layout": (d / "layout.json").exists(),
-            })
-    return {"projects": projects}
-
-
-@router.get("/projects/{name}")
-async def load_project(name: str):
-    """Load a saved project."""
-    # Sanitize
-    safe_name = "".join(c for c in name if c.isalnum() or c in "-_ ")
-    project_dir = PROJECTS_DIR / safe_name
-    if not project_dir.exists():
-        raise HTTPException(status_code=404, detail="Project not found")
-
-    configs = {}
-    for cfg_file in project_dir.glob("*.cfg"):
-        text = cfg_file.read_text(encoding="utf-8", errors="replace")
-        config = parse_config(text, cfg_file.name)
-        configs[cfg_file.name] = config.to_dict()
-
-    layout = None
-    layout_file = project_dir / "layout.json"
-    if layout_file.exists():
-        layout = json.loads(layout_file.read_text(encoding="utf-8"))
-
-    return {
-        "name": safe_name,
-        "configs": configs,
-        "layout": layout,
     }
 
 

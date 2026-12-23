@@ -1,7 +1,7 @@
 """Tests for the main config editor API routes (api/routes.py).
 
 Covers import/parse, validate, export, generate, examples, reference docs,
-schema lookup, project persistence, and warning
+schema lookup, project validation/export, and warning
 acknowledgements — the core workflow endpoints the frontend uses.
 """
 import re
@@ -451,128 +451,6 @@ def test_get_section_schema_unknown():
     assert response.status_code == 404
 
 
-# ── Projects ────────────────────────────────────────────────────────────
-
-
-def test_save_and_list_and_load_project(monkeypatch, tmp_path):
-    monkeypatch.setattr(routes, 'PROJECTS_DIR', tmp_path)
-
-    save_resp = client.post('/api/projects/save', json={
-        'name': 'My Test Project',
-        'config_files': [_config_update()],
-        'graph_layout': {
-            'nodes': [{
-                'id': 'n1',
-                'type': 'hardware',
-                'component_type': 'mainboard',
-                'section_header': 'mcu',
-                'label': 'Spider',
-            }],
-            'edges': [],
-        },
-    })
-
-    assert save_resp.status_code == 200
-    assert save_resp.json() == {'status': 'saved', 'name': 'My Test Project'}
-
-    list_resp = client.get('/api/projects')
-    assert list_resp.status_code == 200
-    assert list_resp.json()['projects'] == [{
-        'name': 'My Test Project',
-        'files': ['printer.cfg'],
-        'has_layout': True,
-    }]
-
-    load_resp = client.get('/api/projects/My%20Test%20Project')
-    assert load_resp.status_code == 200
-    body = load_resp.json()
-    assert body['name'] == 'My Test Project'
-    assert 'printer.cfg' in body['configs']
-    assert body['layout'] is not None
-    assert body['layout']['nodes'][0]['id'] == 'n1'
-
-
-def _project_save_payload(filename):
-    return {
-        'name': 'p',
-        'config_files': [_config_update(filename=filename)],
-        'graph_layout': {'nodes': [], 'edges': []},
-    }
-
-
-def test_project_save_rejects_escaping_filenames(monkeypatch, tmp_path):
-    # (project_dir / filename).write_text used to join '..' segments and
-    # absolute paths straight OUT of the projects sandbox — an
-    # arbitrary-path write reachable from any LAN peer or drive-by page
-    # (CORS *, host guard admits direct LAN-IP POSTs). Rejection lives at
-    # the model edge (ConfigUpdate.filename), so the whole body 422s
-    # before the route runs: the projects dir stays completely empty.
-    monkeypatch.setattr(routes, 'PROJECTS_DIR', tmp_path)
-    for bad in ('../escaped.cfg',
-                str(tmp_path / 'abs.cfg'),      # absolute join replaces base
-                'sub/../../escaped2.cfg',
-                'a\x00b.cfg',                   # was a 500 via write_text
-                '',
-                'sub/',                         # trailing slash: writes file
-                                                # named 'sub', or 500s via
-                                                # IsADirectoryError when a
-                                                # crafted save made it a dir
-                'a//b.cfg'):                    # empty interior segment
-        resp = client.post('/api/projects/save',
-                           json=_project_save_payload(bad))
-        assert resp.status_code == 422, bad
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_project_save_allows_plain_and_nested_filenames(monkeypatch, tmp_path):
-    # Containment, not basename-maximalism: real Klipper installs include
-    # '[include calibrations/shell.cfg]', so inner separators are legal as
-    # long as the join cannot leave project_dir.
-    monkeypatch.setattr(routes, 'PROJECTS_DIR', tmp_path)
-    payload = {
-        'name': 'p',
-        'config_files': [_config_update(filename='printer.cfg'),
-                         _config_update(filename='calib/shell.cfg'),
-                         _config_update(filename='a..b.cfg'),
-                         _config_update(filename='./nested/x.cfg')],
-        'graph_layout': {'nodes': [], 'edges': []},
-    }
-    resp = client.post('/api/projects/save', json=payload)
-    assert resp.status_code == 200
-    assert (tmp_path / 'p' / 'printer.cfg').is_file()
-    assert (tmp_path / 'p' / 'calib' / 'shell.cfg').is_file()
-    # '..' as a name SUBSTRING stays legal (pathlib only treats it as a
-    # parent ref when it's a whole segment); './' prefix is dot-stripped.
-    assert (tmp_path / 'p' / 'a..b.cfg').is_file()
-    assert (tmp_path / 'p' / 'nested' / 'x.cfg').is_file()
-    # Containment sweep: nothing may land outside project_dir ('..' on a
-    # Path is a lexical parent join, so a literal exists() check on it is
-    # vacuous — assert the sandbox root holds only the project dir).
-    assert [f.name for f in tmp_path.iterdir()] == ['p']
-
-
-def test_save_project_invalid_name(monkeypatch, tmp_path):
-    monkeypatch.setattr(routes, 'PROJECTS_DIR', tmp_path)
-
-    response = client.post('/api/projects/save', json={
-        'name': '!!!',
-        'config_files': [],
-        'graph_layout': {'nodes': [], 'edges': []},
-    })
-
-    assert response.status_code == 400
-    assert response.json()['detail'] == 'Invalid project name'
-
-
-def test_load_project_not_found(monkeypatch, tmp_path):
-    monkeypatch.setattr(routes, 'PROJECTS_DIR', tmp_path)
-
-    response = client.get('/api/projects/Missing')
-
-    assert response.status_code == 404
-    assert response.json()['detail'] == 'Project not found'
-
-
 # ── Config saving / loading ─────────────────────────────────────────────
 
 
@@ -692,3 +570,13 @@ def test_local_storage_endpoints_are_gone():
 
     assert '/api/configs/save' not in paths
     assert '/api/project/load-saved' not in paths
+
+
+def test_retired_surfaces_absent_from_openapi():
+    # Drift guard for the code-quality purge (DC-10..DC-12): retired
+    # surfaces must never be resurrected by a refactor. Assert on the
+    # OpenAPI path map (app.routes is opaque for included routers — see
+    # test_local_storage_endpoints_are_gone).
+    paths = app.openapi().get('paths', {})
+    assert '/api/native/status' in paths  # anti-vacuity guard
+    assert not [p for p in paths if p.startswith('/api/projects')]

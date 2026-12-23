@@ -309,29 +309,6 @@ export function getSchema(): Promise<{ schemas: Record<string, SectionSchema> }>
   return schemaInFlight;
 }
 
-/* ── Projects ────────────────────────────────────────── */
-
-export async function saveProject(data: unknown): Promise<{ status: string; name: string }> {
-  return request('/projects/save', {
-    method: 'POST',
-    body: JSON.stringify(data),
-  });
-}
-
-export async function listProjects(): Promise<{
-  projects: Array<{ name: string; files: string[]; has_layout: boolean }>;
-}> {
-  return request('/projects');
-}
-
-export async function loadProject(name: string): Promise<{
-  name: string;
-  configs: Record<string, ConfigFile>;
-  layout: unknown;
-}> {
-  return request(`/projects/${encodeURIComponent(name)}`);
-}
-
 /* ── Native (host) API ───────────────────────────────── */
 
 export interface NativeStatus {

@@ -39,13 +39,13 @@ class ConfigUpdate(BaseModel):
     @field_validator("filename")
     @classmethod
     def _filename_stays_contained(cls, v: str) -> str:
-        # Filenames get JOINED onto server-side directories (projects/save
-        # writes project_dir / filename). Absolute paths and '..' segments
-        # let pathlib's join replace or walk out of the base — an
-        # arbitrary-path write; NUL/empty/'.' crash the join (500). Inner
-        # separators stay legal ('[include calib/shell.cfg]' is real Klipper
-        # usage) as long as the join cannot leave the directory. This is the
-        # model edge: every consumer of this field inherits the guarantee.
+        # Filenames get JOINED onto server-side directories downstream.
+        # Absolute paths and '..' segments let pathlib's join replace or
+        # walk out of the base — an arbitrary-path write; NUL/empty/'.'
+        # crash the join (500). Inner separators stay legal
+        # ('[include calib/shell.cfg]' is real Klipper usage) as long as
+        # the join cannot leave the directory. This is the model edge:
+        # every consumer of this field inherits the guarantee.
         parts = PurePosixPath(v).parts
         if not v or "\x00" in v or PurePosixPath(v).is_absolute() \
                 or ".." in parts or not parts \

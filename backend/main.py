@@ -329,9 +329,6 @@ app.include_router(ai_router)
 app.include_router(printer_memory_router, prefix="/api")
 app.include_router(macro_log_router, prefix="/api")
 
-PROJECTS_DIR = Path(os.environ.get("KWC_PROJECTS_DIR", "./projects"))
-PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
-
 REFERENCE_DIR = Path(__file__).parent.parent / "reference"
 
 # Serve built frontend in production
