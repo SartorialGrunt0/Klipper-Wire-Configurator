@@ -154,6 +154,31 @@ def test_continue_intent_complete_answer_not_matched():
     )
 
 
+def test_ack_guard_history_feed_strips_full_tool_markup(blank_memory, monkeypatch):
+    """D-01 review witness: the ack-guard assistant-history feed runs the
+    full _strip_tool_markup chain, not just MCP_TOOL_BLOCK_RE — orphan tool
+    residue (a trailing </tool_call>) left on a promised reply must not be
+    fed back as assistant history (pre-fix this assertion fails)."""
+    markup_reply = (
+        "I'll now apply that change to your printer.cfg.\n\n"
+        "</tool_call>"
+    )
+    body, scripted = _chat(
+        {'requestId': 'ack-clean-prior-1'},
+        [
+            {'choices': [{'message': {'content': markup_reply}}]},
+            {'choices': [{'message': {'content': 'The change has been staged.'}}]},
+        ],
+        monkeypatch,
+    )
+    assert body['usage']['ackReprompts'] == 1
+    fed = [m for m in scripted.payloads[1]['messages'] if m['role'] == 'assistant']
+    assert fed
+    assert all('tool_call' not in str(m.get('content', '')) for m in fed)
+    assert all('<invoke' not in str(m.get('content', '')) for m in fed)
+    assert any('apply that change' in str(m.get('content', '')) for m in fed)
+
+
 # ── Ack guard: fires once, both protocols ──────────────────────────────
 
 

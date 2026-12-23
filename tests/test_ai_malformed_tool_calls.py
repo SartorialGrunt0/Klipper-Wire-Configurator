@@ -686,10 +686,11 @@ def test_truncated_xml_tool_calls_block_never_reaches_the_bubble(monkeypatch):
 
 
 def test_continue_intent_guard_sees_through_truncated_tool_fence():
-    """D-01 review declaration: the intent guard runs the same ordered
-    chain, so a promise followed by a truncated ```tool fence is detected
-    (the old hand-run chain left the fence to be the last line and the
-    promise went unanswered)."""
+    """Regression pin: the intent guard runs the full ordered chain, so a
+    promise followed by a truncated ```tool fence is still detected. (Pin,
+    not a RED witness for PR #69 — the guard already ran the full chain at
+    PR #69's base; the changed sites were the clean_prior history feeds,
+    pinned in tests/test_ai_progress_ack_guard.py.)"""
     text = (
         'I will now update the fan config.\n\n'
         '```tool\n'
