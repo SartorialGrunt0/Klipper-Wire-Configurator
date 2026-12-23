@@ -189,7 +189,7 @@ export interface FirmwareSliceState {
   stale: boolean;
 }
 
-export const emptyFirmwareSlice = (): FirmwareSliceState => ({
+const emptyFirmwareSlice = (): FirmwareSliceState => ({
   payload: null,
   loading: false,
   error: null,
@@ -436,9 +436,6 @@ export const useWizardStore = create<WizardState>((set) => ({
   }),
 }));
 
-export function deviceKey(state: Pick<WizardState, 'device'>): string {
+function deviceKey(state: Pick<WizardState, 'device'>): string {
   return normalizeDeviceKey(state.device);
 }
-
-/** For tests / callers that want the pure matcher without a hook. */
-export { matchProfileName };
