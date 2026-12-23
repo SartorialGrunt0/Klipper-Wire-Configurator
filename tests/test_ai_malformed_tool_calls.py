@@ -621,3 +621,65 @@ def test_unterminated_fence_preserves_answer_text_after_blank_line(monkeypatch):
     assert '```tool' not in body.get('content', '')
     # The recovery prose that followed the fence must NOT be silently eaten.
     assert 'Z hop between probed points' in body.get('content', '')
+
+
+# ── unified cleanup chain (D-01) ─────────────────────────────────────
+
+
+def test_strip_tool_markup_chains_cover_xml_unterminated_and_residue():
+    """The single ordered cleanup chain must cover EVERY markup family the
+    backend can emit: XML ``<tool_calls>`` blocks (predicate-detected but
+    historically never stripped from the visible reply), unterminated
+    ```tool fences, and tail-only native residue."""
+    xml_block = (
+        '<tool_calls>\n<invoke name="search_klipper_docs">\n'
+        '<parameter name="query" string="true">bed mesh</parameter>\n'
+        '</invoke>\n</tool_calls>'
+    )
+    assert ai_routes._strip_tool_markup(f"Sure! {xml_block}") == "Sure!"
+    assert ai_routes._strip_tool_markup(
+        'The docs say horizontal_move_z is the Z hop.\n\n```tool\n{"name": "search'
+    ) == 'The docs say horizontal_move_z is the Z hop.'
+    assert ai_routes._strip_tool_markup(
+        'Staged for review.\n\n<parameter=op>\ndelete_section\n</parameter>\n'
+        '</function>\n</tool_call>'
+    ) == 'Staged for review.'
+
+
+def test_truncated_xml_tool_calls_block_never_reaches_the_bubble(monkeypatch):
+    """A truncated <tool_calls> block (invoke never closed) is not
+    extractable, so the loop terminates on it. The final cleanup predicate
+    detected XML but the chain never stripped it, leaking <invoke>/<parameter>
+    markup into the chat bubble."""
+    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    broken = (
+        'The bed mesh area is 250x250.\n\n'
+        '<tool_calls>\n'
+        '<invoke name="search_klipper_docs">\n'
+        '<parameter name="query" string="true">bed mesh\n'
+        '</tool_calls>'
+    )
+
+    def fake_post(url, headers, payload):
+        return DummyResponse(
+            {'choices': [{'message': {'content': broken}}]}, url=url,
+        )
+
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda *a, **k: FakeAsyncClient(post_handler=fake_post))
+
+    response = client.post(
+        '/ai/chat',
+        json={
+            'messages': [{'role': 'user', 'content': 'bed mesh size?'}],
+            'apiKey': 'openai-token',
+            'model': 'qwen3.5-4b',
+            'apiUrl': 'http://localhost:1234/v1/chat/completions',
+            'apiProvider': 'chatgpt',
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body['content'] == 'The bed mesh area is 250x250.'
+    assert '<tool_calls' not in body['content']
+    assert '<invoke' not in body['content']

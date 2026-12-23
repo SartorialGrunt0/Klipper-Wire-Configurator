@@ -11,13 +11,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
 from api.ai_routes import (  # noqa: E402
-    ALT_TOOL_CALL_CONTENT_RE,
-    CALL_SYNTAX_CLEANUP_RE,
     DSML_CLEANUP_RE,
     DSML_INVOKE_RE,
     DSML_PARAM_RE,
-    FUNC_CALL_CLEANUP_RE,
-    MCP_TOOL_BLOCK_RE,
     XML_INVOKE_RE,
     XML_PARAM_RE,
     XML_TOOL_CALLS_CLEANUP_RE,
@@ -30,6 +26,7 @@ from api.ai_routes import (  # noqa: E402
     _extract_tool_calls,
     _parse_kwargs,
     _strip_bracket_tool_calls,
+    _strip_tool_markup,
 )
 
 
@@ -77,10 +74,7 @@ def test_extract_tool_calls_llamacpp_tool_call_prefix():
     }]
     # The raw call text must also be fully cleanable from output using the
     # same cleanup chain the backend applies to final content.
-    cleaned = MCP_TOOL_BLOCK_RE.sub("", text)
-    cleaned = ALT_TOOL_CALL_CONTENT_RE.sub("", cleaned)
-    cleaned = CALL_SYNTAX_CLEANUP_RE.sub("", cleaned)
-    assert cleaned.strip() == ""
+    assert _strip_tool_markup(text) == ""
 
 
 def test_extract_tool_calls_llamacpp_tool_call_prefix_with_space():
@@ -182,12 +176,7 @@ def test_cleanup_chain_preserves_klipper_macro_content():
         "    M117 Heating to {bed_temp}C...\n"
         "```\n"
     )
-    cleaned = MCP_TOOL_BLOCK_RE.sub("", macro)
-    cleaned = ALT_TOOL_CALL_CONTENT_RE.sub("", cleaned)
-    cleaned = CALL_SYNTAX_CLEANUP_RE.sub("", cleaned)
-    cleaned = FUNC_CALL_CLEANUP_RE.sub("", cleaned)
-    cleaned = DSML_CLEANUP_RE.sub("", cleaned)
-    cleaned = XML_TOOL_CALLS_CLEANUP_RE.sub("", cleaned)
+    cleaned = _strip_tool_markup(macro)
     assert "BED_MESH_CALIBRATE" in cleaned
     assert "{% endif %}" in cleaned
     assert "G28" in cleaned

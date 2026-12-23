@@ -638,14 +638,7 @@ def _ends_with_continue_intent(content: str) -> bool:
     guard answered an honest clarifying question with 'Execute the edit
     now — do not describe it', forcing a guess between real candidates.
     """
-    text = MCP_TOOL_BLOCK_RE.sub("", content)
-    text = ALT_TOOL_CALL_CONTENT_RE.sub("", text)
-    text = CALL_SYNTAX_CLEANUP_RE.sub("", text)
-    text = FUNC_CALL_CLEANUP_RE.sub("", text)
-    text = _strip_bracket_tool_calls(text)
-    text = DSML_CLEANUP_RE.sub("", text)
-    text = XML_TOOL_CALLS_CLEANUP_RE.sub("", text)
-    text = text.strip()
+    text = _strip_tool_markup(content)
     if not text:
         return False
     # The promise must START the closing sentence — a whole-line match
@@ -2719,6 +2712,36 @@ def _strip_tool_residue(text: str) -> str:
     bubble. Blank lines left where a block was removed are collapsed.
     """
     return re.sub(r"\n{3,}", "\n\n", TOOL_RESIDUE_RE.sub("", text)).strip()
+
+
+def _strip_tool_markup(content: str) -> str:
+    """THE ordered cleanup chain for tool-call markup in visible text.
+
+    One helper for every place that strips tool syntax from assistant content
+    (final visible reply, narration, follow-up assistant messages, intent
+    checks) so the chains cannot drift. Order matters:
+
+    1. template-pythonic regions first — they consume the multi-line bodies
+       the line-bounded regexes below would only eat the head of;
+    2. the opener-anchored regex families (fenced ```tool, native tokens,
+       call/function syntax, bracket calls, DSML, XML <tool_calls>);
+    3. the unterminated ```tool fence tail-strip (a truncated broken call);
+    4. orphan residue (see TOOL_RESIDUE_RE) — tail-only native fragments with
+       no opener for the regexes above to anchor on.
+
+    The regex constants stay importable from ``api.ai_routes`` (tests import
+    them directly). Returns the stripped text.
+    """
+    text = _strip_template_pythonic_calls(content)
+    text = MCP_TOOL_BLOCK_RE.sub("", text)
+    text = ALT_TOOL_CALL_CONTENT_RE.sub("", text)
+    text = CALL_SYNTAX_CLEANUP_RE.sub("", text)
+    text = FUNC_CALL_CLEANUP_RE.sub("", text)
+    text = _strip_bracket_tool_calls(text)
+    text = DSML_CLEANUP_RE.sub("", text)
+    text = XML_TOOL_CALLS_CLEANUP_RE.sub("", text)
+    text = UNTERMINATED_TOOL_FENCE_RE.sub("", text)
+    return _strip_tool_residue(text)
 
 
 def _empty_content_fallback(edit_session: "EditSession | None") -> str:
@@ -6084,14 +6107,7 @@ async def chat_proxy(req: ChatRequest, request: Request):
                 # edit→validate→re-edit chain is never silent. Narration =
                 # the turn's visible text with the call markup stripped
                 # (same cleanup chain the follow-up messages use).
-                _narration = _strip_template_pythonic_calls(current_content).strip()
-                _narration = MCP_TOOL_BLOCK_RE.sub("", _narration).strip()
-                _narration = ALT_TOOL_CALL_CONTENT_RE.sub("", _narration).strip()
-                _narration = CALL_SYNTAX_CLEANUP_RE.sub("", _narration).strip()
-                _narration = FUNC_CALL_CLEANUP_RE.sub("", _narration).strip()
-                _narration = _strip_bracket_tool_calls(_narration).strip()
-                _narration = DSML_CLEANUP_RE.sub("", _narration).strip()
-                _narration = XML_TOOL_CALLS_CLEANUP_RE.sub("", _narration).strip()
+                _narration = _strip_tool_markup(current_content)
                 _emit_progress(
                     [str(c.get("name", "")) for c in tool_calls],
                     _narration[:500],
@@ -6320,14 +6336,7 @@ async def chat_proxy(req: ChatRequest, request: Request):
                     for tool_call, result_text in zip(tool_calls, results):
                         tool_message = _build_tool_result_message(tool_call, result_text)
 
-                        clean_content = _strip_template_pythonic_calls(current_content).strip()
-                        clean_content = MCP_TOOL_BLOCK_RE.sub("", clean_content).strip()
-                        clean_content = ALT_TOOL_CALL_CONTENT_RE.sub("", clean_content).strip()
-                        clean_content = CALL_SYNTAX_CLEANUP_RE.sub("", clean_content).strip()
-                        clean_content = FUNC_CALL_CLEANUP_RE.sub("", clean_content).strip()
-                        clean_content = _strip_bracket_tool_calls(clean_content).strip()
-                        clean_content = DSML_CLEANUP_RE.sub("", clean_content).strip()
-                        clean_content = XML_TOOL_CALLS_CLEANUP_RE.sub("", clean_content).strip()
+                        clean_content = _strip_tool_markup(current_content)
                         if clean_content:
                             current_messages.append({"role": "assistant", "content": clean_content})
                         current_messages.append({"role": "user", "content": tool_message})
@@ -6365,20 +6374,7 @@ async def chat_proxy(req: ChatRequest, request: Request):
                 or UNTERMINATED_TOOL_FENCE_RE.search(current_content)
                 or TOOL_RESIDUE_RE.search(current_content)
             )
-            final_content = _strip_template_pythonic_calls(current_content).strip()
-            final_content = MCP_TOOL_BLOCK_RE.sub("", final_content).strip()
-            final_content = ALT_TOOL_CALL_CONTENT_RE.sub("", final_content).strip()
-            final_content = CALL_SYNTAX_CLEANUP_RE.sub("", final_content).strip()
-            final_content = FUNC_CALL_CLEANUP_RE.sub("", final_content).strip()
-            final_content = _strip_bracket_tool_calls(final_content).strip()
-            final_content = DSML_CLEANUP_RE.sub("", final_content).strip()
-            # An unterminated ```tool fence (truncated broken call) would
-            # otherwise leak raw markup into the bubble — it always extends
-            # to end of content, so a tail-strip is safe.
-            final_content = UNTERMINATED_TOOL_FENCE_RE.sub("", final_content).strip()
-            # Tail-only native-call fragments (no opener for the regexes
-            # above to anchor on) — same reason as the unterminated fence.
-            final_content = _strip_tool_residue(final_content)
+            final_content = _strip_tool_markup(current_content)
             # If the cleanup left nothing but the original was a tool call,
             # don't restore the raw tool call text — return empty instead.
             if not final_content and not had_tool_blocks:
@@ -6468,13 +6464,7 @@ async def chat_proxy(req: ChatRequest, request: Request):
                         "Empty re-prompt returned tool calls | executing %d (reprompt_turns=%d)",
                         len(reprompt_calls), reprompt_tool_turns,
                     )
-                    clean_assistant = MCP_TOOL_BLOCK_RE.sub("", current_content).strip()
-                    clean_assistant = ALT_TOOL_CALL_CONTENT_RE.sub("", clean_assistant).strip()
-                    clean_assistant = CALL_SYNTAX_CLEANUP_RE.sub("", clean_assistant).strip()
-                    clean_assistant = FUNC_CALL_CLEANUP_RE.sub("", clean_assistant).strip()
-                    clean_assistant = _strip_bracket_tool_calls(clean_assistant).strip()
-                    clean_assistant = DSML_CLEANUP_RE.sub("", clean_assistant).strip()
-                    clean_assistant = XML_TOOL_CALLS_CLEANUP_RE.sub("", clean_assistant).strip()
+                    clean_assistant = _strip_tool_markup(current_content)
                     if clean_assistant:
                         current_messages.append({"role": "assistant", "content": clean_assistant})
                     # Review fix 2026-09-26 (CRITICAL): this path used to
@@ -6565,14 +6555,7 @@ async def chat_proxy(req: ChatRequest, request: Request):
                         })
                     continue
 
-                final_content = MCP_TOOL_BLOCK_RE.sub("", current_content).strip()
-                final_content = ALT_TOOL_CALL_CONTENT_RE.sub("", final_content).strip()
-                final_content = CALL_SYNTAX_CLEANUP_RE.sub("", final_content).strip()
-                final_content = FUNC_CALL_CLEANUP_RE.sub("", final_content).strip()
-                final_content = _strip_bracket_tool_calls(final_content).strip()
-                final_content = DSML_CLEANUP_RE.sub("", final_content).strip()
-                final_content = XML_TOOL_CALLS_CLEANUP_RE.sub("", final_content).strip()
-                final_content = _strip_tool_residue(final_content)
+                final_content = _strip_tool_markup(current_content)
 
             # Collect tool names used during the MCP tool loop. Native tool
             # calls don't leave `[Tool result: ...]` messages, so fall back
