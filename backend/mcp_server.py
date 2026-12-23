@@ -678,8 +678,6 @@ class McpServer:
 
     def __init__(self, index: DocIndex | None = None) -> None:
         self.index = index or get_index()
-        self._initialized = False
-        self._client_capabilities: dict[str, Any] = {}
 
     # ── Tool Definitions ──────────────────────────────────────────
 
@@ -4997,7 +4995,6 @@ class McpServer:
 
         # Notifications (no id) don't get a response
         if method == "notifications/initialized":
-            self._initialized = True
             return None
 
         if method == "initialize":

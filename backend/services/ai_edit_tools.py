@@ -1086,7 +1086,6 @@ class EditSession:
         # they were committed in, and the duplicate-target ledger only
         # sees the current one — a steer is permission to re-edit.
         self._steer_epoch = 0
-        self._last_file: str | None = None
 
     def has_files(self) -> bool:
         return bool(self.state.files)
@@ -1273,7 +1272,6 @@ class EditSession:
         self.applied_write_calls = 0
         self._failed_targets.clear()
         self._open_failures.clear()
-        self._last_file = None
 
     @staticmethod
     def _call_key(name: str, args: dict) -> str:
@@ -1985,7 +1983,6 @@ class EditSession:
                     f"source side: section left {staged_file}"
                     if result.get("op") == "move_section" else entry["summary"])
             self.pending_edits.append(entry)
-        self._last_file = file_name
         self.committed_ops.append(
             {"name": name, "op": result.get("op", name),
              "raw_op": dict(raw_op) if raw_op else {},
@@ -2126,7 +2123,6 @@ class EditSession:
         self.state = cur
         self.committed_ops = chain
         self.pending_edits = list(staged.values())
-        self._last_file = result.get("file", "")
         self.last_write_outcome = "success"
         result["details"] = staged.get(result.get("file", ""),
                                        self._details_for(name, result))
