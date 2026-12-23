@@ -24,10 +24,10 @@ Three acknowledgment flavors:
 from __future__ import annotations
 
 import os
-import tempfile
 from pathlib import Path
 
 from parser.config_parser import ConfigSection, parse_config
+from services.secure_state import append_private_text, write_private_text
 
 
 def _app_state_dir() -> Path:
@@ -113,8 +113,7 @@ def acknowledge_warning_for_section(section: ConfigSection) -> str:
         if current.strip():
             prefix += "\n"
 
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(f"{prefix}{snippet}\n")
+    append_private_text(path, f"{prefix}{snippet}\n", label=path.name)
 
     return str(path)
 
@@ -145,10 +144,10 @@ def acknowledge_duplicate_section_type(section_type: str) -> str:
     if section_type in load_acknowledged_duplicate_section_types():
         return str(path)
 
-    with path.open("a", encoding="utf-8") as handle:
-        if path.exists() and path.stat().st_size > 0:
-            handle.write("\n")
-        handle.write(f"{section_type}\n")
+    prefix = ""
+    if path.exists() and path.stat().st_size > 0:
+        prefix = "\n"
+    append_private_text(path, f"{prefix}{section_type}\n", label=path.name)
 
     return str(path)
 
@@ -239,24 +238,10 @@ def load_acknowledged_warning_identities() -> set[str]:
 
 
 def _atomic_write(path: Path, content: str) -> None:
-    """Write via temp-file + os.replace: readers never see a torn file."""
-    tmp = tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", dir=path.parent,
-        prefix=path.name + ".", suffix=".tmp", delete=False)
-    try:
-        try:
-            if path.exists():
-                os.chmod(tmp.name, path.stat().st_mode & 0o7777)
-            tmp.write(content)
-        finally:
-            tmp.close()
-        os.replace(tmp.name, path)
-    except BaseException:
-        try:
-            os.unlink(tmp.name)
-        except OSError:
-            pass
-        raise
+    """Write via the shared owner-only atomic writer
+    (services/secure_state.py): readers never see a torn file, and the
+    store is/lands 0600 even when a legacy file was group/world-readable."""
+    write_private_text(path, content, label=path.name)
 
 
 def _rewrite_lines(path: Path, keep) -> int:
@@ -368,8 +353,7 @@ def acknowledge_warning_identities(identities: list[str]) -> str:
                 current = ""
             if current and not current.endswith("\n"):
                 prefix = "\n"
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(prefix)
-            for ident in new:
-                handle.write(f"{ident}\n")
+        append_private_text(
+            path, prefix + "".join(f"{ident}\n" for ident in new),
+            label=path.name)
     return str(path)

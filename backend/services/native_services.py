@@ -7,7 +7,6 @@ import logging
 import os
 import json
 import re
-import stat
 import platform
 import socket
 import subprocess
@@ -17,6 +16,7 @@ from pathlib import Path
 from typing import Any, Iterator, TypedDict
 
 from services import stop_klipper_port_holder
+from services.secure_state import write_private_json
 from urllib.parse import quote, unquote
 
 # Regex for extracting CAN bus UUIDs from canbus_query.py output
@@ -494,38 +494,13 @@ def save_settings(data: dict) -> None:
     """Save native settings.
 
     settings.json can carry the Moonraker token, so it gets the same
-    owner-only mode api_keys.json promises (PR #48 B-08). Written
-    temp+os.replace at 0600 like the key store — write_text-then-chmod
-    left a world-readable create window (round-2), which is the exact
-    pattern A-05 retired for api_keys.json."""
-    path = _settings_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
-                 stat.S_IRUSR | stat.S_IWUSR)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=2)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        raise
-    mode = stat.S_IMODE(path.stat().st_mode)
-    if mode & 0o077:
-        try:
-            os.chmod(path, 0o600)
-            mode = stat.S_IMODE(path.stat().st_mode)
-        except OSError:
-            pass
-    if mode & 0o077:
-        logging.getLogger(__name__).warning(
-            "settings.json is group/world-readable (mode %s) on a "
-            "filesystem that ignores file modes — a stored Moonraker "
-            "token in it may be readable by other local users.",
-            oct(mode))
+    owner-only mode api_keys.json promises (PR #48 B-08). Written through
+    the shared secure_state writer — temp file created 0600 + os.replace,
+    mode verified — the pattern A-05 retired for api_keys.json.
+    """
+    write_private_json(
+        _settings_file(), data,
+        logger=logging.getLogger(__name__), label="settings.json")
 
 
 # ── Flash profile persistence ─────────────────────────────────
