@@ -2718,8 +2718,14 @@ def _strip_tool_markup(content: str) -> str:
     """THE ordered cleanup chain for tool-call markup in visible text.
 
     One helper for every place that strips tool syntax from assistant content
-    (final visible reply, narration, follow-up assistant messages, intent
-    checks) so the chains cannot drift. Order matters:
+    (final visible reply, narration, follow-up assistant messages, assistant
+    history fed back to the model, intent checks) so the chains cannot drift.
+    EVERY call site runs the FULL chain — the union of the six historical
+    per-site chains — so each site can strip strictly more than it did before
+    (declared in the phase-2 review follow-up: narration/follow-up gained
+    fence+residue, the intent guard gained template+fence+residue, the
+    empty-reprompt path gained template+residue, the final reply gained
+    template+residue). Order matters:
 
     1. template-pythonic regions first — they consume the multi-line bodies
        the line-bounded regexes below would only eat the head of;
@@ -5289,12 +5295,17 @@ def _mirror_user_config_files() -> dict[str, dict]:
     from services.native_services import iter_user_config_files
 
     files: dict[str, str] = {}
+    # rel paths OWNED by a higher-precedence root — recorded even when the
+    # file is skipped by the size budget or an OSError, so a lower root can
+    # never supply a name the read resolver serves from local.
+    seen: set[str] = set()
     total = 0
     for cfg_file, rel, _label in iter_user_config_files(
         scan_dir=LOCAL_CONFIGS_DIR, system_path=_system_config_path(),
     ):
-        if rel in files:
+        if rel in seen:
             continue
+        seen.add(rel)
         try:
             size = cfg_file.stat().st_size
             if size > _MIRROR_MAX_FILE_BYTES or total + size > _MIRROR_MAX_TOTAL_BYTES:
@@ -5891,7 +5902,7 @@ async def chat_proxy(req: ChatRequest, request: Request):
                             edit_nudges, tool_turns, len(current_content),
                         )
                         if current_content.strip():
-                            clean_prior = MCP_TOOL_BLOCK_RE.sub("", current_content).strip()
+                            clean_prior = _strip_tool_markup(current_content)
                             if clean_prior:
                                 current_messages.append(
                                     {"role": "assistant", "content": clean_prior})
@@ -5957,8 +5968,7 @@ async def chat_proxy(req: ChatRequest, request: Request):
                                 tool_turns,
                                 current_content[:120].replace("\n", " "),
                             )
-                            clean_prior = MCP_TOOL_BLOCK_RE.sub(
-                                "", current_content).strip()
+                            clean_prior = _strip_tool_markup(current_content)
                             if clean_prior:
                                 current_messages.append(
                                     {"role": "assistant", "content": clean_prior})
@@ -6016,7 +6026,7 @@ async def chat_proxy(req: ChatRequest, request: Request):
                             current_content[:120].replace("\n", " "),
                         )
                         if current_content.strip():
-                            clean_prior = MCP_TOOL_BLOCK_RE.sub("", current_content).strip()
+                            clean_prior = _strip_tool_markup(current_content)
                             if clean_prior:
                                 current_messages.append(
                                     {"role": "assistant", "content": clean_prior})

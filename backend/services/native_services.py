@@ -296,6 +296,10 @@ def iter_user_config_files(
                 continue
             candidates = sorted(root.rglob("*.cfg"))
         except OSError:
+            logging.getLogger(__name__).warning(
+                "iter_user_config_files: skipping unreadable root %s",
+                root, exc_info=True,
+            )
             continue
         for cfg_file in candidates:
             if is_backup_config_file(cfg_file.name):

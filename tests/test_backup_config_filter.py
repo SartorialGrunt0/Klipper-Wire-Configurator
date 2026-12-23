@@ -160,6 +160,29 @@ def test_iter_user_config_files_skips_missing_and_none_roots(tmp_path):
     assert list(iter_user_config_files(scan_dir=None, system_path=None)) == []
 
 
+def test_iter_user_config_files_logs_and_skips_unreadable_root(tmp_path, monkeypatch, caplog):
+    """A root whose walk raises OSError is skipped WITH a warning — the
+    old mirror logged 'scan dir unreadable', and the iterator must keep
+    that diagnostic alive."""
+    system = tmp_path / "system_config"
+    system.mkdir()
+    (system / "a.cfg").write_text("A")
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    real_rglob = Path.rglob
+
+    def rglob(self, pattern):
+        if self == bad:
+            raise PermissionError("denied")
+        return real_rglob(self, pattern)
+
+    monkeypatch.setattr(Path, "rglob", rglob)
+    with caplog.at_level("WARNING"):
+        files = list(iter_user_config_files(scan_dir=bad, system_path=system))
+    assert files == [(system / "a.cfg", "a.cfg", "pi-native")]
+    assert any("skipping unreadable root" in rec.message for rec in caplog.records)
+
+
 def test_listing_search_and_resolution_agree_on_duplicate_name(tmp_path, monkeypatch):
     """Law: for a filename present in BOTH roots, the read resolver, the
     listing, and the search must all serve the SAME file (the imported local

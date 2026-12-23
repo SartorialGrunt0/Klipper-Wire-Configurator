@@ -3581,6 +3581,22 @@ def test_t48c_mirror_size_cap_skips_oversize_file(tmp_path, monkeypatch):
     assert ai_routes._mirror_user_config_files() == {"ok.cfg": {"content": "small"}}
 
 
+def test_t48c_mirror_budget_skipped_local_claims_name_from_lower_root(tmp_path, monkeypatch):
+    """A local file skipped by the size budget still OWNS its rel path:
+    the system copy with the same name must not be armed, because the read
+    resolver serves the local file (local-first)."""
+    sys_dir = tmp_path / "system"
+    loc_dir = tmp_path / "local"
+    sys_dir.mkdir()
+    loc_dir.mkdir()
+    (loc_dir / "shared.cfg").write_text("LOCAL-OVER-BUDGET")
+    (sys_dir / "shared.cfg").write_text("SYSTEM")
+    monkeypatch.setattr(ai_routes, "_MIRROR_MAX_FILE_BYTES", 10)
+    monkeypatch.setattr(mcp_server, "_system_config_path", lambda: sys_dir)
+    monkeypatch.setattr(mcp_server, "LOCAL_CONFIGS_DIR", loc_dir)
+    assert ai_routes._mirror_user_config_files() == {}
+
+
 def test_t48c_mirror_unreadable_cfg_file_skipped_sibling_survives(tmp_path, monkeypatch):
     scan = tmp_path / "scan"
     scan.mkdir()
