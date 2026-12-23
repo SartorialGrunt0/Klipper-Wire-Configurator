@@ -179,7 +179,9 @@ export default function Toolbar({
   const showFlashButton = !hiddenItems.flash;
 
   // Firmware-version status on the toolbar's Flash button, in the Save
-  // button's vocabulary (grey = nothing checked, green = synced, yellow =
+  // button's vocabulary (grey = nothing to report OR everything up to
+  // date — up-to-date deliberately paints neutral, not the actionable
+  // dirty-green; yellow =
   // warning, red = a board is not on the host's Klipper). One boot probe:
   // a passive device scan (canbus_query/lsusb — no flashtool, so the
   // CLEAR_NODE_ID law stays satisfied) feeds detected candidates to the

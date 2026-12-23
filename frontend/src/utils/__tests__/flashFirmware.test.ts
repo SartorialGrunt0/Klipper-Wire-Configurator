@@ -40,9 +40,12 @@ const row = (over: Partial<FirmwareBoardRow> = {}): FirmwareBoardRow => ({
 
 describe('getFirmwareStatusButtonClass — the Save button vocabulary, on the toolbar', () => {
   it('maps severities to the EXACT classes the Save button uses', () => {
-    // One vocabulary, two buttons — the strings are the save button's, verbatim.
+    // Shared vocabulary for warning/error — the strings are the save
+    // button's, verbatim. GREEN is the deliberate asymmetry (Cliff 2026-12):
+    // "everything up to date" must NOT paint the actionable dirty-green the
+    // Save button uses for "there are changes", so it renders neutral.
     expect(getFirmwareStatusButtonClass('green')).toBe(
-      'bg-[var(--color-success-strong)] text-white hover:bg-[var(--color-success-hover)]',
+      'bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)]',
     );
     expect(getFirmwareStatusButtonClass('yellow')).toBe(
       'bg-[var(--color-warning)] text-[var(--color-on-warning)] hover:opacity-90',
@@ -65,7 +68,9 @@ describe('getFirmwareStatusButtonClass — the Save button vocabulary, on the to
     };
     expect(getFirmwareStatusButtonClass(null)).toBe(getSaveButtonClass(false, {}));
     expect(getFirmwareStatusButtonClass('neutral')).toBe(getSaveButtonClass(false, {}));
-    expect(getFirmwareStatusButtonClass('green')).toBe(getSaveButtonClass(true, {}));
+    // green = up-to-date = nothing-to-do grey, NOT Save's dirty-green (see above).
+    expect(getFirmwareStatusButtonClass('green')).toBe(getSaveButtonClass(false, {}));
+    expect(getFirmwareStatusButtonClass('green')).not.toBe(getSaveButtonClass(true, {}));
     expect(getFirmwareStatusButtonClass('yellow')).toBe(getSaveButtonClass(true, { a: warn }));
     expect(getFirmwareStatusButtonClass('red')).toBe(getSaveButtonClass(true, { a: err }));
   });

@@ -2079,7 +2079,12 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     });
     const thisHwNode = matchingHwNodes.find(
       (n) => Boolean((n.data as Record<string, unknown>).isPrimary),
-    ) ?? matchingHwNodes[0];
+    )
+    // SBC-never-wins law: graphBuilder flags isPrimary only for an UNNAMED
+    // [mcu], so a named primary in printer.cfg has no flag — fall to the
+    // first NON-SBC candidate, never to array position 0 (the SBC).
+    ?? matchingHwNodes.find((n) => (n.data as Record<string, unknown>).hardwareType !== 'sbc')
+    ?? matchingHwNodes[0];
 
     if (thisHwNode) {
       const includes = cf.includes || [];
@@ -2148,9 +2153,23 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       const sbcNode = get().nodes.find(
         (n) => n.type === 'hardware' && (n.data as Record<string, unknown>).hardwareType === 'sbc',
       );
-      const printerHwNode = get().nodes.find(
-        (n) => n.type === 'hardware' && (n.data as Record<string, unknown>).configFile === 'printer.cfg',
-      );
+      // SBC-shadowing fix: printer.cfg hosts BOTH the primary mainboard
+      // [mcu] and the SBC host_mcu, and graphBuilder inserts the SBC
+      // FIRST — the old find(configFile === 'printer.cfg') identity
+      // lookup lost that tie to the SBC, so the include-edge check below
+      // (edges step 4 correctly attaches to the PRIMARY node) could
+      // never match, and genuinely included off-file boards were
+      // mis-flagged isNotIncluded=true for the whole editing session.
+      // Same filter-then-prefer-isPrimary idiom as step 4 above.
+      const printerCfgHwNodes = get().nodes.filter((n) => {
+        if (n.type !== 'hardware') return false;
+        const nodeFile = (n.data as Record<string, unknown>).configFile as string || '';
+        return nodeFile.replace(/^.*[\\/]/, '') === 'printer.cfg';
+      });
+      const printerHwNode =
+        printerCfgHwNodes.find((n) => Boolean((n.data as Record<string, unknown>).isPrimary))
+        ?? printerCfgHwNodes.find((n) => (n.data as Record<string, unknown>).hardwareType !== 'sbc')
+        ?? printerCfgHwNodes[0];
       if (sbcNode) {
         const allCommEdges = get().edges.filter(
           (e) => (e.data as Record<string, unknown>)?.edgeType === 'communication',
@@ -2159,7 +2178,10 @@ export const useGraphStore = create<GraphState>((set, get) => ({
           const nonSbcId = commEdge.source === sbcNode.id ? commEdge.target : commEdge.source;
           const hwNode = get().nodes.find((n) => n.id === nonSbcId);
           if (!hwNode) continue;
-          const hwConfigFile = (hwNode.data as Record<string, unknown>).configFile as string || '';
+          // Basename-normalized (graphSync.ts: webkitdirectory imports carry
+          // path prefixes in configFile) — the raw compare here was the same
+          // shadowing pattern step 5 just had, one line deeper.
+          const hwConfigFile = ((hwNode.data as Record<string, unknown>).configFile as string || '').replace(/^.*[\\/]/, '');
           let isNotIncluded = true;
           if (hwConfigFile === 'printer.cfg' || hwNode.id === sbcNode.id) {
             isNotIncluded = false;
