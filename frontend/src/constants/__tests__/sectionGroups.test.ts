@@ -100,6 +100,12 @@ describe('sectionGroups drift law (import, do not restate)', () => {
     expect(SUB_COMPONENT_TYPES.has('display_status')).toBe(false);
   });
 
+  it('AddMenu classifies sections by the shared FEATURE_TYPES table', () => {
+    const addMenu = src('../../components/AddMenu.tsx');
+    expect(addMenu).toMatch(/FEATURE_TYPES as FEATURE_TYPE_SET/);
+    expect(addMenu).toMatch(/FEATURE_TYPE_SET\.has\(sec\.section_type\)/);
+  });
+
   it('graphBuilder and graphStore delegate classification to the shared module', () => {
     for (const rel of ['../../utils/graphBuilder.ts', '../../stores/graphStore.ts']) {
       const text = src(rel);

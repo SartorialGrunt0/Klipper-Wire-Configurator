@@ -24,13 +24,13 @@ describe('comm labels single source (D-05)', () => {
   it('SettingsPanel imports the comm maps from graphColors, not local restatements', () => {
     const text = settingsPanel();
     expect(text).toMatch(
-      /import\s*\{[\s\S]*?\bCOMM_LABELS\b[\s\S]*?\}\s*from\s*'\.\.\/constants\/graphColors'/,
+      /import\s*\{[^}]*\bCOMM_LABELS\b[^}]*\}\s*from\s*'\.\.\/constants\/graphColors'/,
     );
     expect(text).toMatch(
-      /import\s*\{[\s\S]*?\bCOMM_DESCRIPTIONS\b[\s\S]*?\}\s*from\s*'\.\.\/constants\/graphColors'/,
+      /import\s*\{[^}]*\bCOMM_DESCRIPTIONS\b[^}]*\}\s*from\s*'\.\.\/constants\/graphColors'/,
     );
     expect(text).toMatch(
-      /import\s*\{[\s\S]*?\bCOMM_COLORS\b[\s\S]*?\}\s*from\s*'\.\.\/constants\/graphColors'/,
+      /import\s*\{[^}]*\bCOMM_COLORS\b[^}]*\}\s*from\s*'\.\.\/constants\/graphColors'/,
     );
     expect(text).not.toContain("canbus: 'CAN Bus'");
     expect(text).not.toContain('Receiver-Transmitter');
