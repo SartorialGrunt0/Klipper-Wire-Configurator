@@ -906,16 +906,6 @@ def _is_local_provider(provider: str, api_url: str = "") -> bool:
     return not api_url.strip().lower().startswith("https://")
 
 
-def _get_openai_compatible_default_url(provider: str) -> str:
-    """Get the default API URL for an OpenAI-compatible provider."""
-    defaults = {
-        "chatgpt": "https://api.openai.com/v1/chat/completions",
-        "google": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-        "openai-compatible": "http://localhost:11434/api/chat",
-    }
-    return defaults.get(provider, "")
-
-
 CONTEXT_REFERENCE_FINDING_CAP = 20
 
 
