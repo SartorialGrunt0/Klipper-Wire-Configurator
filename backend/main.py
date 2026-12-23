@@ -157,7 +157,6 @@ def _interface_addresses() -> set:
     # interface, correct on 32- and 64-bit (the SIOCGIFADDR ioctl recipe
     # silently drops secondary interfaces; dogfooded 2026-11-23).
     try:
-        import array
         import ctypes
         import ctypes.util
 

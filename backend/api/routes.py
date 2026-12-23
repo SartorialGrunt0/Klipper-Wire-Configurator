@@ -31,8 +31,6 @@ from parser.config_schema import (
     ParamType,
     get_all_section_types,
     get_section_def,
-    get_sections_by_category,
-    get_sections_by_group,
 )
 from parser.config_writer import write_config, smart_export
 from parser.validator import validate_config, validate_project_configs

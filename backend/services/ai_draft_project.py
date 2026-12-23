@@ -26,7 +26,6 @@ import difflib
 import logging
 from functools import lru_cache
 import re
-from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 

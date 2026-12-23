@@ -2573,13 +2573,3 @@ def get_section_def(section_type: str) -> Optional[SectionDef]:
 def get_all_section_types() -> list[str]:
     """Get all registered section types."""
     return sorted(SECTION_DEFS.keys())
-
-
-def get_sections_by_category(category: str) -> list[SectionDef]:
-    """Get all section definitions for a category."""
-    return [sd for sd in SECTION_DEFS.values() if sd.category == category]
-
-
-def get_sections_by_group(group: str) -> list[SectionDef]:
-    """Get all section definitions for a component group."""
-    return [sd for sd in SECTION_DEFS.values() if sd.component_group == group]
