@@ -371,18 +371,3 @@ def write_section(section: ConfigSection, original_section: ConfigSection | None
     for comment in section.trailing_comments:
         lines.append(comment)
     return "\n".join(lines)
-
-
-def sections_to_config(
-    filename: str,
-    sections: list[ConfigSection],
-    includes: list[str] | None = None,
-    header_comments: list[str] | None = None,
-) -> ConfigFile:
-    """Create a ConfigFile from sections for export."""
-    return ConfigFile(
-        filename=filename,
-        sections=sections,
-        includes=includes or [],
-        header_comments=header_comments or [],
-    )

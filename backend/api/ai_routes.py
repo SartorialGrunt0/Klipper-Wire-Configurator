@@ -2680,13 +2680,6 @@ def _template_call_regions(
     return regions
 
 
-def _extract_template_pythonic_calls(text: str) -> list[dict]:
-    return [
-        {"name": name, "arguments": args}
-        for _start, _stop, name, args in _template_call_regions(text)
-    ]
-
-
 def _strip_template_pythonic_calls(text: str) -> str:
     """Remove template call regions from visible text.
 
@@ -4846,13 +4839,6 @@ def _extract_usage_info(data: dict) -> dict | None:
         "cachedTokens": cached_tokens,
         "finishReason": choice.get("finish_reason") or "",
     }
-
-
-def _build_api_base_url(api_url: str) -> str:
-    parsed = urlparse(api_url)
-    if not parsed.scheme or not parsed.netloc:
-        return api_url.rstrip("/")
-    return urlunparse((parsed.scheme, parsed.netloc, "", "", "", "")).rstrip("/")
 
 
 def _models_url_from_chat_url(api_url: str) -> str:
