@@ -223,22 +223,29 @@ export function useFlashJob() {
   const reattachRef = useRef(reattach);
   reattachRef.current = reattach;
 
-  const startBuild = useCallback(async (target: FlashTargetKey, params: FlashJobParams): Promise<JobStartOutcome> => {
+  /** Shared job-start transaction for build and flash: the API call, the pre-job failure
+   *  panel update, the 409-reattach path, and the catch-all error message. */
+  const startJob = useCallback(async (
+    target: FlashTargetKey,
+    kind: 'build' | 'flash',
+    start: () => Promise<api.NativeFlashJobStartResult>,
+    failureFallback: string,
+  ): Promise<JobStartOutcome> => {
     const store = useWizardStore.getState();
     try {
-      const started = await api.startNativeFlashBuild(target, params.checkoutPath.trim() || undefined);
+      const started = await start();
       if (!('job_id' in started)) {
         store.updatePanel(target, (current) => ({
           ...current,
           status: 'idle',
           commandResult: started,
-          message: started.error || `${started.display_name} build failed.`,
+          message: started.error || `${started.display_name} ${kind} failed.`,
           messageTone: 'error',
         }));
         return { started: false, failure: started };
       }
-      adopt({ job_id: started.job_id, kind: 'build' }, target, 'started');
-      return { started: true, jobId: started.job_id, kind: 'build' };
+      adopt({ job_id: started.job_id, kind }, target, 'started');
+      return { started: true, jobId: started.job_id, kind };
     } catch (error) {
       if (error instanceof api.ApiError && error.status === 409) {
         // Something is already running for this target — reattach, don't
@@ -248,45 +255,34 @@ export function useFlashJob() {
           return after ? { started: true, jobId: after.jobId, kind: after.kind } : { started: false, error: 'A flash job is already running.' };
         }
       }
-      const message = errorMessage(error, 'Failed to build the selected target.');
+      const message = errorMessage(error, failureFallback);
       store.updatePanel(target, (current) => ({ ...current, status: 'idle', message, messageTone: 'error' }));
       return { started: false, error: message };
     }
   }, [adopt, reattach]);
 
+  const startBuild = useCallback(async (target: FlashTargetKey, params: FlashJobParams): Promise<JobStartOutcome> => {
+    return startJob(
+      target,
+      'build',
+      () => api.startNativeFlashBuild(target, params.checkoutPath.trim() || undefined),
+      'Failed to build the selected target.',
+    );
+  }, [startJob]);
+
   const startFlash = useCallback(async (target: FlashTargetKey, params: FlashJobParams): Promise<JobStartOutcome> => {
-    const store = useWizardStore.getState();
-    try {
-      const started = await api.startNativeFlashFlash(
+    return startJob(
+      target,
+      'flash',
+      () => api.startNativeFlashFlash(
         target,
         params.checkoutPath.trim() || undefined,
         params.flashDevice.trim() || undefined,
         params.flashMethod || undefined,
-      );
-      if (!('job_id' in started)) {
-        store.updatePanel(target, (current) => ({
-          ...current,
-          status: 'idle',
-          commandResult: started,
-          message: started.error || `${started.display_name} flash failed.`,
-          messageTone: 'error',
-        }));
-        return { started: false, failure: started };
-      }
-      adopt({ job_id: started.job_id, kind: 'flash' }, target, 'started');
-      return { started: true, jobId: started.job_id, kind: 'flash' };
-    } catch (error) {
-      if (error instanceof api.ApiError && error.status === 409) {
-        if (await reattach(target)) {
-          const after = useWizardStore.getState().job;
-          return after ? { started: true, jobId: after.jobId, kind: after.kind } : { started: false, error: 'A flash job is already running.' };
-        }
-      }
-      const message = errorMessage(error, 'Failed to flash the selected target.');
-      store.updatePanel(target, (current) => ({ ...current, status: 'idle', message, messageTone: 'error' }));
-      return { started: false, error: message };
-    }
-  }, [adopt, reattach]);
+      ),
+      'Failed to flash the selected target.',
+    );
+  }, [startJob]);
 
   const cancel = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
     const store = useWizardStore.getState();
