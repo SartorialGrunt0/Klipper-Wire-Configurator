@@ -11,8 +11,7 @@ import {
 import type { AppNode, AppEdge, GroupNodeData } from '../types/graph';
 import type { HardwareType, CommunicationType, ConfigFile, ConfigSection } from '../types/config';
 import { useConfigStore } from './configStore';
-import { updateSectionPins, updateAllSectionPins } from '../utils/pinUtils';
-import { buildUniqueSectionDraft } from '../utils/sectionNaming';
+import { updateSectionPins } from '../utils/pinUtils';
 import {
   CONTAINER_WIDTH,
   CONTAINER_HEADER_HEIGHT,
@@ -28,9 +27,17 @@ import {
   ACTIVE_CHILD_Z_INDEX,
 } from '../constants/graphLayout';
 import { getHardwareHexColor } from '../constants/graphColors';
-import { getComponentGroup, isDynamicSubComponentType } from '../constants/sectionGroups';
+import { getComponentGroup } from '../constants/sectionGroups';
 import { cloneSnapshot } from '../utils/cloneSnapshot';
 import { arrangeGraphLayout } from '../utils/graphAutoArrange';
+import {
+  buildClonedNode,
+  buildHardwareChildClone,
+  cloneGroupChildrenData,
+  cloneSectionNodeData,
+  planHardwareClone,
+  type CloneConfigDeps,
+} from '../utils/graphClone';
 import { syncGraphWithConfigFile } from '../utils/graphConfigSync';
 import { nextEdgeId, nextNodeId } from '../utils/graphIdFactory';
 import { computeHardwareSize, getNodeSlotHeight } from '../utils/graphLayoutMath';
@@ -505,233 +512,63 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     if (!node) return;
     const newId = nextNodeId();
 
-    // For sub-components, features, and groups: duplicate config sections too
     const configStore = useConfigStore.getState();
     const d = node.data as Record<string, unknown>;
-    let cloneData = { ...node.data };
+    const cloneData: Record<string, unknown> = { ...node.data };
 
-    // Helper: build set of all existing section headers across all config files
-    const buildAllHeaders = () => {
-      const allHeaders = new Set<string>();
-      for (const cfx of Object.values(configStore.configFiles)) {
-        for (const s of cfx.sections) allHeaders.add(s.full_header);
-      }
-      return allHeaders;
-    };
-
-    // Helper: generate a unique section name by incrementing a counter suffix
-    const incrementSectionName = (originalSection: { section_type: string; section_name: string; full_header: string }, allHeaders: Set<string>) => {
-      if (isDynamicSubComponentType(originalSection.section_type)) {
-        const allSections = Object.values(configStore.configFiles).flatMap((configFile) => configFile.sections);
-        const draft = buildUniqueSectionDraft(
-          originalSection.section_type,
-          originalSection.full_header,
-          undefined,
-          allSections,
-        );
-        allHeaders.add(draft.fullHeader);
-        return {
-          newSectionType: draft.sectionType,
-          newName: draft.sectionName,
-          newHeader: draft.fullHeader,
-        };
-      }
-
-      const baseName = originalSection.section_name || originalSection.section_type;
-      let counter = 2;
-      let newName = `${baseName}_${counter}`;
-      let newHeader = `${originalSection.section_type} ${newName}`;
-      while (allHeaders.has(newHeader)) {
-        counter++;
-        newName = `${baseName}_${counter}`;
-        newHeader = `${originalSection.section_type} ${newName}`;
-      }
-      // Add to set so subsequent calls within same batch don't collide
-      allHeaders.add(newHeader);
-      return { newSectionType: originalSection.section_type, newName, newHeader };
+    // Config seam for the pure clone helpers (utils/graphClone.ts): the
+    // snapshot + bound actions captured once, exactly as the pre-split
+    // action did — uniqueness scans see the snapshot, reads/writes run live.
+    const cloneDeps: CloneConfigDeps = {
+      configFiles: configStore.configFiles,
+      schemas: configStore.schemas,
+      getSection: configStore.getSection,
+      addSection: configStore.addSection,
     };
 
     if (node.type === 'hardware') {
-      // Duplicate hardware node: create a new config file, copy all sections with incremented names
-      const srcConfigFile = d.configFile as string | undefined;
-      const srcLabel = (d.label as string) || '';
-      const srcMcuName = (d.mcuName as string) || '';
       const hwType = (d.hardwareType as string) || 'other';
+      const plan = planHardwareClone(d, cloneDeps);
+      if (plan) {
+        // Create the new config file FIRST so every later read (including
+        // detectNodeCommType) sees the clone's sections.
+        configStore.updateConfigFile(plan.newFilename, plan.newFile);
+        Object.assign(cloneData, plan.cloneDataUpdates);
 
-      if (srcConfigFile) {
-        // Generate a unique MCU name
-        const allMcuNames = new Set<string>();
-        for (const cfx of Object.values(configStore.configFiles)) {
-          for (const s of cfx.sections) {
-            if (s.section_type === 'mcu') allMcuNames.add(s.section_name);
-          }
-        }
-        const baseMcuName = srcMcuName || srcLabel.toLowerCase().replace(/\s+/g, '_') || 'mcu';
-        let mcuCounter = 2;
-        let newMcuName = `${baseMcuName}_${mcuCounter}`;
-        while (allMcuNames.has(newMcuName)) {
-          mcuCounter++;
-          newMcuName = `${baseMcuName}_${mcuCounter}`;
-        }
+        // Clone the hardware node first
+        set((s) => ({ nodes: sortNodesParentsFirst([...s.nodes, buildClonedNode(node, newId, cloneData)]) }));
 
-        // Generate a unique config filename
-        const existingFiles = new Set(Object.keys(configStore.configFiles));
-        const baseFilename = newMcuName.toLowerCase().replace(/\s+/g, '_');
-        let newConfigFile = `${baseFilename}.cfg`;
-        let fileCounter = 2;
-        while (existingFiles.has(newConfigFile)) {
-          newConfigFile = `${baseFilename}_${fileCounter}.cfg`;
-          fileCounter++;
+        // Copy child nodes (sub-components, features, groups) from the original hardware node
+        const childNodes = state.nodes.filter((n) => n.parentId === id);
+        for (const child of childNodes) {
+          const childId = nextNodeId();
+          set((s) => ({
+            nodes: sortNodesParentsFirst([...s.nodes, buildHardwareChildClone(child, childId, newId, plan.newFilename)]),
+          }));
         }
 
-        // Copy sections from source config, renaming MCU section. Drop
-        // [include] (a clone shouldn't re-include the source's children) and
-        // [printer] (unique to the primary board — duplicating it into a
-        // non-primary file is invalid).
-        const srcCf = configStore.configFiles[srcConfigFile];
-        if (srcCf) {
-          const newSections = srcCf.sections
-            .filter((s) => s.section_type !== 'include' && s.section_type !== 'printer')
-            .map((s) => {
-              if (s.section_type === 'mcu') {
-                return {
-                  ...s,
-                  section_name: newMcuName,
-                  full_header: `mcu ${newMcuName}`,
-                  params: s.params.map((p) => ({ ...p })),
-                };
-              }
-              return {
-                ...s,
-                params: s.params.map((p) => ({ ...p })),
-              };
-            });
-
-          // Rewrite pin prefixes (step_pin: mainboard:PA0 → mainboard_2:PA0)
-          // so the clone references the NEW mcu, not a stale pointer to the
-          // source board. Mirrors reparentNode's MCU-context change.
-          const finalSections = updateAllSectionPins(newSections, srcMcuName, newMcuName, configStore.schemas);
-
-          // Create the new config file
-          configStore.updateConfigFile(newConfigFile, {
-            filename: newConfigFile,
-            sections: finalSections,
-            includes: [],
-            header_comments: [...srcCf.header_comments],
-          });
-
-          // Update clone data
-          (cloneData as Record<string, unknown>).configFile = newConfigFile;
-          (cloneData as Record<string, unknown>).mcuName = newMcuName;
-          (cloneData as Record<string, unknown>).label = newMcuName;
-          (cloneData as Record<string, unknown>).isPrimary = false;
-
-          // Clone the hardware node first
-          const clone: AppNode = {
-            ...node,
-            id: newId,
-            position: { x: node.position.x + 40, y: node.position.y + 40 },
-            data: cloneData,
-            selected: false,
-          } as AppNode;
-          set((s) => ({ nodes: sortNodesParentsFirst([...s.nodes, clone]) }));
-
-          // Copy child nodes (sub-components, features, groups) from the original hardware node
-          const childNodes = state.nodes.filter((n) => n.parentId === id);
-          for (const child of childNodes) {
-            const childId = nextNodeId();
-            const childData = { ...child.data } as Record<string, unknown>;
-            childData.configFile = newConfigFile;
-            if (child.type === 'subComponent' || child.type === 'feature') {
-              childData.parentHardwareId = newId;
-            } else if (child.type === 'group') {
-              childData.parentHardwareId = newId;
-            }
-            const childClone: AppNode = {
-              ...child,
-              id: childId,
-              parentId: newId,
-              position: { ...child.position },
-              data: childData,
-              selected: false,
-            } as AppNode;
-            set((s) => ({ nodes: sortNodesParentsFirst([...s.nodes, childClone]) }));
-          }
-
-          // Add communication edge from SBC if one exists for the original
-          const sbcNode = state.nodes.find(
-            (n) => n.type === 'hardware' && (n.data as Record<string, unknown>).hardwareType === 'sbc',
-          );
-          if (sbcNode && hwType !== 'sbc') {
-            const commType = detectNodeCommType(cloneData as Record<string, unknown>);
-            get().addCommunicationEdge(sbcNode.id, newId, commType);
-          }
-
-          return;
+        // Add communication edge from SBC if one exists for the original
+        const sbcNode = state.nodes.find(
+          (n) => n.type === 'hardware' && (n.data as Record<string, unknown>).hardwareType === 'sbc',
+        );
+        if (sbcNode && hwType !== 'sbc') {
+          const commType = detectNodeCommType(cloneData);
+          get().addCommunicationEdge(sbcNode.id, newId, commType);
         }
+
+        return;
       }
     } else if (node.type === 'subComponent' || node.type === 'feature') {
-      const configFile = d.configFile as string | undefined;
-      const sectionHeader = d.sectionHeader as string | undefined;
-      const sectionLineNumber = d.sectionLineNumber as number | undefined;
-      if (configFile && sectionHeader) {
-        const originalSection = configStore.getSection(configFile, sectionHeader, sectionLineNumber);
-        if (originalSection) {
-          const allHeaders = buildAllHeaders();
-          const { newSectionType, newName, newHeader } = incrementSectionName(originalSection, allHeaders);
-          // Add the duplicated section to the config store
-          configStore.addSection(configFile, {
-            ...originalSection,
-            section_type: newSectionType,
-            section_name: newName,
-            full_header: newHeader,
-            line_number: 0,
-            params: originalSection.params.map((p) => ({ ...p })),
-          });
-          (cloneData as Record<string, unknown>).sectionType = newSectionType;
-          (cloneData as Record<string, unknown>).sectionHeader = newHeader;
-          (cloneData as Record<string, unknown>).sectionLineNumber = 0;
-          (cloneData as Record<string, unknown>).label = newName ? `${d.label || originalSection.section_type}: ${newName}` : newHeader;
-        }
-      }
+      // Duplicate the config section too; a null result (no file/header or
+      // unresolvable section) leaves cloneData untouched, as before.
+      const updates = cloneSectionNodeData(d, cloneDeps);
+      if (updates) Object.assign(cloneData, updates);
     } else if (node.type === 'group') {
-      const children = d.children as Array<{ sectionType: string; label: string; sectionHeader: string; sectionLineNumber?: number; configFile?: string }> | undefined;
-      if (children) {
-        const allHeaders = buildAllHeaders();
-        const newChildren = children.map((child) => {
-          const childFile = child.configFile || (d.configFile as string);
-          const originalSection = configStore.getSection(childFile, child.sectionHeader, child.sectionLineNumber);
-          if (originalSection) {
-            const { newSectionType, newName, newHeader } = incrementSectionName(originalSection, allHeaders);
-            configStore.addSection(childFile, {
-              ...originalSection,
-              section_type: newSectionType,
-              section_name: newName,
-              full_header: newHeader,
-              line_number: 0,
-              params: originalSection.params.map((p) => ({ ...p })),
-            });
-            return {
-              ...child,
-              sectionType: newSectionType,
-              sectionHeader: newHeader,
-              sectionLineNumber: 0,
-              label: newName ? `${child.sectionType}: ${newName}` : newHeader,
-            };
-          }
-          return child;
-        });
-        (cloneData as Record<string, unknown>).children = newChildren;
-      }
+      const updates = cloneGroupChildrenData(d, cloneDeps);
+      if (updates) Object.assign(cloneData, updates);
     }
 
-    const clone: AppNode = {
-      ...node,
-      id: newId,
-      position: { x: node.position.x + 40, y: node.position.y + 40 },
-      data: cloneData,
-      selected: false,
-    } as AppNode;
+    const clone: AppNode = buildClonedNode(node, newId, cloneData);
     set((s) => ({ nodes: sortNodesParentsFirst([...s.nodes, clone]) }));
   },
 
