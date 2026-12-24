@@ -14,11 +14,12 @@ from parser.validator import PinUse, ValidationError, ValidationResult
 from parser.config_schema import (
     ParamType,
     SECTION_DEFS,
+    SectionDef,
     get_section_def,
 )
 from parser.config_parser import ConfigFile, ConfigSection
 from dataclasses import dataclass
-from typing import Iterator
+from typing import Iterator, Optional
 
 # Base stepper sections each kinematics looks up BY EXACT NAME at startup.
 # Ground truth (Klipper source, verified 2026-08-25):
@@ -132,6 +133,26 @@ def _iter_live_sections(
             if section.is_commented_out or section.section_type == "include":
                 continue
             yield filename, section
+
+
+def iter_active_sections(
+    configs: dict[str, ConfigFile],
+    active_files: set[str] | None = None,
+) -> Iterator[tuple[str, ConfigSection, Optional["SectionDef"]]]:
+    """Yield (filename, section, sec_def) for live, non-suppressed sections.
+
+    The shared scaffold behind the cross-file duplicate passes in
+    ``validate_project_configs``: ``_iter_live_sections`` order/filtering
+    plus the per-section ``_is_suppressed_for_validation`` skip, so the
+    duplicate passes stay consistent by construction instead of by
+    copy-paste. Yields in exactly ``_iter_live_sections`` order; callers
+    keep their own grouping filters (singleton type vs exact header).
+    """
+    for filename, section in _iter_live_sections(configs, active_files):
+        sec_def = get_section_def(section.section_type)
+        if _is_suppressed_for_validation(section, sec_def.category if sec_def else None):
+            continue
+        yield filename, section, sec_def
 
 
 def _normalize_pin_values(value: str) -> list[str]:
