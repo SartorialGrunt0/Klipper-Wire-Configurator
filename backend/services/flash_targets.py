@@ -19,21 +19,15 @@ from typing import Any
 from services.flash_log import logger
 from services.native_services import (
     get_default_config_path,
-    klipper_port_holder_report,
-    klipper_port_stop_command,
-    klipper_service_can_control,
-    klipper_service_start_command,
-    klipper_service_state,
-    klipper_service_stop_command,
     load_settings,
     save_settings,
     list_uart_devices,
     list_usb_serial_devices,
     list_can_interfaces,
     query_canbus_uuids,
-    _query_moonraker_klippy_state,
-    _query_moonraker_print_status,
 )
+from services import klipper_rpc
+from services import moonraker_status
 from parser.config_parser import parse_config_file
 
 _SUPPORTED_TARGETS = {"klipper", "katapult"}
@@ -802,7 +796,7 @@ def _print_guard_value(print_status: dict[str, Any] | None = None) -> str:
     state COULD NOT BE READ (401/403/5xx/empty/unknown per PR #48 mapping,
     or Moonraker unreachable) — never presented as a fake "not printing".
     """
-    status = _query_moonraker_print_status(timeout=1.0) if print_status is None else print_status
+    status = moonraker_status._query_moonraker_print_status(timeout=1.0) if print_status is None else print_status
     if status.get("is_printing"):
         return "printing"
     state = status.get("print_state")
@@ -820,7 +814,7 @@ def _print_recheck_before_stop() -> tuple[str | None, str | None]:
     log_line set when the state is unreadable and the flash proceeds
     blind, so the job log records the skip.
     """
-    status = _query_moonraker_print_status(timeout=1.0)
+    status = moonraker_status._query_moonraker_print_status(timeout=1.0)
     if status.get("is_printing"):
         return ("A print started after the flash was confirmed — aborting before Klipper is stopped.", None)
     if _print_guard_value(status) == "unreadable":
@@ -1251,10 +1245,10 @@ def _can_broadcast_query_is_safe() -> bool:
     service probe (Moonraker-less benches); absent/unknown answers stay
     conservative — never gamble a CLEAR_NODE_ID broadcast on a bus that
     cannot be read."""
-    state = _query_moonraker_klippy_state(timeout=1.0)
+    state = moonraker_status._query_moonraker_klippy_state(timeout=1.0)
     if state is not None:
         return state == "disconnected"
-    return klipper_service_state() in {"inactive", "failed"}
+    return klipper_rpc.klipper_service_state() in {"inactive", "failed"}
 
 
 def _can_flash_device_candidates(script_path: Path | None, interface: str = "can0") -> list[dict[str, Any]]:
@@ -2433,7 +2427,7 @@ def plan_flash_flash_job(
     # classified 'unreadable' here, so unreachable Moonraker confirms too.
     # The 1.0 s timeout keeps a blackholed :7125 from delaying every flash
     # POST.
-    print_status = _query_moonraker_print_status(timeout=1.0)
+    print_status = moonraker_status._query_moonraker_print_status(timeout=1.0)
     print_guard = _print_guard_value(print_status)
     if print_guard == "printing":
         state_label = print_status.get("print_state") or "active"
@@ -2665,8 +2659,8 @@ def plan_flash_flash_job(
     # job die on `sudo: a password is required`.
     cleanup_commands: list[list[str]] = []
     if _flash_method_needs_klipper_stop(resolved_method, resolved_device):
-        klipper_stop = klipper_service_stop_command()
-        if klipper_stop is not None and not klipper_service_can_control():
+        klipper_stop = klipper_rpc.klipper_service_stop_command()
+        if klipper_stop is not None and not klipper_rpc.klipper_service_can_control():
             return immediate(_command_result(
                 normalized_target,
                 False,
@@ -2680,7 +2674,7 @@ def plan_flash_flash_job(
             ))
         if klipper_stop is not None:
             commands.insert(0, klipper_stop)
-            klipper_start = klipper_service_start_command()
+            klipper_start = klipper_rpc.klipper_service_start_command()
             if klipper_start is not None:
                 cleanup_commands.append(klipper_start)
         else:
@@ -2691,7 +2685,7 @@ def plan_flash_flash_job(
             # foreign holders are reported, never killed. KWC cannot restart
             # a process it did not start, so there is no cleanup start —
             # the plan warning says so out loud.
-            holder_report = klipper_port_holder_report(resolved_device)
+            holder_report = klipper_rpc.klipper_port_holder_report(resolved_device)
             if holder_report is not None and holder_report["other"]:
                 names = ", ".join(
                     f"PID {row['pid']} ({row['cmdline']})" for row in holder_report["other"]
@@ -2707,7 +2701,7 @@ def plan_flash_flash_job(
                     resolved_method,
                 ))
             if holder_report is not None and holder_report["klipper"]:
-                commands.insert(0, klipper_port_stop_command(resolved_device))
+                commands.insert(0, klipper_rpc.klipper_port_stop_command(resolved_device))
                 plan_warnings.append(
                     "Klipper runs as a user-level process and will be stopped for the flash; "
                     "KWC cannot restart it automatically — restart Klipper after the flash finishes."

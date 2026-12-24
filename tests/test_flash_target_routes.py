@@ -142,7 +142,7 @@ def test_flash_state_route_includes_print_guard(monkeypatch, tmp_path):
                         lambda target, checkout_path: (object(), _ShimKconf(), config))
     monkeypatch.setattr(flash_targets_module, '_serialize_kconfig_fields',
                         lambda kconfiglib, kconf, help_limit=0: [])
-    monkeypatch.setattr(flash_targets_module, '_query_moonraker_print_status',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status',
                         lambda *a, **k: {'is_printing': False, 'print_state': 'unknown',
                                          'print_filename': None})
 
@@ -891,7 +891,7 @@ def test_apply_config_symlink_escape_skip_and_reject(monkeypatch, tmp_path):
 
 
 def test_klipper_control_routes_success_and_error_mapping(monkeypatch):
-    monkeypatch.setattr(native_routes, 'firmware_restart_klipper', lambda: {
+    monkeypatch.setattr('services.klipper_rpc.firmware_restart_klipper', lambda: {
         'status': 'ok', 'method': 'gcode/firmware_restart', 'socket_path': '/tmp/klippy_uds',
     })
     ok = client.post('/api/native/klipper/firmware-restart')
@@ -899,13 +899,13 @@ def test_klipper_control_routes_success_and_error_mapping(monkeypatch):
     assert ok.json()['status'] == 'ok'
 
     monkeypatch.setattr(
-        native_routes, 'firmware_restart_klipper',
+        'services.klipper_rpc.firmware_restart_klipper',
         lambda: (_ for _ in ()).throw(FileNotFoundError('no socket')),
     )
     assert client.post('/api/native/klipper/firmware-restart').status_code == 503
 
     monkeypatch.setattr(
-        native_routes, 'firmware_restart_klipper',
+        'services.klipper_rpc.firmware_restart_klipper',
         lambda: (_ for _ in ()).throw(RuntimeError('api error')),
     )
     assert client.post('/api/native/klipper/firmware-restart').status_code == 500

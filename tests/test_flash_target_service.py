@@ -42,11 +42,11 @@ def _neutralize_live_can_probes(monkeypatch):
     the real config dir (pitfall 14 — the CAN scan leg now asks who owns the
     bus): klippy state -> unknown (conservative), service -> absent, safe
     probe -> empty, config-derived -> empty. Individual tests override."""
-    monkeypatch.setattr(flash_targets, '_query_moonraker_klippy_state', lambda timeout=1.0: None)
-    monkeypatch.setattr(flash_targets, 'klipper_service_state', lambda: '')
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_klippy_state', lambda timeout=1.0: None)
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_state', lambda: '')
     # The user-level port-holder scan must never read the real /proc in a
     # plan test — individual tests inject their own report.
-    monkeypatch.setattr(flash_targets, 'klipper_port_holder_report', lambda device: None)
+    monkeypatch.setattr('services.klipper_rpc.klipper_port_holder_report', lambda device: None)
     monkeypatch.setattr(flash_targets, 'query_canbus_uuids',
                         lambda interface='can0': {'uuids': [], 'applications': {},
                                                   'interface': interface, 'error': None})
@@ -198,7 +198,7 @@ def test_build_plan_prepends_make_clean(monkeypatch, tmp_path):
 
 def test_flash_plan_make_flash_prepends_make_clean(monkeypatch, tmp_path):
     checkout, _ = _stub_plan_target(monkeypatch, tmp_path)
-    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status',
                         lambda *a, **k: dict(_NOT_PRINTING_STATUS))
 
     planned = plan_flash_flash_job('klipper', str(checkout))
@@ -211,7 +211,7 @@ def test_flash_plan_make_flash_prepends_make_clean(monkeypatch, tmp_path):
 def test_flash_plan_dfu_util_prepends_make_clean(monkeypatch, tmp_path):
     checkout, _ = _stub_plan_target(monkeypatch, tmp_path,
                                     method=_FLASH_METHOD_DFU_UTIL, device='0483:df11')
-    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status',
                         lambda *a, **k: dict(_NOT_PRINTING_STATUS))
     monkeypatch.setattr(
         'services.flash_targets._resolve_dfu_util_flash_command',
@@ -512,7 +512,7 @@ def test_flash_target_uses_flashtool_for_can_uuid(monkeypatch, tmp_path):
         }
 
     monkeypatch.setattr('services.flash_targets._run_commands', fake_run)
-    monkeypatch.setattr('services.flash_targets.klipper_service_stop_command', lambda: None)
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_stop_command', lambda: None)
     # The CAN branch now prechecks the interface (host has no can0).
     monkeypatch.setattr(
         'services.flash_targets.list_can_interfaces',
@@ -598,7 +598,7 @@ def test_flash_target_auto_selects_method_from_serial_device(monkeypatch, tmp_pa
         }
 
     monkeypatch.setattr('services.flash_targets._run_commands', fake_run)
-    monkeypatch.setattr('services.flash_targets.klipper_service_stop_command', lambda: None)
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_stop_command', lambda: None)
 
     result = flash_flash_target('klipper', str(tmp_path), '/dev/serial/by-id/usb-test')
 
@@ -1073,9 +1073,9 @@ def test_plan_flash_flash_job_wraps_commands_with_klipper_service(monkeypatch, t
         'default_flash_method': _FLASH_METHOD_MAKE_FLASH,
         'default_flash_device': '',
     })
-    monkeypatch.setattr(flash_targets, 'klipper_service_stop_command', lambda: ['sudo', '-n', 'systemctl', 'stop', 'klipper'])
-    monkeypatch.setattr(flash_targets, 'klipper_service_start_command', lambda: ['sudo', '-n', 'systemctl', 'start', 'klipper'])
-    monkeypatch.setattr(flash_targets, 'klipper_service_can_control', lambda: True)
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_stop_command', lambda: ['sudo', '-n', 'systemctl', 'stop', 'klipper'])
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_start_command', lambda: ['sudo', '-n', 'systemctl', 'start', 'klipper'])
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_can_control', lambda: True)
 
     planned = plan_flash_flash_job('klipper', str(checkout))
 
@@ -1107,8 +1107,8 @@ def test_plan_flash_flash_job_skips_klipper_stop_for_dfu_util(monkeypatch, tmp_p
     monkeypatch.setattr(flash_targets, '_resolve_dfu_util_flash_command', lambda *args: (
         ['dfu-util', '-d', ',0483:df11', '-D', 'x.bin'], None, '',
     ))
-    monkeypatch.setattr(flash_targets, 'klipper_service_stop_command', lambda: ['sudo', '-n', 'systemctl', 'stop', 'klipper'])
-    monkeypatch.setattr(flash_targets, 'klipper_service_can_control', lambda: True)
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_stop_command', lambda: ['sudo', '-n', 'systemctl', 'stop', 'klipper'])
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_can_control', lambda: True)
 
     planned = plan_flash_flash_job('klipper', str(checkout))
 
@@ -1138,8 +1138,8 @@ def test_plan_flash_flash_job_skips_klipper_stop_for_usb_id_make_flash(monkeypat
         'default_flash_method': _FLASH_METHOD_MAKE_FLASH,
         'default_flash_device': '2e8a:0003',
     })
-    monkeypatch.setattr(flash_targets, 'klipper_service_stop_command', lambda: ['sudo', '-n', 'systemctl', 'stop', 'klipper'])
-    monkeypatch.setattr(flash_targets, 'klipper_service_can_control', lambda: True)
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_stop_command', lambda: ['sudo', '-n', 'systemctl', 'stop', 'klipper'])
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_can_control', lambda: True)
 
     planned = plan_flash_flash_job('klipper', str(checkout))
 
@@ -1169,8 +1169,8 @@ def test_plan_flash_flash_job_fails_fast_when_klipper_active_but_no_sudo(monkeyp
         'default_flash_method': _FLASH_METHOD_MAKE_FLASH,
         'default_flash_device': '/dev/serial/by-id/usb-Klipper_stm32f042x6-if00',
     })
-    monkeypatch.setattr(flash_targets, 'klipper_service_stop_command', lambda: ['sudo', '-n', 'systemctl', 'stop', 'klipper'])
-    monkeypatch.setattr(flash_targets, 'klipper_service_can_control', lambda: False)
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_stop_command', lambda: ['sudo', '-n', 'systemctl', 'stop', 'klipper'])
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_can_control', lambda: False)
 
     planned = plan_flash_flash_job('klipper', str(checkout))
 
@@ -1198,7 +1198,7 @@ def test_plan_flash_flash_job_skips_klipper_service_when_inactive(monkeypatch, t
         'default_flash_method': _FLASH_METHOD_MAKE_FLASH,
         'default_flash_device': '',
     })
-    monkeypatch.setattr(flash_targets, 'klipper_service_stop_command', lambda: None)
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_stop_command', lambda: None)
 
     planned = plan_flash_flash_job('klipper', str(checkout))
 
@@ -1255,12 +1255,12 @@ def test_flash_flash_target_runs_cleanup_after_main_commands(monkeypatch, tmp_pa
     )
     monkeypatch.setattr('services.flash_targets._run_commands', fake_run)
     monkeypatch.setattr(
-        'services.flash_targets.klipper_service_stop_command',
+        'services.klipper_rpc.klipper_service_stop_command',
         lambda: ['sudo', '-n', 'systemctl', 'stop', 'klipper'],
     )
-    monkeypatch.setattr('services.flash_targets.klipper_service_start_command',
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_start_command',
                         lambda: ['sudo', '-n', 'systemctl', 'start', 'klipper'])
-    monkeypatch.setattr('services.flash_targets.klipper_service_can_control', lambda: True)
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_can_control', lambda: True)
     monkeypatch.setattr('services.flash_targets.subprocess.run', fake_subprocess_run)
 
     result = flash_flash_target('klipper', str(checkout), '/dev/serial/by-id/usb-test', _FLASH_METHOD_MAKE_FLASH)
@@ -1290,7 +1290,7 @@ def _stub_moonraker_print_status(monkeypatch):
     EVERY plan call, so an unstubbed module would hit :7125 for real.
     """
     monkeypatch.setattr(
-        'services.flash_targets._query_moonraker_print_status',
+        'services.moonraker_status._query_moonraker_print_status',
         lambda *args, **kwargs: dict(_NOT_PRINTING_STATUS),
     )
 
@@ -1323,13 +1323,13 @@ def _stub_plan_target(monkeypatch, tmp_path, method=_FLASH_METHOD_MAKE_FLASH, de
     monkeypatch.setattr(flash_targets, 'resolve_flash_target_checkout',
                         lambda target, path=None, **kw: (checkout, None))
     monkeypatch.setattr(flash_targets, 'get_flash_target_state', fake_state)
-    monkeypatch.setattr(flash_targets, 'klipper_service_stop_command', lambda: None)
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_stop_command', lambda: None)
     return checkout, state_calls
 
 
 def test_plan_blocks_every_flash_while_printing(monkeypatch, tmp_path):
     checkout, state_calls = _stub_plan_target(monkeypatch, tmp_path)
-    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status',
                         lambda *a, **k: {'is_printing': True, 'print_state': 'printing',
                                          'print_filename': 'part.gcode'})
 
@@ -1345,7 +1345,7 @@ def test_plan_blocks_every_flash_while_printing(monkeypatch, tmp_path):
 
 def test_plan_blocks_every_flash_while_paused(monkeypatch, tmp_path):
     checkout, _ = _stub_plan_target(monkeypatch, tmp_path)
-    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status',
                         lambda *a, **k: {'is_printing': True, 'print_state': 'paused',
                                          'print_filename': 'part.gcode'})
 
@@ -1361,7 +1361,7 @@ def test_plan_blocks_printing_even_for_dfu_util(monkeypatch, tmp_path):
     printing is blocked too."""
     checkout, _ = _stub_plan_target(monkeypatch, tmp_path,
                                     method=_FLASH_METHOD_DFU_UTIL, device='0483:df11')
-    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status',
                         lambda *a, **k: {'is_printing': True, 'print_state': 'printing',
                                          'print_filename': None})
 
@@ -1373,7 +1373,7 @@ def test_plan_blocks_printing_even_for_dfu_util(monkeypatch, tmp_path):
 
 def test_plan_proceeds_when_print_state_is_unknown(monkeypatch, tmp_path):
     checkout, _ = _stub_plan_target(monkeypatch, tmp_path)
-    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status',
                         lambda *a, **k: {'is_printing': False, 'print_state': 'unknown',
                                          'print_filename': None})
 
@@ -1386,7 +1386,7 @@ def test_plan_proceeds_when_print_state_is_unknown(monkeypatch, tmp_path):
 
 def test_plan_proceeds_when_moonraker_unreachable(monkeypatch, tmp_path):
     checkout, _ = _stub_plan_target(monkeypatch, tmp_path)
-    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status',
                         lambda *a, **k: {'is_printing': False, 'print_state': None,
                                          'print_filename': None})
 
@@ -1399,7 +1399,7 @@ def test_plan_proceeds_when_moonraker_unreachable(monkeypatch, tmp_path):
 def test_plan_warns_and_proceeds_when_moonraker_requires_auth(monkeypatch, tmp_path):
     """F2: a 401 (moonraker_auth_required) must NOT be a silent no-op."""
     checkout, _ = _stub_plan_target(monkeypatch, tmp_path)
-    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status',
                         lambda *a, **k: {'is_printing': False, 'print_state': 'unknown',
                                          'print_filename': None, 'moonraker_auth_required': True})
 
@@ -1418,7 +1418,7 @@ def test_plan_print_query_uses_short_timeout(monkeypatch, tmp_path):
         seen.update(kwargs)
         return dict(_NOT_PRINTING_STATUS)
 
-    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status', fake_query)
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status', fake_query)
 
     plan_flash_flash_job('klipper', str(checkout))
 
@@ -1432,7 +1432,7 @@ def test_sync_flash_blocks_while_printing_without_running_commands(monkeypatch, 
     ran = []
     monkeypatch.setattr(flash_targets, '_run_commands',
                         lambda *a, **k: ran.append(a) or {'success': True, 'log': ''})
-    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status',
                         lambda *a, **k: {'is_printing': True, 'print_state': 'printing',
                                          'print_filename': None})
 
@@ -1461,7 +1461,7 @@ def test_print_guard_value_classifies_readability():
 
 
 def test_print_recheck_aborts_when_a_print_started_after_confirmation(monkeypatch):
-    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status',
                         lambda *a, **k: {'is_printing': True, 'print_state': 'printing',
                                          'print_filename': 'p.gcode'})
 
@@ -1472,7 +1472,7 @@ def test_print_recheck_aborts_when_a_print_started_after_confirmation(monkeypatc
 
 
 def test_print_recheck_logs_the_blind_proceed(monkeypatch):
-    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status',
                         lambda *a, **k: {'is_printing': False, 'print_state': 'unknown',
                                          'print_filename': None})
 
@@ -1483,7 +1483,7 @@ def test_print_recheck_logs_the_blind_proceed(monkeypatch):
 
 
 def test_print_recheck_is_silent_when_the_state_is_readable(monkeypatch):
-    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status',
                         lambda *a, **k: dict(_NOT_PRINTING_STATUS))
 
     assert flash_targets._print_recheck_before_stop() == (None, None)
@@ -1494,7 +1494,7 @@ def test_sync_run_commands_aborts_klipper_stop_when_a_print_started(monkeypatch,
     ran = []
     monkeypatch.setattr('services.flash_targets.subprocess.run',
                         lambda command, **kwargs: ran.append(command) or _FakeCompleted(returncode=0, stdout=''))
-    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status',
                         lambda *a, **k: {'is_printing': True, 'print_state': 'printing',
                                          'print_filename': 'p.gcode'})
 
@@ -1511,7 +1511,7 @@ def test_sync_run_commands_records_the_blind_stop(monkeypatch, tmp_path):
     ran = []
     monkeypatch.setattr('services.flash_targets.subprocess.run',
                         lambda command, **kwargs: ran.append(command) or _FakeCompleted(returncode=0, stdout='ok'))
-    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status',
                         lambda *a, **k: {'is_printing': False, 'print_state': 'unknown',
                                          'print_filename': None})
 
@@ -1549,12 +1549,12 @@ def test_state_surfaces_the_print_guard_value(monkeypatch, tmp_path):
 
     assert get_flash_target_state('klipper', str(tmp_path), include_print_guard=True)['print_guard'] == 'ok'
 
-    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status',
                         lambda *a, **k: {'is_printing': False, 'print_state': 'unknown',
                                          'print_filename': None})
     assert get_flash_target_state('klipper', str(tmp_path), include_print_guard=True)['print_guard'] == 'unreadable'
 
-    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status',
                         lambda *a, **k: {'is_printing': True, 'print_state': 'printing',
                                          'print_filename': 'p.gcode'})
     assert get_flash_target_state('klipper', str(tmp_path), include_print_guard=True)['print_guard'] == 'printing'
@@ -1562,7 +1562,7 @@ def test_state_surfaces_the_print_guard_value(monkeypatch, tmp_path):
     # r2-03 lock: opt-OUT means NO Moonraker round trip for preview/save/legacy.
     def explode(*args, **kwargs):
         raise AssertionError('state reads without include_print_guard must not query Moonraker')
-    monkeypatch.setattr(flash_targets, '_query_moonraker_print_status', explode)
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status', explode)
     assert 'print_guard' not in get_flash_target_state('klipper', str(tmp_path))
     assert 'print_guard' not in get_flash_target_state('klipper', str(tmp_path), print_status={})
 
@@ -1759,7 +1759,7 @@ def _flashtool_plan(monkeypatch, tmp_path, device, *, bridge_supported=True, can
             }],
         },
     )
-    monkeypatch.setattr('services.flash_targets.klipper_service_stop_command', lambda: None)
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_stop_command', lambda: None)
     if can_interfaces is None:
         can_interfaces = [{'name': 'can0', 'state': 'up', 'bitrate': 500000}]
     monkeypatch.setattr('services.flash_targets.list_can_interfaces', lambda: can_interfaces)
@@ -1907,10 +1907,10 @@ def test_can_precheck_fails_before_klipper_stop(monkeypatch, tmp_path):
     """A precheck failure must not touch klipper: no stop command planned."""
     stop_queries = []
     monkeypatch.setattr(
-        'services.flash_targets.klipper_service_stop_command',
+        'services.klipper_rpc.klipper_service_stop_command',
         lambda: stop_queries.append('asked') or ['sudo', '-n', 'systemctl', 'stop', 'klipper'],
     )
-    monkeypatch.setattr('services.flash_targets.klipper_service_can_control', lambda: True)
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_can_control', lambda: True)
 
     planned = _flashtool_plan(monkeypatch, tmp_path, 'aabbccddeeff', can_interfaces=[])
 
@@ -2028,7 +2028,7 @@ def test_plan_rejects_shell_metacharacters_in_flash_device(monkeypatch, tmp_path
                                 'default_device': '',
                             }],
                         })
-    monkeypatch.setattr('services.flash_targets.klipper_service_stop_command', lambda: None)
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_stop_command', lambda: None)
 
     for hostile in ('can0; touch /tmp/pwned', '$(id)', 'x`id`y', "a'b", 'a|b', 'a\nb'):
         planned = plan_flash_flash_job('klipper', str(tmp_path), hostile, _FLASH_METHOD_MAKE_FLASH)
@@ -2066,8 +2066,8 @@ def _stub_can_scan(monkeypatch, tmp_path, *, klippy_state=None, service_state=''
     monkeypatch.setattr('services.flash_targets.list_uart_devices', lambda: [])
     monkeypatch.setattr(flash_targets, '_katapult_flashtool_path',
                         lambda target, checkout_path: (tmp_path / 'flashtool.py') if script else None)
-    monkeypatch.setattr(flash_targets, '_query_moonraker_klippy_state', lambda timeout=1.0: klippy_state)
-    monkeypatch.setattr(flash_targets, 'klipper_service_state', lambda: service_state)
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_klippy_state', lambda timeout=1.0: klippy_state)
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_state', lambda: service_state)
     monkeypatch.setattr(flash_targets, 'query_canbus_uuids',
                         lambda interface='can0': {'uuids': list(probe_uuids),
                                                   'applications': dict(applications or {}),
@@ -2375,7 +2375,7 @@ def _klipper_report():
 
 
 def test_plan_serial_flashtool_stops_user_level_klipper(monkeypatch, tmp_path):
-    monkeypatch.setattr('services.flash_targets.klipper_port_holder_report',
+    monkeypatch.setattr('services.klipper_rpc.klipper_port_holder_report',
                         lambda device: _klipper_report())
 
     planned = _flashtool_plan(monkeypatch, tmp_path, '/dev/serial/by-id/usb-Klipper_x-if00')
@@ -2390,7 +2390,7 @@ def test_plan_serial_flashtool_stops_user_level_klipper(monkeypatch, tmp_path):
 
 
 def test_plan_refuses_to_stop_non_klipper_port_holder(monkeypatch, tmp_path):
-    monkeypatch.setattr('services.flash_targets.klipper_port_holder_report',
+    monkeypatch.setattr('services.klipper_rpc.klipper_port_holder_report',
                         lambda device: {'klipper': [], 'other': [
                             {'pid': 99, 'cmdline': '/usr/bin/picocom /dev/ttyACM0', 'is_klipper': False}]})
 
@@ -2417,12 +2417,12 @@ def test_plan_service_active_never_consults_port_holder_scan(monkeypatch, tmp_pa
     # run it once for the scaffolding, then override the service trio and
     # re-plan so the SERVICE branch is the one under test.
     _flashtool_plan(monkeypatch, tmp_path, '/dev/serial/by-id/usb-Klipper_x-if00')
-    monkeypatch.setattr('services.flash_targets.klipper_service_stop_command',
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_stop_command',
                         lambda: ['sudo', '-n', 'systemctl', 'stop', 'klipper'])
-    monkeypatch.setattr('services.flash_targets.klipper_service_start_command',
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_start_command',
                         lambda: ['sudo', '-n', 'systemctl', 'start', 'klipper'])
-    monkeypatch.setattr('services.flash_targets.klipper_service_can_control', lambda: True)
-    monkeypatch.setattr('services.flash_targets.klipper_port_holder_report', _never)
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_can_control', lambda: True)
+    monkeypatch.setattr('services.klipper_rpc.klipper_port_holder_report', _never)
 
     planned = plan_flash_flash_job('klipper', str(tmp_path), '/dev/serial/by-id/usb-Klipper_x-if00',
                                    _FLASH_METHOD_FLASHTOOL)
@@ -2435,14 +2435,14 @@ def test_plan_can_flashtool_without_service_skips_port_holder_scan(monkeypatch, 
     # CAN holders are raw CAN sockets, not fds — the /proc scan cannot see
     # them, so a CAN plan must not run the serial scan at all. Restore the
     # REAL report (autouse neutralized it) and trip if it reaches the scan.
-    from services import native_services
+    from services import klipper_rpc
 
     def _never(*args, **kwargs):
         raise AssertionError('CAN flash devices must not reach the /proc scan')
 
-    monkeypatch.setattr('services.flash_targets.klipper_port_holder_report',
-                        native_services.klipper_port_holder_report)
-    monkeypatch.setattr('services.native_services.stop_klipper_port_holder.scan_port_holders', _never)
+    monkeypatch.setattr('services.klipper_rpc.klipper_port_holder_report',
+                        klipper_rpc.klipper_port_holder_report)
+    monkeypatch.setattr('services.klipper_rpc.stop_klipper_port_holder.scan_port_holders', _never)
 
     planned = _flashtool_plan(monkeypatch, tmp_path, 'aabbccddeeff')
 
@@ -2817,7 +2817,7 @@ def test_plan_flash_flash_job_immediate_rejection_branches(monkeypatch, tmp_path
         flash_targets, 'resolve_flash_target_checkout', lambda *a, **k: (checkout, None),
     )
     monkeypatch.setattr(
-        flash_targets, '_query_moonraker_print_status',
+        'services.moonraker_status._query_moonraker_print_status',
         lambda timeout=2.0: {'is_printing': False, 'print_state': None, 'print_filename': None},
     )
     monkeypatch.setattr(flash_targets, '_print_guard_value', lambda status: 'clear')

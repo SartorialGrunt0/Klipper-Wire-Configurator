@@ -760,8 +760,8 @@ def _stub_klipper_running_probe(monkeypatch):
     cleanup tests neither add probe latency nor hit a live Moonraker —
     conftest carries NO network guard (pitfall 14). Probe-behaviour tests
     below override these bindings explicitly."""
-    monkeypatch.setattr(flash_jobs_module, 'klipper_service_state', lambda: 'inactive')
-    monkeypatch.setattr(flash_jobs_module, '_query_moonraker_klippy_state', lambda *a, **k: None)
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_state', lambda: 'inactive')
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_klippy_state', lambda *a, **k: None)
 
 
 def _step_states(status):
@@ -929,9 +929,9 @@ def test_cleanup_nonzero_exit_fails_only_the_starting_klipper_row(tmp_path):
 
 
 def test_klipper_running_probe_service_active_short_circuits_done(monkeypatch, tmp_path):
-    monkeypatch.setattr(flash_jobs_module, 'klipper_service_state', lambda: 'active')
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_state', lambda: 'active')
     calls = []
-    monkeypatch.setattr(flash_jobs_module, '_query_moonraker_klippy_state',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_klippy_state',
                         lambda *a, **k: calls.append(1) or None)
     runner = FlashJobRunner(log_dir=tmp_path / 'logs')
     cleanup = _py(['pass', 'systemctl', 'start', 'klipper'])
@@ -945,9 +945,9 @@ def test_klipper_running_probe_service_active_short_circuits_done(monkeypatch, t
 
 
 def test_klipper_running_probe_polls_until_ready(monkeypatch, tmp_path):
-    monkeypatch.setattr(flash_jobs_module, 'klipper_service_state', lambda: 'inactive')
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_state', lambda: 'inactive')
     states = ['startup', 'startup', 'ready']
-    monkeypatch.setattr(flash_jobs_module, '_query_moonraker_klippy_state',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_klippy_state',
                         lambda *a, **k: states.pop(0) if states else 'ready')
     monkeypatch.setattr(flash_jobs_module, '_KLIPPER_PROBE_INTERVAL_SECONDS', 0.01)
     runner = FlashJobRunner(log_dir=tmp_path / 'logs')
@@ -964,9 +964,9 @@ def test_klipper_running_probe_unknown_short_circuits_skipped(monkeypatch, tmp_p
     """No Moonraker -> UNKNOWN -> skipped IMMEDIATELY (never polls, never
     'failed'): the row is display-only and an unreachable probe is not a
     failure signal."""
-    monkeypatch.setattr(flash_jobs_module, 'klipper_service_state', lambda: '')
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_state', lambda: '')
     calls = []
-    monkeypatch.setattr(flash_jobs_module, '_query_moonraker_klippy_state',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_klippy_state',
                         lambda *a, **k: calls.append(1) or None)
     runner = FlashJobRunner(log_dir=tmp_path / 'logs')
     cleanup = _py(['pass', 'systemctl', 'start', 'klipper'])
@@ -982,8 +982,8 @@ def test_klipper_running_probe_unknown_short_circuits_skipped(monkeypatch, tmp_p
 def test_klipper_running_probe_deadline_is_attention_not_failed(monkeypatch, tmp_path):
     """klippy stuck in startup for the whole window -> attention (amber),
     NEVER failed — the flash itself succeeded."""
-    monkeypatch.setattr(flash_jobs_module, 'klipper_service_state', lambda: 'inactive')
-    monkeypatch.setattr(flash_jobs_module, '_query_moonraker_klippy_state', lambda *a, **k: 'startup')
+    monkeypatch.setattr('services.klipper_rpc.klipper_service_state', lambda: 'inactive')
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_klippy_state', lambda *a, **k: 'startup')
     monkeypatch.setattr(flash_jobs_module, '_KLIPPER_PROBE_TIMEOUT_SECONDS', 0.05)
     monkeypatch.setattr(flash_jobs_module, '_KLIPPER_PROBE_INTERVAL_SECONDS', 0.01)
     runner = FlashJobRunner(log_dir=tmp_path / 'logs')

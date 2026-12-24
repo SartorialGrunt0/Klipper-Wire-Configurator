@@ -20,7 +20,6 @@ from services.native_services import (
     collect_live_mcu_versions,
     delete_flash_profile,
     load_project_with_glob_includes,
-    firmware_restart_klipper,
     get_all_devices,
     get_default_config_path,
     get_klippy_log_excerpt,
@@ -40,6 +39,7 @@ from services.native_services import (
     resolve_checkout_version,
     save_settings,
 )
+from services import klipper_rpc
 from services.flash_jobs import FlashJobRunner
 from services.project_summary import build_project_summary
 from services.firmware_status import build_firmware_status, enumerate_config_mcus
@@ -417,7 +417,7 @@ def apply_config(data: ApplyRequest):
 def klipper_firmware_restart():
     """Send FIRMWARE_RESTART to Klipper via its Unix socket API."""
     try:
-        return firmware_restart_klipper()
+        return klipper_rpc.firmware_restart_klipper()
     except FileNotFoundError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except RuntimeError as exc:
