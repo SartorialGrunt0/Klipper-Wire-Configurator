@@ -179,6 +179,90 @@ def test_ack_guard_history_feed_strips_full_tool_markup(blank_memory, monkeypatc
     assert any('apply that change' in str(m.get('content', '')) for m in fed)
 
 
+SIM_FAIL_OUTPUT = """# simulate_macro gcode_macro GLOW
+Source: working state (printer.cfg). Body renders per scenario; line numbers are gcode-body lines.
+
+## scenario-1
+Declared: params: {}
+Rendered (1 path(s)):
+  L1: SET_LED LED=Chamber_LEDs RED=1.8 GREEN=1.8 BLUE=1.8
+Findings:
+  - ERROR: SET_LED BLUE=1.8 is outside the range Klipper accepts — the call errors at run time (BLUE must have maximum of 1.0). (L1)
+  - ERROR: SET_LED RED=1.8 is outside the range Klipper accepts — the call errors at run time (RED must have maximum of 1.0). (L1)
+
+---
+Limits: this renders the TEMPLATE only.
+"""
+
+FAIL_ANSWER = ("Staged the fix in printer.cfg: the GLOW macro's SET_LED line now "
+               "reads RED=1.0 GREEN=1.0 BLUE=1.0 (full-brightness white on the "
+               "0.0-1.0 scale Klipper requires).")
+
+VERDICT_ANSWER = ("No — as written it fails: the simulation showed "
+                  "SET_LED LED=Chamber_LEDs RED=1.8 GREEN=1.8 BLUE=1.8 is "
+                  "outside the 0.0-1.0 range. The staged fix moves it to 1.0.")
+
+
+def test_verdict_guard_history_feed_strips_full_tool_markup(blank_memory, monkeypatch):
+    """D-01 review witness (verdict-guard site): the verdict re-prompt's
+    assistant-history feed runs the full _strip_tool_markup chain — orphan
+    </tool_call> residue on the final answer must not be fed back (pre-fix
+    MCP-only leaves it and this assertion fails)."""
+    monkeypatch.setattr(
+        ai_routes, '_execute_tool_call',
+        lambda call: SIM_FAIL_OUTPUT if call['name'] == 'simulate_macro'
+        else '{"status": "applied"}',
+    )
+    macro_cfg = PRINTER_CFG + (
+        "\n[gcode_macro GLOW]\ngcode:\n"
+        "  SET_LED LED=Chamber_LEDs RED=1.8 GREEN=1.8 BLUE=1.8\n"
+    )
+    sim_call = {'choices': [{'message': {
+        'content': None,
+        'tool_calls': [{
+            'type': 'function', 'id': 's1',
+            'function': {'name': 'simulate_macro',
+                         'arguments': json.dumps({'macro': 'GLOW'})},
+        }],
+    }}]}
+    load_skill_call = {'choices': [{'message': {
+        'content': None,
+        'tool_calls': [{
+            'type': 'function', 'id': 'l1',
+            'function': {'name': 'load_skill',
+                         'arguments': json.dumps({'name': 'macro-authoring'})},
+        }],
+    }}]}
+    edit_call = {'choices': [{'message': {
+        'content': None,
+        'tool_calls': [{
+            'type': 'function', 'id': 'e1',
+            'function': {'name': 'config_edit', 'arguments': json.dumps({
+                'file': 'printer.cfg', 'op': 'set_param',
+                'section': 'gcode_macro GLOW', 'key': 'gcode',
+                'value': '  SET_LED LED=Chamber_LEDs RED=1.0 GREEN=1.0 BLUE=1.0',
+            })},
+        }],
+    }}]}
+    body, scripted = _chat(
+        {'requestId': 'verdict-clean-prior-1',
+         'contextFiles': {'printer.cfg': {'content': macro_cfg}}},
+        [
+            load_skill_call,
+            sim_call,
+            edit_call,
+            {'choices': [{'message': {'content': FAIL_ANSWER + "\n\n</tool_call>"}}]},
+            {'choices': [{'message': {'content': VERDICT_ANSWER}}]},
+        ],
+        monkeypatch,
+    )
+    assert len(scripted.payloads) == 5
+    fed = [m for m in scripted.payloads[4]['messages'] if m['role'] == 'assistant']
+    assert fed
+    assert all('tool_call' not in str(m.get('content', '')) for m in fed)
+    assert any('Staged the fix' in str(m.get('content', '')) for m in fed)
+
+
 # ── Ack guard: fires once, both protocols ──────────────────────────────
 
 

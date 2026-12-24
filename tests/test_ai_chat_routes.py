@@ -8,6 +8,7 @@ KWC_CONFIG_FALLBACK) were deleted in the Phase-5 gate sweep (2026-09).
 """
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -3282,7 +3283,7 @@ def test_t48b_edit_prose_nudge_via_inert_cfg_draft(monkeypatch):
                                       'key': 'max_velocity', 'value': '300'})
     inert_cfg = ('Here is the fan block you will want:\n'
                  '```cfg\n[heater_fan extra]\nheater: extruder\n'
-                 'pin: PA4\n```\n')
+                 'pin: PA4\n```\n\n</tool_call>')
 
     def fake_post(url, headers, payload):
         payloads.append(payload)
@@ -3312,6 +3313,12 @@ def test_t48b_edit_prose_nudge_via_inert_cfg_draft(monkeypatch):
     last = payloads[2]['messages'][-1]
     assert last['role'] == 'user'
     assert last['content'] == EDIT_NUDGE_TEXT
+    # D-01 review witness: the edit-nudge assistant-history feed runs the
+    # full strip chain — trailing </tool_call> residue must not be fed back.
+    fed = [m for m in payloads[2]['messages'] if m['role'] == 'assistant']
+    assert fed
+    assert all('tool_call' not in str(m.get('content', '')) for m in fed)
+    assert any('fan block' in str(m.get('content', '')) for m in fed)
     assert body['pendingEdits']
     assert body['content'] == 'All set.'
 
@@ -3617,6 +3624,7 @@ def test_t48c_mirror_local_basename_blocks_lower_root_at_other_rel(tmp_path, mon
     assert files == {"sub/shared.cfg": {"content": "LOCAL-SUB"}}
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses mode bits")
 def test_t48c_mirror_unreadable_cfg_file_skipped_sibling_survives(tmp_path, monkeypatch):
     scan = tmp_path / "scan"
     scan.mkdir()

@@ -86,3 +86,25 @@ def test_private_writer_closes_fd_and_cleans_temp_on_write_failure(
         os.fstat(opened[0])  # descriptor was closed by the with-block
     assert path.read_text(encoding="utf-8") == "original\n"
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_private_writer_closes_fd_when_fdopen_fails(tmp_path, monkeypatch):
+    """The owned_fd=True cleanup branch: if os.fdopen itself raises, the
+    descriptor from mkstemp is still open and must be closed by the writer
+    (mutation deleting the branch leaves this fd open)."""
+    path = tmp_path / "store.txt"
+    path.write_text("original\n", encoding="utf-8")
+    opened: list[int] = []
+
+    def fail_fdopen(fd, *a, **k):
+        opened.append(fd)
+        raise OSError("simulated fdopen failure")
+
+    monkeypatch.setattr(secure_state.os, "fdopen", fail_fdopen)
+    with pytest.raises(OSError):
+        secure_state.write_private_text(path, "new\n")
+    assert len(opened) == 1
+    with pytest.raises(OSError):
+        os.fstat(opened[0])  # owned_fd path closed the descriptor
+    assert path.read_text(encoding="utf-8") == "original\n"
+    assert list(tmp_path.iterdir()) == [path]
