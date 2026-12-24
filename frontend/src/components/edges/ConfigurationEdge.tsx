@@ -1,32 +1,26 @@
-import { memo, useMemo, useState } from 'react';
-import {
-  BaseEdge,
-  useNodes,
-  type EdgeProps,
-  type Node,
-} from '@xyflow/react';
-import { type NodeRect } from '../../utils/edgeRouting';
-import { useBendPath } from '../../utils/edgeBend';
-import EdgeBendHandles from './EdgeBendHandles';
+import { memo, useMemo } from 'react';
+import type { EdgeProps } from '@xyflow/react';
+import { useEdgeGeometry } from '../../hooks/useEdgeGeometry';
+import BendableEdgeChrome from './BendableEdgeChrome';
 import { HARDWARE_COLORS } from '../../constants/graphColors';
-
-function rectForNode(n: Node): NodeRect {
-  return {
-    x: n.position.x,
-    y: n.position.y,
-    w: (n.style?.width as number) ?? 400,
-    h: (n.style?.height as number) ?? 160,
-  };
-}
 
 function ConfigurationEdge(props: EdgeProps) {
   const { id, sourceX, sourceY, targetX, targetY, data, source, target, sourcePosition, targetPosition } = props;
-  const [isHovered, setIsHovered] = useState(false);
-  const [isDragging, setIsDragging] = useState(false);
-  const showHandles = isHovered || isDragging;
   const edgeData = data as Record<string, unknown> & { customMiddlePoints?: Array<{ x: number; y: number }> } | undefined;
 
-  const allNodes = useNodes();
+  const { allNodes, path, handles, onHandlePointerDown, onHandlePointerMove, onHandlePointerUp, onEdgeDoubleClick } =
+    useEdgeGeometry({
+      id,
+      source,
+      target,
+      sourceX,
+      sourceY,
+      targetX,
+      targetY,
+      sourcePosition,
+      targetPosition,
+      customMiddlePoints: edgeData?.customMiddlePoints,
+    });
 
   // Use the non-primary (non-printer.cfg) node's hardware color
   const color = useMemo(() => {
@@ -45,73 +39,21 @@ function ConfigurationEdge(props: EdgeProps) {
     return (edgeData?.color as string) || 'var(--color-graph-hue-slate)';
   }, [allNodes, source, target, edgeData]);
 
-  const { obstacles, sourceRect, targetRect } = useMemo<{
-    obstacles: NodeRect[];
-    sourceRect?: NodeRect;
-    targetRect?: NodeRect;
-  }>(() => {
-    const sourceNode = allNodes.find((n) => n.id === source);
-    const targetNode = allNodes.find((n) => n.id === target);
-    return {
-      obstacles: allNodes
-        .filter((n) => n.type === 'hardware' && n.id !== source && n.id !== target && !n.parentId)
-        .map(rectForNode),
-      sourceRect: sourceNode && sourceNode.type === 'hardware' ? rectForNode(sourceNode) : undefined,
-      targetRect: targetNode && targetNode.type === 'hardware' ? rectForNode(targetNode) : undefined,
-    };
-  }, [allNodes, source, target]);
-
-  const {
-    path,
-    handles,
-    onHandlePointerDown,
-    onHandlePointerMove,
-    onHandlePointerUp,
-    onEdgeDoubleClick,
-  } = useBendPath(
-    id,
-    sourceX, sourceY, targetX, targetY,
-    sourcePosition, targetPosition,
-    obstacles,
-    sourceRect,
-    targetRect,
-    edgeData?.customMiddlePoints,
-  );
-
   return (
-    <g
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => { if (!isDragging) setIsHovered(false); }}
-    >
-      {/* Wide invisible path for easier hover detection */}
-      <path
-        d={path}
-        stroke="transparent"
-        strokeWidth={20}
-        fill="none"
-        style={{ pointerEvents: 'stroke' }}
-      />
-      <BaseEdge
-        id={props.id}
-        path={path}
-        style={{
-          stroke: color,
-          strokeWidth: 2,
-        }}
-        onDoubleClick={onEdgeDoubleClick}
-      />
-      {/* Segment drag handles */}
-      <EdgeBendHandles
-        handles={handles}
-        color={color}
-        visible={showHandles}
-        onPointerDown={onHandlePointerDown}
-        onPointerMove={onHandlePointerMove}
-        onPointerUp={onHandlePointerUp}
-        onDragStart={() => setIsDragging(true)}
-        onDragEnd={() => setIsDragging(false)}
-      />
-    </g>
+    <BendableEdgeChrome
+      edgeId={id}
+      path={path}
+      color={color}
+      edgeStyle={{
+        stroke: color,
+        strokeWidth: 2,
+      }}
+      onDoubleClick={onEdgeDoubleClick}
+      handles={handles}
+      onHandlePointerDown={onHandlePointerDown}
+      onHandlePointerMove={onHandlePointerMove}
+      onHandlePointerUp={onHandlePointerUp}
+    />
   );
 }
 
