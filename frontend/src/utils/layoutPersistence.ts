@@ -1,5 +1,5 @@
 import type { AppEdge, AppNode } from '../types/graph';
-import { sectionIdentity } from '../stores/graphStore';
+import { sectionIdentity } from './graphSectionIdentity';
 import * as api from '../services/api';
 
 /**
