@@ -5,7 +5,7 @@ import * as api from '../../services/api';
 import type { ExampleConfig, ConfigFile } from '../../types/config';
 import { buildGraphFromConfig } from '../../utils/graphBuilder';
 import { discardReview } from '../../services/changeSetReview';
-import Modal from '../Modal';
+import Modal, { DialogHeader } from '../Modal';
 import { CategoryChip } from '../CategoryChip';
 import { errorMessage } from '../../utils/errorMessage';
 
@@ -108,17 +108,9 @@ export default function GenerateDialog({ onClose }: GenerateDialogProps) {
     <Modal
       onClose={onClose}
       label="Generate Configuration"
-      backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[560px] max-h-[80vh] overflow-hidden"
     >
-        <div className="flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
-          <h2 className="text-sm font-semibold">Generate Configuration</h2>
-          <button aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
+        <DialogHeader title="Generate Configuration" onClose={onClose} />
 
         {/* Mode toggle */}
         <div className="flex border-b border-[var(--color-bg-tertiary)]">

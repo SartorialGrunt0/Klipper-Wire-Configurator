@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useConfigStore } from '../../stores/configStore';
 import { countChangedLines, createConfigPatch, parsePatch } from '../../utils/configDiff';
 import { exportConfigText } from '../../utils/exportConfig';
-import Modal from '../Modal';
+import Modal, { DialogHeader } from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
 import { errorMessage } from '../../utils/errorMessage';
 
@@ -66,18 +66,10 @@ export default function DiffDialog({ onClose, motion }: DiffDialogProps) {
       motion={motion}
       onClose={onClose}
       label="Diff from Last Save"
-      backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[900px] max-h-[80vh] flex flex-col overflow-hidden"
     >
         {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
-          <h2 className="text-sm font-semibold">Diff from Last Save</h2>
-          <button aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
+        <DialogHeader title="Diff from Last Save" onClose={onClose} />
 
         {/* Body: sidebar + diff panel */}
         <div className="flex flex-1 overflow-hidden">

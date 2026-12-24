@@ -38,7 +38,7 @@ import {
   wizardMergePreviewPanel,
   type WizardPanelState,
 } from '../../stores/wizardStore';
-import Modal from '../Modal';
+import Modal, { DialogHeader } from '../Modal';
 import StepRoadmap from './StepRoadmap';
 import StepDevice from './StepDevice';
 import StepTarget from './StepTarget';
@@ -1265,30 +1265,26 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       label="Flash"
       panelClassName="flex max-h-[92vh] w-[880px] max-w-[96vw] flex-col overflow-hidden rounded-2xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shadow-2xl"
     >
-      <div className="flex items-start justify-between border-b border-[var(--color-bg-tertiary)] px-5 py-4">
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold text-[var(--color-text-primary)]">{STEP_TITLES[store.stepIndex] || 'Flash'}</h2>
-          <div className="mt-2">
-            <StepRoadmap
-              steps={steps}
-              current={store.stepIndex}
-              failed={jobFailed}
-              succeeded={jobSucceeded}
-              maxVisited={store.maxVisited}
-              onJump={setStep}
-            />
+      <DialogHeader
+        onClose={onClose}
+        className="flex items-start justify-between border-b border-[var(--color-bg-tertiary)] px-5 py-4"
+        closeClassName="rounded p-1 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)]"
+        leading={(
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-[var(--color-text-primary)]">{STEP_TITLES[store.stepIndex] || 'Flash'}</h2>
+            <div className="mt-2">
+              <StepRoadmap
+                steps={steps}
+                current={store.stepIndex}
+                failed={jobFailed}
+                succeeded={jobSucceeded}
+                maxVisited={store.maxVisited}
+                onJump={setStep}
+              />
+            </div>
           </div>
-        </div>
-        <button
-          aria-label="Close"
-          onClick={onClose}
-          className="rounded p-1 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)]"
-        >
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-            <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          </svg>
-        </button>
-      </div>
+        )}
+      />
 
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{stepBody}</div>
 

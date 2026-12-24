@@ -11,7 +11,7 @@ import { loadProjectIntoStores } from '../../services/graphSync';
 import { buildInitialSelection, findOverlappingFiles } from '../../utils/importSelection';
 import { countChangedLines, createConfigPatch } from '../../utils/configDiff';
 import type { ConfigFile } from '../../types/config';
-import Modal from '../Modal';
+import Modal, { DialogHeader } from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
 import { errorMessage } from '../../utils/errorMessage';
 
@@ -341,17 +341,9 @@ export default function ImportDialog({ onClose, motion }: ImportDialogProps) {
       motion={motion}
       onClose={onClose}
       label="Import Klipper Configuration"
-      backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[520px] max-h-[85vh] overflow-hidden overflow-y-auto"
     >
-        <div className="flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
-          <h2 className="text-sm font-semibold">Import Klipper Configuration</h2>
-          <button aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
+        <DialogHeader title="Import Klipper Configuration" onClose={onClose} />
 
         <div className="p-6">
           {/* Drop zone */}

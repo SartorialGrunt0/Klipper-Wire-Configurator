@@ -176,7 +176,6 @@ export default function ApiAccessDialog({ onClose, motion }: ApiAccessDialogProp
       motion={motion}
       onClose={onClose}
       label="API Access"
-      backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl shadow-2xl w-[520px] max-h-[70vh] flex flex-col border border-[var(--color-bg-tertiary)]"
     >
       <div className="flex items-center justify-between p-4 pb-0">

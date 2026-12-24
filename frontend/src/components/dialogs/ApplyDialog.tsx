@@ -12,7 +12,7 @@ import { parsePatch, type DiffLine } from '../../utils/configDiff';
 import { exportConfigText } from '../../utils/exportConfig';
 import * as api from '../../services/api';
 import type { ConfigFile } from '../../types/config';
-import Modal from '../Modal';
+import Modal, { DialogHeader } from '../Modal';
 import { StatusPill, FindingsPill } from '../FileStatusPill';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
 import { errorMessage } from '../../utils/errorMessage';
@@ -712,26 +712,16 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       motion={motion}
       onClose={onClose}
       label="Save to Host"
-      backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl shadow-2xl flex flex-col border border-[var(--color-bg-tertiary)] overflow-hidden"
       panelStyle={{ width: showReviewPanel ? 900 : 480, maxHeight: '85vh' }}
     >
         {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
-          <div>
-            <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
-              Save to Host
-            </h2>
-            <p className="text-xs text-[var(--color-text-secondary)] mt-0.5">
-              Write config files to <span className="font-mono">{configPath}</span>
-            </p>
-          </div>
-          <button aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
+        <DialogHeader
+          title="Save to Host"
+          subtitle={<>Write config files to <span className="font-mono">{configPath}</span></>}
+          onClose={onClose}
+          titleClassName="text-base font-semibold text-[var(--color-text-primary)]"
+        />
 
         {/* Warning */}
         <div className="mx-4 mt-3 px-3 py-2 rounded-lg bg-[var(--color-warning)]/10 border border-[var(--color-warning)]/30">

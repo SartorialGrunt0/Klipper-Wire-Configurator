@@ -8,7 +8,7 @@ import { filterValidationMap } from '../../utils/validationVisibility';
 import { parsePatch, type DiffLine } from '../../utils/configDiff';
 import { exportConfigText } from '../../utils/exportConfig';
 import type { ConfigFile } from '../../types/config';
-import Modal from '../Modal';
+import Modal, { DialogHeader } from '../Modal';
 import { StatusPill, FindingsPill } from '../FileStatusPill';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
 import { errorMessage } from '../../utils/errorMessage';
@@ -319,23 +319,15 @@ export default function ExportDialog({ onClose, motion, onShowTextView }: Export
       motion={motion}
       onClose={onClose}
       label="Export Configuration"
-      backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl shadow-2xl flex flex-col border border-[var(--color-bg-tertiary)] overflow-hidden"
       panelStyle={{ width: showReviewPanel ? 900 : 480, maxHeight: '85vh' }}
     >
-        <div className="flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
-          <div>
-            <h2 className="text-base font-semibold text-[var(--color-text-primary)]">Export Configuration</h2>
-            <p className="text-xs text-[var(--color-text-secondary)] mt-0.5">
-              Download config files to your computer
-            </p>
-          </div>
-          <button aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
+        <DialogHeader
+          title="Export Configuration"
+          subtitle="Download config files to your computer"
+          onClose={onClose}
+          titleClassName="text-base font-semibold text-[var(--color-text-primary)]"
+        />
         <div className="flex flex-1 overflow-hidden">
           <div className={`flex flex-col ${showReviewPanel ? 'w-52 shrink-0 border-r border-[var(--color-bg-tertiary)]' : 'flex-1'}`}>
             <div className="flex-1 overflow-y-auto p-4">

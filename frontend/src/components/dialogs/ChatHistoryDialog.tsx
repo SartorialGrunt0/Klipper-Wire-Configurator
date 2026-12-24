@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { useChatHistoryStore, type SavedConversation, type ConversationMeta } from '../../stores/chatHistoryStore';
-import Modal from '../Modal';
+import Modal, { DialogHeader } from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface ChatHistoryDialogProps {
@@ -103,25 +103,20 @@ const ChatHistoryDialog: React.FC<ChatHistoryDialogProps> = ({
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[480px] max-h-[70vh] flex flex-col overflow-hidden"
     >
         {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
-          <h2 className="text-sm font-semibold text-[var(--color-text-primary)]">Chat History</h2>
-          <div className="flex items-center gap-2">
-            {conversations.length > 0 && (
-              <button
-                onClick={handleClearAll}
-                className="rounded-md bg-[var(--color-danger-strong)] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[var(--color-danger-hover)] transition-colors"
-                title="Delete all saved conversations"
-              >
-                Delete All
-              </button>
-            )}
-            <button aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
+        <DialogHeader
+          title="Chat History"
+          onClose={onClose}
+          titleClassName="text-sm font-semibold text-[var(--color-text-primary)]"
+          actions={conversations.length > 0 ? (
+            <button
+              onClick={handleClearAll}
+              className="rounded-md bg-[var(--color-danger-strong)] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[var(--color-danger-hover)] transition-colors"
+              title="Delete all saved conversations"
+            >
+              Delete All
             </button>
-          </div>
-        </div>
+          ) : null}
+        />
 
         {/* List */}
         <div className="flex-1 overflow-y-auto p-2">

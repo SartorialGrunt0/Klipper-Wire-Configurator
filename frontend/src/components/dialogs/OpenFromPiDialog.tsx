@@ -9,7 +9,7 @@ import { buildLayoutPayload, restoreLayoutAfterRebuild } from '../../utils/layou
 import { isBackupConfigFilename } from '../../utils/backupFiles';
 import { discardReview } from '../../services/changeSetReview';
 import { loadProjectIntoStores } from '../../services/graphSync';
-import Modal from '../Modal';
+import Modal, { DialogHeader } from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
 import { errorMessage } from '../../utils/errorMessage';
 
@@ -174,23 +174,15 @@ export default function OpenFromPiDialog({ onClose, motion }: OpenFromPiDialogPr
       motion={motion}
       onClose={onClose}
       label="Open from Host"
-      backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl shadow-2xl w-[520px] max-h-[80vh] flex flex-col border border-[var(--color-bg-tertiary)]"
     >
         {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
-          <div>
-            <h2 className="text-base font-semibold text-[var(--color-text-primary)]">Open from Host</h2>
-            <p className="text-xs text-[var(--color-text-secondary)] mt-0.5">
-              Read Klipper config files directly from the host
-            </p>
-          </div>
-          <button aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
+        <DialogHeader
+          title="Open from Host"
+          subtitle="Read Klipper config files directly from the host"
+          onClose={onClose}
+          titleClassName="text-base font-semibold text-[var(--color-text-primary)]"
+        />
 
         {/* Config path */}
         <div className="p-4 border-b border-[var(--color-bg-tertiary)]">

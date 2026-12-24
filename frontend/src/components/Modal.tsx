@@ -142,3 +142,82 @@ export default function Modal({
     </div>
   );
 }
+
+const DEFAULT_DIALOG_HEADER = 'flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]';
+const DEFAULT_DIALOG_TITLE = 'text-sm font-semibold';
+const DEFAULT_DIALOG_SUBTITLE = 'text-xs text-[var(--color-text-secondary)] mt-0.5';
+const DEFAULT_CLOSE_BUTTON = 'p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]';
+
+export interface DialogCloseButtonProps {
+  onClick: () => void;
+  /** Extra classes (margins etc.) layered onto the standard close-button look. */
+  className?: string;
+}
+
+/** Standard dialog close-X button (16px X glyph), shared by every dialog header. */
+export function DialogCloseButton({ onClick, className = DEFAULT_CLOSE_BUTTON }: DialogCloseButtonProps) {
+  return (
+    <button aria-label="Close" onClick={onClick} className={className}>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+        <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    </button>
+  );
+}
+
+export interface DialogHeaderProps {
+  /** Heading text; omit when `leading` supplies a custom title block. */
+  title?: ReactNode;
+  subtitle?: ReactNode;
+  /** Custom leading block (replaces the generated title/subtitle block). */
+  leading?: ReactNode;
+  onClose: () => void;
+  /** Extra right-side controls rendered before the close button in a flex row. */
+  actions?: ReactNode;
+  className?: string;
+  titleAs?: 'h2' | 'h3' | 'div';
+  titleClassName?: string;
+  subtitleClassName?: string;
+  closeClassName?: string;
+}
+
+/**
+ * Shared dialog header row (D-14): title (+ optional subtitle) and the
+ * standard close-X button. Layout variants (padding, border, heading tag,
+ * extra actions) are props so each dialog keeps its exact look.
+ */
+export function DialogHeader({
+  title,
+  subtitle,
+  leading,
+  onClose,
+  actions,
+  className = DEFAULT_DIALOG_HEADER,
+  titleAs = 'h2',
+  titleClassName = DEFAULT_DIALOG_TITLE,
+  subtitleClassName = DEFAULT_DIALOG_SUBTITLE,
+  closeClassName,
+}: DialogHeaderProps) {
+  const Tag = titleAs;
+  const close = <DialogCloseButton onClick={onClose} className={closeClassName} />;
+  return (
+    <div className={className}>
+      {leading ?? (subtitle !== undefined ? (
+        <div>
+          <Tag className={titleClassName}>{title}</Tag>
+          <p className={subtitleClassName}>{subtitle}</p>
+        </div>
+      ) : (
+        <Tag className={titleClassName}>{title}</Tag>
+      ))}
+      {actions !== undefined ? (
+        <div className="flex items-center gap-2">
+          {actions}
+          {close}
+        </div>
+      ) : (
+        close
+      )}
+    </div>
+  );
+}
