@@ -14,6 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
 import api.ai_routes as ai_routes  # noqa: E402
 from main import app  # noqa: E402
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_tool_parsing as ai_tool_parsing  # noqa: E402 (LF-B1 seam repoint)
 
 
 client = TestClient(app)
@@ -476,7 +478,7 @@ def test_acknowledge_warning(monkeypatch, tmp_path):
 
 
 def test_tool_context_advertises_exposed_tools():
-    ctx = ai_routes._build_mcp_tool_context()
+    ctx = ai_prompts._build_mcp_tool_context()
     for tool in (
         "list_klipper_docs",
         "search_user_configs",
@@ -489,7 +491,7 @@ def test_tool_context_advertises_exposed_tools():
 def test_tool_context_shows_specialized_tools():
     # Niche helpers are always visible (native/text parity), grouped under a
     # "Specialized tools" heading rather than hidden or conditionally added.
-    ctx = ai_routes._build_mcp_tool_context()
+    ctx = ai_prompts._build_mcp_tool_context()
     assert "Specialized tools (use only for specific problems):" in ctx
     assert "- detect_board:" in ctx
     assert "- calculate_rotation_distance:" in ctx
@@ -499,9 +501,9 @@ def test_tool_context_snippets_match_registered_tools():
     # Every advertised snippet (main + specialized) must map to a real
     # registered MCP tool, so a rename/typo can't silently advertise a tool
     # that the executor doesn't know.
-    registered = {t["name"] for t in ai_routes._mcp_server._list_tools()}
-    advertised = set(ai_routes._MCP_TOOL_SNIPPETS) | set(
-        ai_routes._SPECIALIZED_TOOL_SNIPPETS
+    registered = {t["name"] for t in ai_tool_parsing._mcp_server._list_tools()}
+    advertised = set(ai_prompts._MCP_TOOL_SNIPPETS) | set(
+        ai_prompts._SPECIALIZED_TOOL_SNIPPETS
     )
     assert advertised <= registered, (
         f"advertised tools not registered: {advertised - registered}"
@@ -515,7 +517,7 @@ def test_tool_context_snippets_cover_schema_params():
     # safe. This is the lock that keeps text and native protocols in sync:
     # adding a param to a tool schema fails this test until the snippet is
     # updated (or the param is consciously skipped with a reason).
-    schema_by_name = {t["name"]: t for t in ai_routes._mcp_server._list_tools()}
+    schema_by_name = {t["name"]: t for t in ai_tool_parsing._mcp_server._list_tools()}
     # Params intentionally omitted from snippets (safe defaults / niche use).
     skipped: dict[str, set[str]] = {
         "validate_klipper_config": {"filename"},  # default 'printer.cfg'
@@ -532,8 +534,8 @@ def test_tool_context_snippets_cover_schema_params():
             "motor_steps", "microsteps", "steps_per_mm",
         },
     }
-    all_snippets = dict(ai_routes._MCP_TOOL_SNIPPETS)
-    all_snippets.update(ai_routes._SPECIALIZED_TOOL_SNIPPETS)
+    all_snippets = dict(ai_prompts._MCP_TOOL_SNIPPETS)
+    all_snippets.update(ai_prompts._SPECIALIZED_TOOL_SNIPPETS)
     missing: dict[str, list[str]] = {}
     for name, snippet in all_snippets.items():
         params = set(schema_by_name[name]["inputSchema"].get("properties", {}))

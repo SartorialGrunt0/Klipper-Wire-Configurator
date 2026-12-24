@@ -45,6 +45,7 @@ import pytest  # noqa: E402
 import mcp_server  # noqa: E402
 from mcp_server import McpServer  # noqa: E402
 from parser.macro_render import simulate_macro_uncached  # noqa: E402
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
 
 INV = dict(params={}, invocation_given=True)
 NOINV = dict(params={}, invocation_given=False)
@@ -183,13 +184,13 @@ def test_ledger_flood_cap_keeps_the_newest_rows():
     rows = [{"turnOffset": 9, "file": "p.cfg", "section": "aaa_oldest",
              "verdict": "kept"}]
     pad = [{"turnOffset": 9, "file": "p.cfg", "section": f"pad{i:03d}",
-            "verdict": "kept"} for i in range(ai_routes.WORK_LEDGER_MAX_ROWS)]
+            "verdict": "kept"} for i in range(ai_prompts.WORK_LEDGER_MAX_ROWS)]
     rows += pad + [{"turnOffset": 1, "file": "p.cfg", "section": "zzz_newest",
                     "verdict": "kept"}]
-    text = ai_routes._render_work_ledger(rows)
+    text = ai_prompts._render_work_ledger(rows)
     assert "zzz_newest" in text            # the recent staging is FOR this
     assert "aaa_oldest" not in text        # the old tail is what gets dropped
-    assert text.count("-> kept") == ai_routes.WORK_LEDGER_MAX_ROWS
+    assert text.count("-> kept") == ai_prompts.WORK_LEDGER_MAX_ROWS
 
 
 # ── B-05 ──────────────────────────────────────────────────────────────────

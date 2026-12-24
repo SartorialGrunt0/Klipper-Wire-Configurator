@@ -83,11 +83,19 @@ describe('sectionGroups taxonomy', () => {
 });
 
 describe('sectionGroups drift law (import, do not restate)', () => {
-  it('AddMenu and SettingsPanel build their lists from the shared module', () => {
+  it('AddMenu and the settings components build their lists from the shared module', () => {
     const addMenu = src('../../components/AddMenu.tsx');
+    // HardwareOverviewPanel + ChildNodesList own the sub-component / feature
+    // pickers (extracted from SettingsPanel in LF-F1); SettingsPanel itself
+    // must still never restate the taxonomy.
+    const overview = src('../../components/settings/HardwareOverviewPanel.tsx');
+    const childList = src('../../components/settings/ChildNodesList.tsx');
     const settings = src('../../components/SettingsPanel.tsx');
-    for (const [name, text] of [['AddMenu', addMenu], ['SettingsPanel', settings]] as const) {
-      expect(text, name).toMatch(/from '\.\.\/constants\/sectionGroups'/);
+    expect(addMenu, 'AddMenu').toMatch(/from '\.\.\/constants\/sectionGroups'/);
+    for (const [name, text] of [['HardwareOverviewPanel', overview], ['ChildNodesList', childList]] as const) {
+      expect(text, name).toMatch(/from '\.\.\/\.\.\/constants\/sectionGroups'/);
+    }
+    for (const [name, text] of [['AddMenu', addMenu], ['HardwareOverviewPanel', overview], ['ChildNodesList', childList], ['SettingsPanel', settings]] as const) {
       expect(text, name).not.toMatch(/const\s+(BASE_SUB_COMPONENT_GROUPS|BASE_SUB_COMPONENT_QUICK|FEATURE_TYPES|FEATURE_QUICK|SIDEBAR_GROUP_NAMES)\b/);
       expect(text, name).not.toMatch(/const\s+(CARTESIAN_STEPPERS_QUICK|DELTA_STEPPERS_QUICK|DELTA_KINEMATICS_QUICK|CARTESIAN_STEPPERS|DELTA_STEPPERS)\b/);
       expect(text, name).not.toContain("'tmc2660'");

@@ -67,58 +67,58 @@ class FakeAsyncClient:
 
 
 def test_system_prompt_includes_config_and_macro_guardrails():
-    assert 'Prefer minimal targeted edits. Preserve unrelated settings, comments, and file structure' in ai_routes.SYSTEM_PROMPT
-    assert 'If a macro changes motion or extrusion state, preserve or restore it' in ai_routes.SYSTEM_PROMPT
-    assert 'If no safe grounded answer is possible, say what must be verified next instead of guessing.' in ai_routes.SYSTEM_PROMPT
+    assert 'Prefer minimal targeted edits. Preserve unrelated settings, comments, and file structure' in ai_prompts.SYSTEM_PROMPT
+    assert 'If a macro changes motion or extrusion state, preserve or restore it' in ai_prompts.SYSTEM_PROMPT
+    assert 'If no safe grounded answer is possible, say what must be verified next instead of guessing.' in ai_prompts.SYSTEM_PROMPT
 
 
 def test_system_prompt_no_prose_edit_protocol():
     # Phase-4 ratchet (2026-09-22): the prose fenced-cfg / mini-diff edit
     # protocol is retired. Edits go through config_edit/config_write + the
     # approval card; the system prompt must not advertise the old protocol.
-    assert 'mini-diff' not in ai_routes.SYSTEM_PROMPT
-    assert '# file:' not in ai_routes.SYSTEM_PROMPT
-    assert 'BED_MESH_CALIBRATE ADAPTIVE=1' not in ai_routes.SYSTEM_PROMPT
+    assert 'mini-diff' not in ai_prompts.SYSTEM_PROMPT
+    assert '# file:' not in ai_prompts.SYSTEM_PROMPT
+    assert 'BED_MESH_CALIBRATE ADAPTIVE=1' not in ai_prompts.SYSTEM_PROMPT
 
 
 def test_system_prompt_mentions_tools_are_not_gcode_commands():
-    assert 'G28' in ai_routes.SYSTEM_PROMPT
-    assert 'never invoke them as tool calls' in ai_routes.SYSTEM_PROMPT
+    assert 'G28' in ai_prompts.SYSTEM_PROMPT
+    assert 'never invoke them as tool calls' in ai_prompts.SYSTEM_PROMPT
 
 
 # ── _prepare_messages ───────────────────────────────────────────────────
 
 
 def _blank_memory(monkeypatch):
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
 
 # ── _is_edit_request (drives the edit-prose nudge gate) ────────────────
 
 
 def test_is_edit_request_positive():
-    assert ai_routes._is_edit_request([
+    assert ai_prompts._is_edit_request([
         {'role': 'user', 'content': 'Modify my level_bed macro to call BED_MESH_CALIBRATE in adaptive'},
     ])
-    assert ai_routes._is_edit_request([
+    assert ai_prompts._is_edit_request([
         {'role': 'user', 'content': 'In printer.cfg change the [printer] max_accel to 12000'},
     ])
-    assert ai_routes._is_edit_request([
+    assert ai_prompts._is_edit_request([
         {'role': 'user', 'content': 'Add a [bed_mesh] section to my config'},
     ])
-    assert ai_routes._is_edit_request([
+    assert ai_prompts._is_edit_request([
         {'role': 'user', 'content': 'Delete the RESET_ACCEL macro'},
     ])
 
 
 def test_is_edit_request_negative():
-    assert not ai_routes._is_edit_request([
+    assert not ai_prompts._is_edit_request([
         {'role': 'user', 'content': 'What does horizontal_move_z do?'},
     ])
-    assert not ai_routes._is_edit_request([
+    assert not ai_prompts._is_edit_request([
         {'role': 'user', 'content': 'What is the default value of pressure_advance?'},
     ])
-    assert not ai_routes._is_edit_request([
+    assert not ai_prompts._is_edit_request([
         {'role': 'user', 'content': 'Help me set up my new printer from scratch'},
     ])
 
@@ -128,38 +128,38 @@ def test_is_edit_request_advice_questions_are_not_edits():
     # made advice questions classify as edit requests, arming the
     # edit-prose nudge + ack guard on pure Q&A. Interrogative shape
     # wins over verb+target.
-    assert not ai_routes._is_edit_request([
+    assert not ai_prompts._is_edit_request([
         {'role': 'user', 'content': 'Should I increase max_accel to 5000?'},
     ])
-    assert not ai_routes._is_edit_request([
+    assert not ai_prompts._is_edit_request([
         {'role': 'user', 'content': 'Is it safe to lower the nozzle temperature?'},
     ])
-    assert not ai_routes._is_edit_request([
+    assert not ai_prompts._is_edit_request([
         {'role': 'user', 'content': 'Can you explain how the probe section works?'},
     ])
     # Polite requests addressed to the assistant ARE edit commands (the
     # exact phrasing shape of the product's multi-change repro flow).
-    assert ai_routes._is_edit_request([
+    assert ai_prompts._is_edit_request([
         {'role': 'user', 'content': 'Can you change my max_accel to 3000'},
     ])
-    assert ai_routes._is_edit_request([
+    assert ai_prompts._is_edit_request([
         {'role': 'user', 'content': 'Could you add a [bed_mesh] section please'},
     ])
-    assert ai_routes._is_edit_request([
+    assert ai_prompts._is_edit_request([
         {'role': 'user', 'content': 'Would you lower the probe speed'},
     ])
     # Imperative commands with the same verbs must STILL be edits.
-    assert ai_routes._is_edit_request([
+    assert ai_prompts._is_edit_request([
         {'role': 'user', 'content': 'Increase max_accel to 5000'},
     ])
-    assert ai_routes._is_edit_request([
+    assert ai_prompts._is_edit_request([
         {'role': 'user', 'content': 'Lower the probe speed in [probe]'},
     ])
 
 
 def test_is_edit_request_uses_latest_user_message():
     # The decision is based on the latest user message, not older context.
-    assert not ai_routes._is_edit_request([
+    assert not ai_prompts._is_edit_request([
         {'role': 'user', 'content': 'Change my max_accel'},
         {'role': 'assistant', 'content': 'Done.'},
         {'role': 'user', 'content': 'What is pressure advance?'},
@@ -168,24 +168,24 @@ def test_is_edit_request_uses_latest_user_message():
 
 def test_minimal_prompt_enabled_toggle(monkeypatch):
     monkeypatch.delenv('KWC_MINIMAL_PROMPT', raising=False)
-    assert not ai_routes._minimal_prompt_enabled()
+    assert not ai_prompts._minimal_prompt_enabled()
     monkeypatch.setenv('KWC_MINIMAL_PROMPT', '1')
-    assert ai_routes._minimal_prompt_enabled()
+    assert ai_prompts._minimal_prompt_enabled()
 
 
 def test_no_system_prompt_enabled_toggle(monkeypatch):
     monkeypatch.delenv('KWC_NO_SYSTEM', raising=False)
-    assert not ai_routes._no_system_prompt_enabled()
+    assert not ai_prompts._no_system_prompt_enabled()
     monkeypatch.setenv('KWC_NO_SYSTEM', '1')
-    assert ai_routes._no_system_prompt_enabled()
+    assert ai_prompts._no_system_prompt_enabled()
 
 
 def test_prepare_messages_no_system_sends_conversation_only(monkeypatch):
     # Experiment gate: no system content at all — just the conversation.
     monkeypatch.setenv('KWC_NO_SYSTEM', '1')
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
-    msgs = ai_routes._prepare_messages([{'role': 'user', 'content': 'hello'}])
+    msgs = ai_prompts._prepare_messages([{'role': 'user', 'content': 'hello'}])
 
     assert all(m['role'] != 'system' for m in msgs)
     assert len(msgs) == 1
@@ -196,14 +196,14 @@ def test_prepare_messages_minimal_prompt_sends_tools_only(monkeypatch):
     # Experiment gate: system message = tool list only, no SYSTEM_PROMPT,
     # no printer memory, no auto-fill, no task anchor.
     monkeypatch.setenv('KWC_MINIMAL_PROMPT', '1')
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
-    msgs = ai_routes._prepare_messages([{'role': 'user', 'content': 'hello'}])
+    msgs = ai_prompts._prepare_messages([{'role': 'user', 'content': 'hello'}])
 
     system_msgs = [m for m in msgs if m['role'] == 'system']
     assert len(system_msgs) == 1
     system = system_msgs[0]['content']
-    assert ai_routes.SYSTEM_PROMPT not in system
+    assert ai_prompts.SYSTEM_PROMPT not in system
     assert 'Available Tools' in system
     assert 'read_user_config' in system
     assert 'Printer Memory' not in system
@@ -213,11 +213,11 @@ def test_prepare_messages_minimal_prompt_sends_tools_only(monkeypatch):
 
 def test_prepare_messages_starts_with_system_and_ends_with_task_anchor(monkeypatch):
     _blank_memory(monkeypatch)
-    prepared = ai_routes._prepare_messages([
+    prepared = ai_prompts._prepare_messages([
         {'role': 'user', 'content': 'Explain pressure advance.'},
     ])
     assert prepared[0]['role'] == 'system'
-    assert ai_routes.SYSTEM_PROMPT in prepared[0]['content']
+    assert ai_prompts.SYSTEM_PROMPT in prepared[0]['content']
     assert '# Available Tools' in prepared[0]['content']
     assert prepared[-1]['role'] == 'system'
     assert 'latest (last) message' in prepared[-1]['content']
@@ -229,7 +229,7 @@ def test_prepare_messages_starts_with_system_and_ends_with_task_anchor(monkeypat
 
 def test_prepare_messages_includes_blank_memory_auto_fill(monkeypatch):
     _blank_memory(monkeypatch)
-    prepared = ai_routes._prepare_messages([{'role': 'user', 'content': 'hi'}])
+    prepared = ai_prompts._prepare_messages([{'role': 'user', 'content': 'hi'}])
     # S3b/C: the block rides the trailing seam, not the system head.
     assert 'Printer Memory Auto-Fill' not in prepared[0]['content']
     seam = [m for m in prepared if 'Printer Memory Auto-Fill' in str(m['content'])]
@@ -239,7 +239,7 @@ def test_prepare_messages_includes_blank_memory_auto_fill(monkeypatch):
 
 def test_prepare_messages_drops_empty_messages(monkeypatch):
     _blank_memory(monkeypatch)
-    prepared = ai_routes._prepare_messages([
+    prepared = ai_prompts._prepare_messages([
         {'role': 'user', 'content': '  '},
         {'role': 'user', 'content': 'Real question'},
     ])
@@ -249,7 +249,7 @@ def test_prepare_messages_drops_empty_messages(monkeypatch):
 
 def test_prepare_messages_keeps_custom_system_message(monkeypatch):
     _blank_memory(monkeypatch)
-    prepared = ai_routes._prepare_messages([
+    prepared = ai_prompts._prepare_messages([
         {'role': 'system', 'content': 'Custom instruction.'},
         {'role': 'user', 'content': 'hi'},
     ])
@@ -324,8 +324,8 @@ def test_render_context_references_caps_findings():
 def test_prepare_messages_omits_the_reference_block_when_nothing_is_attached(monkeypatch):
     _blank_memory(monkeypatch)
     conversation = [{'role': 'user', 'content': 'hi'}]
-    without = ai_routes._prepare_messages(conversation)
-    empty = ai_routes._prepare_messages(conversation, context_references=[])
+    without = ai_prompts._prepare_messages(conversation)
+    empty = ai_prompts._prepare_messages(conversation, context_references=[])
     # Byte-identical: an ordinary turn cannot be perturbed by the feature.
     assert empty == without
     # ...and nothing resembling the block is present at all. Without this the
@@ -338,7 +338,7 @@ def test_prepare_messages_omits_the_reference_block_when_nothing_is_attached(mon
 
 def test_prepare_messages_appends_the_reference_block_last(monkeypatch):
     _blank_memory(monkeypatch)
-    prepared = ai_routes._prepare_messages(
+    prepared = ai_prompts._prepare_messages(
         [{'role': 'user', 'content': 'What is wrong with these lines?'}],
         context_references=[_lines_reference()],
     )
@@ -352,7 +352,7 @@ def test_prepare_messages_appends_the_reference_block_last(monkeypatch):
 def test_prepare_messages_reference_block_is_gated_with_the_task_anchor(monkeypatch):
     _blank_memory(monkeypatch)
     monkeypatch.setenv('KWC_MINIMAL_PROMPT', '1')
-    prepared = ai_routes._prepare_messages(
+    prepared = ai_prompts._prepare_messages(
         [{'role': 'user', 'content': 'hi'}],
         context_references=[_lines_reference()],
     )
@@ -360,7 +360,7 @@ def test_prepare_messages_reference_block_is_gated_with_the_task_anchor(monkeypa
 
 
 def _capture_chat_payload(monkeypatch, request_body):
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
     captured = {}
 
     def fake_post(url, headers, payload):
@@ -414,7 +414,7 @@ def test_chat_route_is_unchanged_when_no_references_are_attached(monkeypatch):
 
 
 def test_build_provider_payload_openai_compatible():
-    payload = ai_routes._build_provider_payload(
+    payload = ai_provider_payload._build_provider_payload(
         'chatgpt',
         [{'role': 'user', 'content': 'hi'}],
         'gpt-4o',
@@ -433,7 +433,7 @@ def test_build_provider_payload_openai_merges_system_messages_by_default():
     # system message is the canonical OpenAI-compatible shape, so the
     # builder merges by DEFAULT (no flag needed) — this is what fixes
     # qwen3.8-flash-next on strict llama.cpp templates in the real UI.
-    payload = ai_routes._build_provider_payload(
+    payload = ai_provider_payload._build_provider_payload(
         'chatgpt',
         [
             {'role': 'system', 'content': 'System one.'},
@@ -454,7 +454,7 @@ def test_build_provider_payload_openai_can_keep_trailing_anchor_when_opted_out()
     # Explicit merge_system=False preserves the trailing task anchor as its
     # own system message — positionally meaningful for models whose chat
     # templates accept multiple system messages. Kept for A/B testing only.
-    payload = ai_routes._build_provider_payload(
+    payload = ai_provider_payload._build_provider_payload(
         'chatgpt',
         [
             {'role': 'system', 'content': 'System one.'},
@@ -472,7 +472,7 @@ def test_build_provider_payload_openai_can_keep_trailing_anchor_when_opted_out()
 
 
 def test_build_provider_payload_anthropic_merges_system_messages():
-    payload = ai_routes._build_provider_payload(
+    payload = ai_provider_payload._build_provider_payload(
         'anthropic',
         [
             {'role': 'system', 'content': 'System one.'},
@@ -489,7 +489,7 @@ def test_build_provider_payload_anthropic_merges_system_messages():
 
 def test_build_provider_payload_openai_with_tools():
     tools = [{'type': 'function', 'function': {'name': 'lookup', 'description': 'd', 'parameters': {}}}]
-    payload = ai_routes._build_provider_payload(
+    payload = ai_provider_payload._build_provider_payload(
         'chatgpt',
         [{'role': 'user', 'content': 'hi'}],
         'gpt-4o',
@@ -499,7 +499,7 @@ def test_build_provider_payload_openai_with_tools():
 
 
 def test_build_provider_payload_openai_honors_temperature():
-    payload = ai_routes._build_provider_payload(
+    payload = ai_provider_payload._build_provider_payload(
         'chatgpt',
         [{'role': 'user', 'content': 'hi'}],
         'gpt-4o',
@@ -510,7 +510,7 @@ def test_build_provider_payload_openai_honors_temperature():
 
 
 def test_build_provider_payload_anthropic_includes_temperature_when_set():
-    payload = ai_routes._build_provider_payload(
+    payload = ai_provider_payload._build_provider_payload(
         'anthropic',
         [{'role': 'user', 'content': 'hi'}],
         'claude-sonnet',
@@ -523,7 +523,7 @@ def test_build_provider_payload_anthropic_includes_temperature_when_set():
 def test_build_provider_payload_anthropic_omits_temperature_by_default():
     # Preserve historical behavior: Anthropic's own default applies when the
     # client does not send a temperature.
-    payload = ai_routes._build_provider_payload(
+    payload = ai_provider_payload._build_provider_payload(
         'anthropic',
         [{'role': 'user', 'content': 'hi'}],
         'claude-sonnet',
@@ -534,7 +534,7 @@ def test_build_provider_payload_anthropic_omits_temperature_by_default():
 
 def test_build_provider_payload_anthropic_flattens_tools():
     tools = [{'type': 'function', 'function': {'name': 'lookup', 'description': 'd', 'parameters': {}}}]
-    payload = ai_routes._build_provider_payload(
+    payload = ai_provider_payload._build_provider_payload(
         'anthropic',
         [{'role': 'user', 'content': 'hi'}],
         'claude-sonnet',
@@ -557,7 +557,7 @@ def test_query_provider_extracts_openai_content():
             url=url,
         )
 
-    content, data = asyncio.run(ai_routes._query_provider(
+    content, data = asyncio.run(ai_provider_payload._query_provider(
         FakeAsyncClient(post_handler=fake_post),
         'http://localhost:1234/v1/chat/completions',
         {},
@@ -575,7 +575,7 @@ def test_query_provider_extracts_anthropic_content():
             url=url,
         )
 
-    content, _ = asyncio.run(ai_routes._query_provider(
+    content, _ = asyncio.run(ai_provider_payload._query_provider(
         FakeAsyncClient(post_handler=fake_post),
         'https://api.anthropic.com/v1/messages',
         {},
@@ -595,7 +595,7 @@ def test_query_provider_empty_content_returns_empty():
             url=url,
         )
 
-    content, data = asyncio.run(ai_routes._query_provider(
+    content, data = asyncio.run(ai_provider_payload._query_provider(
         FakeAsyncClient(post_handler=fake_post),
         'http://localhost:1234/v1/chat/completions',
         {},
@@ -614,7 +614,7 @@ def test_query_provider_api_error_raises_value_error():
         )
 
     with pytest.raises(ValueError, match='Model not found'):
-        asyncio.run(ai_routes._query_provider(
+        asyncio.run(ai_provider_payload._query_provider(
             FakeAsyncClient(post_handler=fake_post),
             'http://localhost:1234/v1/chat/completions',
             {},
@@ -631,7 +631,7 @@ def test_query_provider_stop_event_raises_chat_stopped():
         raise AssertionError('request should not be sent after stop')
 
     with pytest.raises(ai_routes.ChatStoppedError):
-        asyncio.run(ai_routes._query_provider(
+        asyncio.run(ai_provider_payload._query_provider(
             FakeAsyncClient(post_handler=fake_post),
             'http://localhost:1234/v1/chat/completions',
             {},
@@ -645,9 +645,9 @@ def test_query_provider_stop_event_raises_chat_stopped():
 
 
 def test_props_url_from_chat_url():
-    assert ai_routes._props_url_from_chat_url('http://localhost:1234/v1/chat/completions') == 'http://localhost:1234/props'
-    assert ai_routes._props_url_from_chat_url('https://api.openai.com/v1/chat/completions') == 'https://api.openai.com/props'
-    assert ai_routes._props_url_from_chat_url('') == ''
+    assert ai_provider_payload._props_url_from_chat_url('http://localhost:1234/v1/chat/completions') == 'http://localhost:1234/props'
+    assert ai_provider_payload._props_url_from_chat_url('https://api.openai.com/v1/chat/completions') == 'https://api.openai.com/props'
+    assert ai_provider_payload._props_url_from_chat_url('') == ''
 
 
 def test_is_local_provider():
@@ -667,26 +667,26 @@ def test_is_local_provider():
 
 def test_models_url_from_chat_url():
     # OpenAI / OpenAI-compatible chat URLs -> /models at the same base.
-    assert ai_routes._models_url_from_chat_url(
+    assert ai_provider_payload._models_url_from_chat_url(
         'https://api.openai.com/v1/chat/completions'
     ) == 'https://api.openai.com/v1/models'
-    assert ai_routes._models_url_from_chat_url(
+    assert ai_provider_payload._models_url_from_chat_url(
         'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
     ) == 'https://generativelanguage.googleapis.com/v1beta/openai/models'
-    assert ai_routes._models_url_from_chat_url(
+    assert ai_provider_payload._models_url_from_chat_url(
         'https://models.github.ai/inference/chat/completions'
     ) == 'https://models.github.ai/inference/models'
     # Anthropic's chat URL ends in /v1/messages.
-    assert ai_routes._models_url_from_chat_url(
+    assert ai_provider_payload._models_url_from_chat_url(
         'https://api.anthropic.com/v1/messages'
     ) == 'https://api.anthropic.com/v1/models'
     # Local servers keep their base.
-    assert ai_routes._models_url_from_chat_url(
+    assert ai_provider_payload._models_url_from_chat_url(
         'http://localhost:11434/v1/chat/completions'
     ) == 'http://localhost:11434/v1/models'
     # Blank / malformed URLs yield no models URL.
-    assert ai_routes._models_url_from_chat_url('') == ''
-    assert ai_routes._models_url_from_chat_url('not a url') == ''
+    assert ai_provider_payload._models_url_from_chat_url('') == ''
+    assert ai_provider_payload._models_url_from_chat_url('not a url') == ''
 
 
 # ── /ai/models proxy ────────────────────────────────────────────────────
@@ -806,7 +806,7 @@ def test_list_models_route_graceful_error(monkeypatch):
 
 
 def _context_window(entry: dict, model: str = 'test-model'):
-    return ai_routes._resolve_context_window(entry, model)
+    return ai_provider_payload._resolve_context_window(entry, model)
 
 
 def test_context_window_prefers_props_n_ctx():
@@ -941,7 +941,7 @@ def test_resolve_native_tools_auto_is_native_first():
     # "text" downgrades to the ```tool fallback.
     for url in ('http://192.168.1.133:8080/v1/chat/completions',
                 'https://api.deepseek.com/v1/chat/completions'):
-        tools = ai_routes._resolve_native_tools(
+        tools = ai_provider_payload._resolve_native_tools(
             'openai-compatible', url, 'auto',
         )
         assert tools is not None, url
@@ -950,7 +950,7 @@ def test_resolve_native_tools_auto_is_native_first():
 
 def test_resolve_native_tools_force_native_for_local():
     # "native" unlocks local llama.cpp servers (gpt-oss needs native tools).
-    tools = ai_routes._resolve_native_tools(
+    tools = ai_provider_payload._resolve_native_tools(
         'openai-compatible', 'http://192.168.1.133:8080/v1/chat/completions', 'native',
     )
     assert tools is not None
@@ -959,7 +959,7 @@ def test_resolve_native_tools_force_native_for_local():
 
 def test_resolve_native_tools_force_text_for_cloud():
     # "text" forces the text protocol even for cloud endpoints.
-    assert ai_routes._resolve_native_tools(
+    assert ai_provider_payload._resolve_native_tools(
         'openai-compatible', 'https://api.deepseek.com/v1/chat/completions', 'text',
     ) is None
 
@@ -969,21 +969,21 @@ def test_tool_context_format_law_matches_protocol():
     # instructions" ack bubbles — it must only appear when the text
     # protocol is actually in force. Native context states the machine
     # channel instead; the tool list itself is identical either way.
-    native = ai_routes._build_mcp_tool_context(native_mode=True)
-    text = ai_routes._build_mcp_tool_context(native_mode=False)
+    native = ai_prompts._build_mcp_tool_context(native_mode=True)
+    text = ai_prompts._build_mcp_tool_context(native_mode=False)
     assert '```tool' not in native
     assert 'never write tool calls as text' in native
     assert '```tool' in text  # fallback law intact for tool_protocol=text
-    for name in ai_routes._MCP_TOOL_SNIPPETS:
+    for name in ai_prompts._MCP_TOOL_SNIPPETS:
         # Protocol parity holds per GATE STATE: a registry-gated tool is
         # absent from BOTH surfaces until its skill loads (never advertised
         # on one arm only — that would be the drift this loop exists to catch).
-        gated = name in ai_routes.MACRO_GATED_TOOLS
+        gated = name in ai_prompts.MACRO_GATED_TOOLS
         if gated:
             assert f"- {name}:" not in native and f"- {name}:" not in text
-            armed_native = ai_routes._build_mcp_tool_context(
+            armed_native = ai_prompts._build_mcp_tool_context(
                 native_mode=True, macro_skill_active=True)
-            armed_text = ai_routes._build_mcp_tool_context(
+            armed_text = ai_prompts._build_mcp_tool_context(
                 native_mode=False, macro_skill_active=True)
             assert f"- {name}:" in armed_native and f"- {name}:" in armed_text
         else:
@@ -991,15 +991,15 @@ def test_tool_context_format_law_matches_protocol():
 
 
 def test_extract_provider_content():
-    assert ai_routes._extract_provider_content('chatgpt', {'choices': [{'message': {'content': 'x'}}]}) == 'x'
-    assert ai_routes._extract_provider_content('anthropic', {'content': [{'text': 'y'}]}) == 'y'
-    assert ai_routes._extract_provider_content('chatgpt', {}) == ''
+    assert ai_provider_payload._extract_provider_content('chatgpt', {'choices': [{'message': {'content': 'x'}}]}) == 'x'
+    assert ai_provider_payload._extract_provider_content('anthropic', {'content': [{'text': 'y'}]}) == 'y'
+    assert ai_provider_payload._extract_provider_content('chatgpt', {}) == ''
 
 
 def test_extract_api_error_message():
-    assert ai_routes._extract_api_error_message({'error': {'message': 'boom'}}) == 'boom'
-    assert ai_routes._extract_api_error_message({'error': 'simple'}) == 'simple'
-    assert ai_routes._extract_api_error_message({'choices': []}) is None
+    assert ai_provider_payload._extract_api_error_message({'error': {'message': 'boom'}}) == 'boom'
+    assert ai_provider_payload._extract_api_error_message({'error': 'simple'}) == 'simple'
+    assert ai_provider_payload._extract_api_error_message({'choices': []}) is None
 
 
 # ── chat proxy endpoints ────────────────────────────────────────────────
@@ -1049,7 +1049,7 @@ def test_chat_proxy_local_openai_compatible_allows_missing_key(monkeypatch):
     # `editAttempts` 0 instead of None and couples the assertion to the
     # host's user-config dir. This test covers the plain Q&A / backstop
     # path, so pin the read-only arm explicitly via editTools=False.
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     captured = {}
 
@@ -1106,7 +1106,7 @@ def test_chat_proxy_local_openai_compatible_allows_missing_key(monkeypatch):
 def test_chat_proxy_local_native_tool_protocol_sends_tools(monkeypatch):
     # toolProtocol="native" forces the OpenAI tools array even for a local
     # plain-http provider (gpt-oss on llama.cpp needs this).
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     captured = {}
 
@@ -1142,7 +1142,7 @@ def test_chat_proxy_local_default_tool_protocol_sends_tools(monkeypatch):
     # the outgoing payload carries the tools array, and the system prompt
     # drops the ```tool format law (ack-bubble fuel) in favor of the
     # machine-channel statement.
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     captured = {}
 
@@ -1181,7 +1181,7 @@ def test_chat_proxy_returns_plain_content(monkeypatch):
     # `editAttempts` 0 instead of None and couples the assertion to the
     # host's user-config dir. This test covers the plain Q&A / backstop
     # path, so pin the read-only arm explicitly via editTools=False.
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     def fake_post(url, headers, payload):
         return DummyResponse(
@@ -1228,7 +1228,7 @@ def test_chat_proxy_returns_plain_content(monkeypatch):
 
 
 def test_extract_usage_info_captures_tokens_and_reasoning():
-    info = ai_routes._extract_usage_info({
+    info = ai_provider_payload._extract_usage_info({
         'choices': [{'message': {'content': 'x'}, 'finish_reason': 'stop'}],
         'usage': {
             'prompt_tokens': 5678,
@@ -1248,7 +1248,7 @@ def test_extract_usage_info_captures_tokens_and_reasoning():
 def test_extract_usage_info_prompt_tokens_optional():
     # Providers that omit usage.prompt_tokens must not break extraction —
     # promptTokens is simply None (W7 stays silent rather than guessing).
-    info = ai_routes._extract_usage_info({
+    info = ai_provider_payload._extract_usage_info({
         'choices': [{'message': {'content': 'x'}, 'finish_reason': 'stop'}],
         'usage': {'completion_tokens': 10},
     })
@@ -1256,8 +1256,8 @@ def test_extract_usage_info_prompt_tokens_optional():
 
 
 def test_extract_usage_info_none_without_usage():
-    assert ai_routes._extract_usage_info({'choices': [{'message': {'content': 'x'}}]}) is None
-    assert ai_routes._extract_usage_info({}) is None
+    assert ai_provider_payload._extract_usage_info({'choices': [{'message': {'content': 'x'}}]}) is None
+    assert ai_provider_payload._extract_usage_info({}) is None
 
 
 def test_extract_usage_info_captures_cached_tokens():
@@ -1265,7 +1265,7 @@ def test_extract_usage_info_captures_cached_tokens():
     # share of the prompt under usage.prompt_tokens_details.cached_tokens;
     # Anthropic reports it as usage.cache_read_input_tokens. Same field
     # either way — silent (None) when neither is present, never guessed.
-    info = ai_routes._extract_usage_info({
+    info = ai_provider_payload._extract_usage_info({
         'choices': [{'message': {'content': 'x'}, 'finish_reason': 'stop'}],
         'usage': {
             'prompt_tokens': 5678,
@@ -1275,19 +1275,19 @@ def test_extract_usage_info_captures_cached_tokens():
     })
     assert info['cachedTokens'] == 4321
 
-    anthropic = ai_routes._extract_usage_info({
+    anthropic = ai_provider_payload._extract_usage_info({
         'choices': [{'message': {'content': 'x'}, 'finish_reason': 'stop'}],
         'usage': {'completion_tokens': 10, 'cache_read_input_tokens': 99},
     })
     assert anthropic['cachedTokens'] == 99
 
-    absent = ai_routes._extract_usage_info({
+    absent = ai_provider_payload._extract_usage_info({
         'choices': [{'message': {'content': 'x'}, 'finish_reason': 'stop'}],
         'usage': {'prompt_tokens': 5, 'completion_tokens': 10},
     })
     assert absent['cachedTokens'] is None
 
-    garbage = ai_routes._extract_usage_info({
+    garbage = ai_provider_payload._extract_usage_info({
         'choices': [{'message': {'content': 'x'}, 'finish_reason': 'stop'}],
         'usage': {
             'prompt_tokens': 5,
@@ -1302,8 +1302,8 @@ def test_chat_proxy_reports_last_cached_tokens(monkeypatch):
     # Cache-hit roll-up: LAST provider request with an int cachedTokens is
     # the one whose prefix the next turn continues from, mirroring the
     # lastPromptTokens law (W7). Providers without details → null.
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
-    monkeypatch.setattr(ai_routes, '_execute_tool_call', lambda call: f"result for {call['name']}")
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call', lambda call: f"result for {call['name']}")
 
     responses = [
         {'choices': [{'message': {
@@ -1350,8 +1350,8 @@ def test_chat_proxy_pairs_last_usage_from_one_event(monkeypatch):
     # roll-up must NOT borrow the previous call's cached count (that
     # paired turn-k prompt with turn-(k-1) cached → a confident, wrong
     # cached %). The honest shape is cached=null (row hidden).
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
-    monkeypatch.setattr(ai_routes, '_execute_tool_call', lambda call: f"result for {call['name']}")
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call', lambda call: f"result for {call['name']}")
 
     responses = [
         {'choices': [{'message': {
@@ -1396,7 +1396,7 @@ def test_chat_proxy_reports_usage_and_truncation(monkeypatch):
     # A provider response that burned the whole max_tokens budget
     # (finish_reason=length) must surface in /ai/chat as truncated so the
     # harness can distinguish budget exhaustion from a wrong answer.
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     def fake_post(url, headers, payload):
         return DummyResponse(
@@ -1436,8 +1436,8 @@ def test_chat_proxy_reports_usage_and_truncation(monkeypatch):
 
 
 def test_chat_proxy_native_tool_call_loop(monkeypatch):
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
-    monkeypatch.setattr(ai_routes, '_execute_tool_call', lambda call: f"result for {call['name']}")
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call', lambda call: f"result for {call['name']}")
 
     calls = []
 
@@ -1504,8 +1504,8 @@ def test_chat_proxy_dsml_text_protocol_tool_loop(monkeypatch):
     # plain text in message.content instead of structured tool_calls. The
     # backend must parse it, execute the tool, and keep the markup out of the
     # visible reply.
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
-    monkeypatch.setattr(ai_routes, '_execute_tool_call', lambda call: f"result for {call['name']}")
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call', lambda call: f"result for {call['name']}")
 
     calls = []
 
@@ -1564,8 +1564,8 @@ def test_chat_proxy_empty_reprompt_executes_xml_calls(monkeypatch):
     # re-prompt (sent WITHOUT tools) still returns a bare <tool_calls> XML
     # block. The backend must execute those calls and keep the markup out of
     # the visible reply instead of surfacing raw XML or the fallback message.
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
-    monkeypatch.setattr(ai_routes, '_execute_tool_call', lambda call: f"result for {call['name']}")
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call', lambda call: f"result for {call['name']}")
 
     calls = []
 
@@ -1646,12 +1646,12 @@ def test_chat_proxy_empty_response_reprompt_recovers(monkeypatch):
     # `editAttempts` 0 instead of None and couples the assertion to the
     # host's user-config dir. This test covers the plain Q&A / backstop
     # path, so pin the read-only arm explicitly via editTools=False.
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
     monkeypatch.setattr(
-        ai_routes, '_execute_tool_call',
+        ai_provider_payload, '_execute_tool_call',
         lambda call: f"result for {call['name']}",
     )
-    max_turns = ai_routes.MAX_MCP_TOOL_TURNS
+    max_turns = ai_chat_proxy.MAX_MCP_TOOL_TURNS
 
     # The llama.cpp/Qwen-style tool-only response from the real failure log.
     tool_only = (
@@ -1719,12 +1719,12 @@ def test_chat_proxy_empty_response_reprompt_exhausts(monkeypatch):
     # `editAttempts` 0 instead of None and couples the assertion to the
     # host's user-config dir. This test covers the plain Q&A / backstop
     # path, so pin the read-only arm explicitly via editTools=False.
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
     monkeypatch.setattr(
-        ai_routes, '_execute_tool_call',
+        ai_provider_payload, '_execute_tool_call',
         lambda call: f"result for {call['name']}",
     )
-    max_turns = ai_routes.MAX_MCP_TOOL_TURNS
+    max_turns = ai_chat_proxy.MAX_MCP_TOOL_TURNS
 
     tool_only = (
         '<|tool_call>call:tool_call:get_config_reference_section'
@@ -1786,7 +1786,7 @@ def test_chat_proxy_repeat_read_blocked_without_reexecution(monkeypatch):
     """An identical (name, args) read executes ONCE; the second call gets
     REPEAT_READ_FEEDBACK with no tool execution and a trivial payload,
     and a changed-args call still executes normally."""
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
     executed = []
 
     def fake_exec(call):
@@ -1794,7 +1794,7 @@ def test_chat_proxy_repeat_read_blocked_without_reexecution(monkeypatch):
                          json.dumps(call.get('arguments') or {}, sort_keys=True)))
         return f"result for {call['name']} #{len(executed)}"
 
-    monkeypatch.setattr(ai_routes, '_execute_tool_call', fake_exec)
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call', fake_exec)
 
     read_call = '```tool\n{"name": "read_user_config", "arguments": ' \
                 '{"filename": "printer.cfg"}}\n```'
@@ -1844,14 +1844,14 @@ def test_chat_proxy_repeat_guard_does_not_touch_unlisted_tools(monkeypatch):
     """Guard scope is literal and allow-listed: get_klippy_status (live
     state, not idempotent) is NOT in REPEAT_GUARD_TOOLS — identical
     repeats keep executing."""
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
     executed = []
 
     def fake_exec(call):
         executed.append(call['name'])
         return f"result for {call['name']} #{len(executed)}"
 
-    monkeypatch.setattr(ai_routes, '_execute_tool_call', fake_exec)
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call', fake_exec)
 
     status_call = '```tool\n{"name": "get_klippy_status", "arguments": {}}\n```'
     scripted = [status_call, status_call,
@@ -1891,7 +1891,7 @@ def test_chat_proxy_provider_empty_recovers_via_backstop(monkeypatch):
     # re-queries tool-less and recovers with real text. (The auto-search
     # fallback that once re-queried here first was deleted in the Phase-5
     # gate sweep.)
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     calls = []
 
@@ -1956,12 +1956,12 @@ def test_chat_proxy_local_reprompt_bumps_max_tokens(monkeypatch):
     # Local reasoning builds (llama.cpp --reasoning-budget) can exhaust a low
     # max_tokens invisibly and return empty content with finish_reason=length.
     # The tool-less re-prompt must raise the budget so the answer fits.
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
     monkeypatch.setattr(
-        ai_routes, '_execute_tool_call',
+        ai_provider_payload, '_execute_tool_call',
         lambda call: f"result for {call['name']}",
     )
-    max_turns = ai_routes.MAX_MCP_TOOL_TURNS
+    max_turns = ai_chat_proxy.MAX_MCP_TOOL_TURNS
 
     tool_only = (
         '<|tool_call>call:tool_call:get_config_reference_section'
@@ -2013,7 +2013,7 @@ def test_chat_proxy_local_reprompt_bumps_max_tokens(monkeypatch):
     reprompts = calls[-2:]
     assert len(reprompts) == 2
     for p in calls[-2:]:
-        assert p['max_tokens'] == ai_routes.EMPTY_REPROMPT_MAX_TOKENS == 4096
+        assert p['max_tokens'] == ai_chat_proxy.EMPTY_REPROMPT_MAX_TOKENS == 4096
         assert any(
             m.get('role') == 'system' and 'Do not call any tools' in m.get('content', '')
             for m in p['messages']
@@ -2024,7 +2024,7 @@ def test_chat_proxy_local_reprompt_bumps_max_tokens(monkeypatch):
     for p in calls[:max_turns + 1]:
         assert p['max_tokens'] == 1024
     for p in calls[max_turns + 1:]:
-        assert p['max_tokens'] == ai_routes.EMPTY_REPROMPT_MAX_TOKENS == 4096
+        assert p['max_tokens'] == ai_chat_proxy.EMPTY_REPROMPT_MAX_TOKENS == 4096
         assert any(
             m.get('role') == 'system' and 'Do not call any tools' in m.get('content', '')
             for m in p['messages']
@@ -2038,7 +2038,7 @@ def test_chat_proxy_local_reprompt_bumps_max_tokens(monkeypatch):
 
 
 def test_extract_native_tool_calls_preserves_google_extra_content():
-    calls = ai_routes._extract_native_tool_calls('chatgpt', {
+    calls = ai_provider_payload._extract_native_tool_calls('chatgpt', {
         'choices': [{'message': {
             'content': None,
             'tool_calls': [{
@@ -2056,7 +2056,7 @@ def test_extract_native_tool_calls_preserves_google_extra_content():
 
 
 def test_extract_native_tool_calls_without_extra_content_still_works():
-    calls = ai_routes._extract_native_tool_calls('chatgpt', {
+    calls = ai_provider_payload._extract_native_tool_calls('chatgpt', {
         'choices': [{'message': {
             'tool_calls': [{
                 'type': 'function',
@@ -2070,7 +2070,7 @@ def test_extract_native_tool_calls_without_extra_content_still_works():
 
 
 def test_build_native_tool_followup_echoes_extra_content():
-    messages = ai_routes._build_native_tool_followup(
+    messages = ai_provider_payload._build_native_tool_followup(
         'chatgpt',
         '',
         [{
@@ -2089,7 +2089,7 @@ def test_build_native_tool_followup_echoes_extra_content():
 
 
 def test_build_native_tool_followup_omits_extra_content_when_absent():
-    messages = ai_routes._build_native_tool_followup(
+    messages = ai_provider_payload._build_native_tool_followup(
         'chatgpt',
         '',
         [{'name': 'search_klipper_docs', 'arguments': {'query': 'bed_mesh'}, 'id': 'call_1'}],
@@ -2099,8 +2099,8 @@ def test_build_native_tool_followup_omits_extra_content_when_absent():
 
 
 def test_chat_proxy_native_tool_loop_preserves_google_thought_signature(monkeypatch):
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
-    monkeypatch.setattr(ai_routes, '_execute_tool_call', lambda call: f"result for {call['name']}")
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call', lambda call: f"result for {call['name']}")
 
     calls = []
 
@@ -2164,33 +2164,33 @@ def test_reference_route_returns_full_klipper_doc():
 # ── Tool call detail records ──────────────────────────────────────────
 
 def test_build_executed_tool_call_bounds_long_output():
-    record = ai_routes._build_executed_tool_call(
+    record = ai_provider_payload._build_executed_tool_call(
         {'name': 'read_user_config', 'arguments': {'filename': 'printer.cfg'}},
-        'x' * (ai_routes.TOOL_CALL_OUTPUT_MAX_CHARS + 100),
+        'x' * (ai_provider_payload.TOOL_CALL_OUTPUT_MAX_CHARS + 100),
     )
     assert record['name'] == 'read_user_config'
     assert record['output'].endswith('...[truncated]')
     assert record['outputTruncated'] is True
     assert len(record['output']) <= (
-        ai_routes.TOOL_CALL_OUTPUT_MAX_CHARS + len('...[truncated]')
+        ai_provider_payload.TOOL_CALL_OUTPUT_MAX_CHARS + len('...[truncated]')
     )
 
 
 def test_build_executed_tool_call_bounds_long_arguments():
-    big_args = {'filename': 'a' * (ai_routes.TOOL_CALL_ARGS_MAX_CHARS + 50)}
-    record = ai_routes._build_executed_tool_call(
+    big_args = {'filename': 'a' * (ai_provider_payload.TOOL_CALL_ARGS_MAX_CHARS + 50)}
+    record = ai_provider_payload._build_executed_tool_call(
         {'name': 'validate_macro', 'arguments': big_args}, 'ok'
     )
     assert record['name'] == 'validate_macro'
     assert record['outputTruncated'] is False
     assert record['arguments'].endswith('...[truncated]')
     assert len(record['arguments']) <= (
-        ai_routes.TOOL_CALL_ARGS_MAX_CHARS + len('...[truncated]')
+        ai_provider_payload.TOOL_CALL_ARGS_MAX_CHARS + len('...[truncated]')
     )
 
 
 def test_build_executed_tool_call_handles_non_json_arguments():
-    record = ai_routes._build_executed_tool_call(
+    record = ai_provider_payload._build_executed_tool_call(
         {'name': 'weird', 'arguments': object()}, 'ok'
     )
     assert record['name'] == 'weird'
@@ -2210,9 +2210,9 @@ def _hermetic_ai_files(monkeypatch, tmp_path):
     # Isolate every test from the developer's real state/history files:
     # with the resolver's fallback they are inputs now, so they must be
     # empty unless a test explicitly fills them.
-    monkeypatch.setattr(ai_routes, 'AI_DATA_DIR', tmp_path)
-    monkeypatch.setattr(ai_routes, 'AI_STATE_FILE', tmp_path / 'state.json')
-    monkeypatch.setattr(ai_routes, 'AI_HISTORY_FILE', tmp_path / 'history.json')
+    monkeypatch.setattr(ai_state_history, 'AI_DATA_DIR', tmp_path)
+    monkeypatch.setattr(ai_state_history, 'AI_STATE_FILE', tmp_path / 'state.json')
+    monkeypatch.setattr(ai_state_history, 'AI_HISTORY_FILE', tmp_path / 'history.json')
 
 
 def _fill_state_with_key(monkeypatch, tmp_path, key):
@@ -2231,7 +2231,7 @@ def test_ai_state_get_masks_stored_key(monkeypatch, tmp_path):
     _fill_state_with_key(monkeypatch, tmp_path, STORED_KEY)
     resp = client.get('/ai/state')
     assert resp.status_code == 200
-    assert resp.json()['settings']['apiKey'] == ai_routes.API_KEY_STORED_SENTINEL
+    assert resp.json()['settings']['apiKey'] == ai_state_history.API_KEY_STORED_SENTINEL
     assert resp.json()['settings']['hasApiKey'] is True
     assert STORED_KEY not in resp.text
     # The read must not mutate the file.
@@ -2248,7 +2248,7 @@ def test_ai_state_get_without_key_flags_unconfigured(monkeypatch, tmp_path):
 def test_ai_state_post_sentinel_preserves_stored_key(monkeypatch, tmp_path):
     _fill_state_with_key(monkeypatch, tmp_path, STORED_KEY)
     resp = client.post('/ai/state', json={
-        'settings': {'apiKey': ai_routes.API_KEY_STORED_SENTINEL,
+        'settings': {'apiKey': ai_state_history.API_KEY_STORED_SENTINEL,
                      'model': 'gpt-4o'},
         'messages': [],
     })
@@ -2282,33 +2282,33 @@ def test_ai_history_get_masks_stored_key(monkeypatch, tmp_path):
     ]})
     resp = client.get('/ai/history', params={'full': '1'})
     entry = resp.json()['conversations'][0]
-    assert entry['settings']['apiKey'] == ai_routes.API_KEY_STORED_SENTINEL
+    assert entry['settings']['apiKey'] == ai_state_history.API_KEY_STORED_SENTINEL
     assert STORED_KEY not in resp.text
 
 
 def test_resolve_api_key_precedence(monkeypatch, tmp_path):
     # The sentinel is a cross-language contract constant — pin the value.
-    assert ai_routes.API_KEY_STORED_SENTINEL == 'server' + '-' + 'stored'
+    assert ai_state_history.API_KEY_STORED_SENTINEL == 'server' + '-' + 'stored'
     _fill_state_with_key(monkeypatch, tmp_path, STORED_KEY)
     # Explicit typed key wins.
-    assert ai_routes._resolve_api_key('sk-typed') == 'sk-typed'
+    assert ai_provider_payload._resolve_api_key('sk-typed') == 'sk-typed'
     # Sentinel/empty fall through to the server-stored key WHEN the
     # call names the saved URL (key+URL are one pair, round-2).
     SAVED_URL = 'https://api.openai.com/v1/chat/completions'
-    assert ai_routes._resolve_api_key(
-        ai_routes.API_KEY_STORED_SENTINEL, SAVED_URL) == STORED_KEY
-    assert ai_routes._resolve_api_key('', SAVED_URL) == STORED_KEY
-    assert ai_routes._resolve_api_key(None, SAVED_URL) == STORED_KEY
+    assert ai_provider_payload._resolve_api_key(
+        ai_state_history.API_KEY_STORED_SENTINEL, SAVED_URL) == STORED_KEY
+    assert ai_provider_payload._resolve_api_key('', SAVED_URL) == STORED_KEY
+    assert ai_provider_payload._resolve_api_key(None, SAVED_URL) == STORED_KEY
     # Off-target URL: the stored key never rides along.
-    assert ai_routes._resolve_api_key('', 'https://evil.example/v1') == ''
+    assert ai_provider_payload._resolve_api_key('', 'https://evil.example/v1') == ''
     # Nothing stored -> empty string (the configured-check arms still fire).
     _fill_state_with_key(monkeypatch, tmp_path, '')
-    assert ai_routes._resolve_api_key('') == ''
+    assert ai_provider_payload._resolve_api_key('') == ''
 
 
 def test_chat_route_uses_server_stored_key(monkeypatch, tmp_path):
     _fill_state_with_key(monkeypatch, tmp_path, STORED_KEY)
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
     captured = {}
 
     def fake_post(url, headers, payload):
@@ -2356,8 +2356,8 @@ def test_models_route_uses_server_stored_key(monkeypatch, tmp_path):
 # ── AI state + history file storage ───────────────────────────────────
 
 def test_ai_state_roundtrip(monkeypatch, tmp_path):
-    monkeypatch.setattr(ai_routes, 'AI_DATA_DIR', tmp_path)
-    monkeypatch.setattr(ai_routes, 'AI_STATE_FILE', tmp_path / 'state.json')
+    monkeypatch.setattr(ai_state_history, 'AI_DATA_DIR', tmp_path)
+    monkeypatch.setattr(ai_state_history, 'AI_STATE_FILE', tmp_path / 'state.json')
 
     assert client.get('/ai/state').json() == {}
     saved = client.post('/ai/state', json={
@@ -2374,8 +2374,8 @@ def test_ai_state_roundtrip(monkeypatch, tmp_path):
 
 
 def test_ai_history_roundtrip(monkeypatch, tmp_path):
-    monkeypatch.setattr(ai_routes, 'AI_DATA_DIR', tmp_path)
-    monkeypatch.setattr(ai_routes, 'AI_HISTORY_FILE', tmp_path / 'history.json')
+    monkeypatch.setattr(ai_state_history, 'AI_DATA_DIR', tmp_path)
+    monkeypatch.setattr(ai_state_history, 'AI_HISTORY_FILE', tmp_path / 'history.json')
 
     assert client.get('/ai/history').json() == {}
     conversation_entry = {
@@ -2389,8 +2389,8 @@ def test_ai_history_roundtrip(monkeypatch, tmp_path):
 
 
 def test_ai_state_returns_empty_for_invalid_json(monkeypatch, tmp_path):
-    monkeypatch.setattr(ai_routes, 'AI_DATA_DIR', tmp_path)
-    monkeypatch.setattr(ai_routes, 'AI_STATE_FILE', tmp_path / 'state.json')
+    monkeypatch.setattr(ai_state_history, 'AI_DATA_DIR', tmp_path)
+    monkeypatch.setattr(ai_state_history, 'AI_STATE_FILE', tmp_path / 'state.json')
     (tmp_path / 'state.json').write_text('{not valid json', encoding='utf-8')
     assert client.get('/ai/state').json() == {}
 
@@ -2410,9 +2410,9 @@ RESIDUE_TAIL = ('<parameter=filename>\nprinter.cfg\n</parameter>\n'
 
 
 def test_strip_tool_residue_removes_orphan_native_markup():
-    assert ai_routes._strip_tool_residue(RESIDUE_TAIL) == ''
-    assert ai_routes._strip_tool_residue('Done.\n\n</tool_call>') == 'Done.'
-    assert ai_routes._strip_tool_residue(
+    assert ai_tool_parsing._strip_tool_residue(RESIDUE_TAIL) == ''
+    assert ai_tool_parsing._strip_tool_residue('Done.\n\n</tool_call>') == 'Done.'
+    assert ai_tool_parsing._strip_tool_residue(
         'Staged for review.\n\n<parameter=op>\ndelete_section\n</parameter>\n'
         '</function>\n</tool_call>') == 'Staged for review.'
 
@@ -2422,11 +2422,11 @@ def test_strip_tool_residue_keeps_macro_text_intact():
              '    {% if printer.toolhead.position.z < 2 %}\n'
              '        G1 Z5 F600\n'
              '    {% endif %}\n')
-    assert ai_routes._strip_tool_residue(macro) == macro.strip()
+    assert ai_tool_parsing._strip_tool_residue(macro) == macro.strip()
     # Only the '<name=' residue form is stripped; a documentation quote
     # written with a space must survive untouched.
     doc_quote = 'Klipper writes <parameter name="x">5</parameter> there.'
-    assert ai_routes._strip_tool_residue(doc_quote) == doc_quote
+    assert ai_tool_parsing._strip_tool_residue(doc_quote) == doc_quote
 
 
 class _FakeEditSession:
@@ -2443,7 +2443,7 @@ def test_empty_content_fallback_names_staged_changes():
         'key': 'max_velocity', 'value': '300'}})
     assert session.pending_edits, 'setup: the edit must stage'
 
-    out = ai_routes._empty_content_fallback(session)
+    out = ai_tool_parsing._empty_content_fallback(session)
     assert 'staged 1 change to printer.cfg' in out
     assert 'rephrasing' not in out
 
@@ -2452,14 +2452,14 @@ def test_empty_content_fallback_names_staged_changes():
         {'file': 'macros.cfg', 'op': 'add_section'},
     ])
     assert 'staged 2 changes to printer.cfg, macros.cfg' in \
-        ai_routes._empty_content_fallback(two_files)
+        ai_tool_parsing._empty_content_fallback(two_files)
 
 
 def test_empty_content_fallback_plain_stub_without_staged_work():
     plain = ("I wasn't able to generate a response. "
              "Please try rephrasing your question.")
-    assert ai_routes._empty_content_fallback(None) == plain
-    assert ai_routes._empty_content_fallback(_FakeEditSession([])) == plain
+    assert ai_tool_parsing._empty_content_fallback(None) == plain
+    assert ai_tool_parsing._empty_content_fallback(_FakeEditSession([])) == plain
 
 
 def _residue_reply(url, headers, payload):
@@ -2467,7 +2467,7 @@ def _residue_reply(url, headers, payload):
 
 
 def test_chat_residue_only_reply_never_reaches_the_bubble(monkeypatch):
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     def fake_post(url, headers, payload):
         return DummyResponse(_residue_reply(url, headers, payload), url=url)
@@ -2496,7 +2496,7 @@ def test_chat_residue_only_reply_never_reaches_the_bubble(monkeypatch):
 
 
 def test_chat_staged_edit_with_lost_summary_names_the_change(monkeypatch):
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
     calls = {'n': 0}
     tool_call = '```tool\n' + json.dumps({
         'name': 'config_edit',
@@ -2543,8 +2543,8 @@ def test_chat_proxy_stops_when_client_disconnects_mid_tool_loop(monkeypatch):
     # (turn_cap is 50 on the edit arm), holding the single-slot local
     # router. With the disconnect check the loop must stop before the
     # next provider call.
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
-    monkeypatch.setattr(ai_routes, '_execute_tool_call',
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call',
                         lambda call: f"result for {call['name']}")
 
     calls = []
@@ -2579,7 +2579,7 @@ def test_chat_proxy_stops_when_client_disconnects_mid_tool_loop(monkeypatch):
         apiUrl='https://api.openai.com/v1/chat/completions',
         apiProvider='chatgpt',
     )
-    asyncio.run(ai_routes.chat_proxy(req, GoneRequest()))
+    asyncio.run(ai_chat_proxy.chat_proxy(req, GoneRequest()))
 
     # The initial query runs, the tool executes once, then the guard sees
     # the client is gone and breaks — exactly one provider call, not 50.
@@ -2599,9 +2599,9 @@ def test_client_disconnected_helper_never_raises():
         async def is_disconnected(self):
             return False
 
-    assert asyncio.run(ai_routes._client_disconnected(Boom())) is False
-    assert asyncio.run(ai_routes._client_disconnected(Yes())) is True
-    assert asyncio.run(ai_routes._client_disconnected(No())) is False
+    assert asyncio.run(ai_chat_proxy._client_disconnected(Boom())) is False
+    assert asyncio.run(ai_chat_proxy._client_disconnected(Yes())) is True
+    assert asyncio.run(ai_chat_proxy._client_disconnected(No())) is False
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -2610,6 +2610,12 @@ def test_client_disconnected_helper_never_raises():
 # ════════════════════════════════════════════════════════════════════════
 
 import mcp_server  # noqa: E402  (group C mirror tests patch its path attrs)
+import api.ai_chat_proxy as ai_chat_proxy  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_provider_payload as ai_provider_payload  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_state_history as ai_state_history  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_tool_parsing as ai_tool_parsing  # noqa: E402 (LF-B1 seam repoint)
+import services.ai_context_overflow as ai_context_overflow  # noqa: E402 (LF-B1 seam repoint)
 
 
 @pytest.fixture
@@ -2620,8 +2626,8 @@ def _t48_stubs(monkeypatch):
     host's real config dirs and printer memory out of the picture so the
     loop/gate tests only see what they pass explicitly.
     """
-    monkeypatch.setattr(ai_routes, '_mirror_user_config_files', lambda: {})
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_provider_payload, '_mirror_user_config_files', lambda: {})
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
 
 # ── shared helpers ───────────────────────────────────────────────────
@@ -2684,7 +2690,7 @@ def _recording_execute(monkeypatch):
         executed.append(call['name'])
         return f"result for {call['name']}"
 
-    monkeypatch.setattr(ai_routes, '_execute_tool_call', _stub)
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call', _stub)
     return executed
 
 
@@ -2813,7 +2819,7 @@ def test_t48a_steer_with_edit_session(monkeypatch):
 
 @pytest.mark.usefixtures('_t48_stubs')
 def test_t48a_runaway_ceiling(monkeypatch):
-    monkeypatch.setattr(ai_routes, 'MAX_TOOL_OPS_PER_REQUEST', 3)
+    monkeypatch.setattr(ai_chat_proxy, 'MAX_TOOL_OPS_PER_REQUEST', 3)
     executed = _recording_execute(monkeypatch)
     rid = 't48a-ceiling-6'
     _script(monkeypatch, [
@@ -2848,7 +2854,7 @@ def test_t48a_tool_calls_in_one_response_capped_per_message(monkeypatch):
     resp = client.post('/ai/chat', json=_body(rid, editTools=False))
     assert resp.status_code == 200
     body = resp.json()
-    assert executed == ['search_klipper_docs'] * ai_routes.MAX_TOOL_CALLS_PER_MESSAGE, \
+    assert executed == ['search_klipper_docs'] * ai_chat_proxy.MAX_TOOL_CALLS_PER_MESSAGE, \
         'the cap overflow (11th declared call) must not execute'
     assert len(executed) == 10, \
         'the search-path cap constant drifted from 10 — reconcile the '\
@@ -2872,8 +2878,8 @@ def test_t48a_malformed_fence_reprompt(monkeypatch):
     assert body['content'] == 'Here you go.'
     # the re-prompt is pure format feedback — the broken draft is never quoted
     assert calls[1]['messages'][-1]['role'] == 'user'
-    assert calls[1]['messages'][-1]['content'] == ai_routes.MALFORMED_TOOL_FORMAT_FEEDBACK
-    assert ai_routes.MALFORMED_TOOL_REPROMPT_LIMIT == 1
+    assert calls[1]['messages'][-1]['content'] == ai_tool_parsing.MALFORMED_TOOL_FORMAT_FEEDBACK
+    assert ai_tool_parsing.MALFORMED_TOOL_REPROMPT_LIMIT == 1
 
 
 @pytest.mark.usefixtures('_t48_stubs')
@@ -2950,8 +2956,8 @@ def test_t48a_provider_overflow_error_body(monkeypatch):
         {'error': {'message': 'context_length_exceeded: prompt too long'}}])
     resp = client.post('/ai/chat', json=_body(None))
     body = resp.json()
-    assert body['errorCode'] == ai_routes.CONTEXT_OVERFLOW_ERROR_CODE
-    assert body['error'] == ai_routes.CONTEXT_OVERFLOW_MESSAGE
+    assert body['errorCode'] == ai_context_overflow.CONTEXT_OVERFLOW_ERROR_CODE
+    assert body['error'] == ai_context_overflow.CONTEXT_OVERFLOW_MESSAGE
 
 
 @pytest.mark.usefixtures('_t48_stubs')
@@ -2961,8 +2967,8 @@ def test_t48a_provider_overflow_http_400(monkeypatch):
         text='maximum context length is 2048 tokens')])
     resp = client.post('/ai/chat', json=_body(None))
     body = resp.json()
-    assert body['errorCode'] == ai_routes.CONTEXT_OVERFLOW_ERROR_CODE
-    assert body['error'] == ai_routes.CONTEXT_OVERFLOW_MESSAGE
+    assert body['errorCode'] == ai_context_overflow.CONTEXT_OVERFLOW_ERROR_CODE
+    assert body['error'] == ai_context_overflow.CONTEXT_OVERFLOW_MESSAGE
 
 
 @pytest.mark.usefixtures('_t48_stubs')
@@ -3174,7 +3180,7 @@ def test_t48b_macro_gated_tool_kickback(monkeypatch):
         executed.append(tool_call.get('name'))
         return f"result for {tool_call.get('name')}"
 
-    monkeypatch.setattr(ai_routes, '_execute_tool_call', spy_execute)
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call', spy_execute)
 
     def fake_post(url, headers, payload):
         payloads.append(payload)
@@ -3469,7 +3475,7 @@ def test_t48c_extract_yaml_style_call_parses_key_value_lines():
     text = ("<|tool_call|>search_klipper_docs\n"
             "query: bed_mesh\n"
             "mode: auto\n")
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert calls == [{"name": "search_klipper_docs",
                       "arguments": {"query": "bed_mesh", "mode": "auto"}}]
 
@@ -3480,16 +3486,16 @@ def test_t48c_extract_yaml_style_non_kv_line_stops_scan():
     text = ("<|tool_call|>search_klipper_docs\n"
             "plain prose line\n"
             "query: bed_mesh\n")
-    assert ai_routes._extract_tool_calls(text) == []
+    assert ai_tool_parsing._extract_tool_calls(text) == []
 
 
 # ── 2. seen-content dedupe (2896-2898, 3030-3032, 3049-3051, 3067-3072) ───
 
 def test_t48c_dedupe_pythonic_template_call_once_per_format():
-    s = ai_routes.TEMPLATE_SENTINEL
+    s = ai_tool_parsing.TEMPLATE_SENTINEL
     tmpl = (_LT + "|tool_call|" + ">call:tool_call:search_klipper_docs{query: "
             + s + "bed_mesh" + s + "}")
-    calls = ai_routes._extract_tool_calls(tmpl + "\n" + tmpl)
+    calls = ai_tool_parsing._extract_tool_calls(tmpl + "\n" + tmpl)
     assert calls == [{"name": "search_klipper_docs",
                       "arguments": {"query": "bed_mesh"}}]
 
@@ -3500,7 +3506,7 @@ def test_t48c_dedupe_identical_dsml_invokes_yields_one_call():
     dsml = (op + 'invoke name="search_klipper_docs">' + op
             + 'parameter name="query" string="true">bed_mesh' + cl
             + "parameter>" + cl + "invoke>")
-    calls = ai_routes._extract_tool_calls(dsml + "\n" + dsml)
+    calls = ai_tool_parsing._extract_tool_calls(dsml + "\n" + dsml)
     assert calls == [{"name": "search_klipper_docs",
                       "arguments": {"query": "bed_mesh"}}]
 
@@ -3509,7 +3515,7 @@ def test_t48c_dedupe_identical_bare_xml_invokes_yields_one_call():
     xml = (_LT + "tool_calls>" + _LT + 'invoke name="search_example_configs">'
            + _LT + 'parameter name="query">PC2 PC3' + _LT + "/parameter>"
            + _LT + "/invoke>" + _LT + "/tool_calls>")
-    calls = ai_routes._extract_tool_calls(xml + "\n" + xml)
+    calls = ai_tool_parsing._extract_tool_calls(xml + "\n" + xml)
     assert calls == [{"name": "search_example_configs",
                       "arguments": {"query": "PC2 PC3"}}]
 
@@ -3517,7 +3523,7 @@ def test_t48c_dedupe_identical_bare_xml_invokes_yields_one_call():
 def test_t48c_dedupe_identical_bracket_calls_yields_one_call():
     q = chr(39)
     brk = "[search_klipper_docs(query=" + q + "bed_mesh" + q + ")]"
-    calls = ai_routes._extract_tool_calls(brk + "\n" + brk)
+    calls = ai_tool_parsing._extract_tool_calls(brk + "\n" + brk)
     assert calls == [{"name": "search_klipper_docs",
                       "arguments": {"query": "bed_mesh"}}]
 
@@ -3530,16 +3536,16 @@ def test_t48c_recover_smart_quoted_body_still_invalid_returns_none():
     body = ("{" + chr(0x201c) + "name" + chr(0x201d) + ": "
             + chr(0x201c) + "search_klipper_docs" + chr(0x201d) + ", "
             + chr(0x201c) + "arguments" + chr(0x201d) + ": {},}")
-    assert ai_routes._recover_fenced_tool_call(body) is None
-    assert ai_routes._extract_tool_calls(_tool_fence(body)) == []
+    assert ai_tool_parsing._recover_fenced_tool_call(body) is None
+    assert ai_tool_parsing._extract_tool_calls(_tool_fence(body)) == []
 
 
 def test_t48c_recover_single_quoted_body_quote_flip_fails_returns_none():
     # 3382-3386: gate passes (' present, " absent) but the flip produces
     # invalid JSON because a value carries an internal apostrophe.
     body = "{'name': 'search_klipper_docs', 'note': 'don't panic'}"
-    assert ai_routes._recover_fenced_tool_call(body) is None
-    assert ai_routes._extract_tool_calls(_tool_fence(body)) == []
+    assert ai_tool_parsing._recover_fenced_tool_call(body) is None
+    assert ai_tool_parsing._extract_tool_calls(_tool_fence(body)) == []
 
 
 def test_t48c_recover_inner_quote_escape_retry_still_unparsable_none():
@@ -3547,10 +3553,10 @@ def test_t48c_recover_inner_quote_escape_retry_still_unparsable_none():
     # string, but json.loads(strict=False) of it still fails.
     body = ('{"name": "config_write", "arguments": {"file": "led.cfg", '
             '"content": "SET_FAN "rpm": 255 ok"}}')
-    escaped = ai_routes._escape_inner_quotes_json(body)
+    escaped = ai_tool_parsing._escape_inner_quotes_json(body)
     assert escaped  # scanner produced a (non-None) candidate
-    assert ai_routes._recover_fenced_tool_call(body) is None
-    assert ai_routes._extract_tool_calls(_tool_fence(body)) == []
+    assert ai_tool_parsing._recover_fenced_tool_call(body) is None
+    assert ai_tool_parsing._extract_tool_calls(_tool_fence(body)) == []
 
 
 # ── 4. _mirror_user_config_files (5387-5417) ──────────────────────────────
@@ -3568,7 +3574,7 @@ def test_t48c_mirror_precedence_and_backup_skip(tmp_path, monkeypatch):
     (sys_dir / "printer-20250810_142619.cfg").write_text("BAK")
     monkeypatch.setattr(mcp_server, "_system_config_path", lambda: sys_dir)
     monkeypatch.setattr(mcp_server, "LOCAL_CONFIGS_DIR", loc_dir)
-    files = ai_routes._mirror_user_config_files()
+    files = ai_provider_payload._mirror_user_config_files()
     assert files == {
         "shared.cfg": {"content": "LOCAL"},  # imported dir wins — matches the read resolver
         "sub/inc.cfg": {"content": "INC"},    # subdir keyed by rel posix path
@@ -3582,10 +3588,10 @@ def test_t48c_mirror_size_cap_skips_oversize_file(tmp_path, monkeypatch):
     scan.mkdir()
     (scan / "big.cfg").write_text("A" * 20)
     (scan / "ok.cfg").write_text("small")
-    monkeypatch.setattr(ai_routes, "_MIRROR_MAX_FILE_BYTES", 10)
+    monkeypatch.setattr(ai_provider_payload, "_MIRROR_MAX_FILE_BYTES", 10)
     monkeypatch.setattr(mcp_server, "_system_config_path", lambda: scan)
     monkeypatch.setattr(mcp_server, "LOCAL_CONFIGS_DIR", tmp_path / "none")
-    assert ai_routes._mirror_user_config_files() == {"ok.cfg": {"content": "small"}}
+    assert ai_provider_payload._mirror_user_config_files() == {"ok.cfg": {"content": "small"}}
 
 
 def test_t48c_mirror_budget_skipped_local_claims_name_from_lower_root(tmp_path, monkeypatch, caplog):
@@ -3599,11 +3605,11 @@ def test_t48c_mirror_budget_skipped_local_claims_name_from_lower_root(tmp_path, 
     loc_dir.mkdir()
     (loc_dir / "shared.cfg").write_text("LOCAL-OVER-BUDGET")
     (sys_dir / "shared.cfg").write_text("SYSTEM")
-    monkeypatch.setattr(ai_routes, "_MIRROR_MAX_FILE_BYTES", 10)
+    monkeypatch.setattr(ai_provider_payload, "_MIRROR_MAX_FILE_BYTES", 10)
     monkeypatch.setattr(mcp_server, "_system_config_path", lambda: sys_dir)
     monkeypatch.setattr(mcp_server, "LOCAL_CONFIGS_DIR", loc_dir)
     with caplog.at_level("WARNING"):
-        assert ai_routes._mirror_user_config_files() == {}
+        assert ai_provider_payload._mirror_user_config_files() == {}
     assert any("over budget cfg" in rec.message for rec in caplog.records)
 
 
@@ -3620,7 +3626,7 @@ def test_t48c_mirror_local_basename_blocks_lower_root_at_other_rel(tmp_path, mon
     (sys_dir / "shared.cfg").write_text("SYSTEM")
     monkeypatch.setattr(mcp_server, "_system_config_path", lambda: sys_dir)
     monkeypatch.setattr(mcp_server, "LOCAL_CONFIGS_DIR", loc_dir)
-    files = ai_routes._mirror_user_config_files()
+    files = ai_provider_payload._mirror_user_config_files()
     assert files == {"sub/shared.cfg": {"content": "LOCAL-SUB"}}
 
 
@@ -3635,7 +3641,7 @@ def test_t48c_mirror_unreadable_cfg_file_skipped_sibling_survives(tmp_path, monk
     monkeypatch.setattr(mcp_server, "_system_config_path", lambda: scan)
     monkeypatch.setattr(mcp_server, "LOCAL_CONFIGS_DIR", tmp_path / "none")
     try:
-        assert ai_routes._mirror_user_config_files() == {"good.cfg": {"content": "G"}}
+        assert ai_provider_payload._mirror_user_config_files() == {"good.cfg": {"content": "G"}}
     finally:
         broken.chmod(0o644)
 
@@ -3652,7 +3658,7 @@ def test_t48c_mirror_unreadable_scan_dir_oserror_branch(tmp_path, monkeypatch):
     try:
         bad.chmod(0)
         # The unreadable dir yields nothing; the healthy dir's files land.
-        assert ai_routes._mirror_user_config_files() == {"ok.cfg": {"content": "G"}}
+        assert ai_provider_payload._mirror_user_config_files() == {"ok.cfg": {"content": "G"}}
     finally:
         bad.chmod(0o755)  # restore so tmp cleanup works
 
@@ -3662,53 +3668,53 @@ def test_t48c_mirror_unreadable_scan_dir_oserror_branch(tmp_path, monkeypatch):
 def test_t48c_shape_memory_loads_valid_key_skips_bad_shape(tmp_path, monkeypatch):
     key_ok = "http://u" + chr(0) + "model"
     key_bad = "http://x" + chr(0) + "m2"
-    assert "tail_user" in ai_routes.PROVIDER_SHAPES
+    assert "tail_user" in ai_provider_payload.PROVIDER_SHAPES
     f = tmp_path / "shapes.json"
     f.write_text(json.dumps({key_ok: "tail_user", key_bad: "bogus"}))
-    monkeypatch.setattr(ai_routes, "_shape_file_path", lambda: f)
-    monkeypatch.setattr(ai_routes, "_shape_memory_loaded", False)
+    monkeypatch.setattr(ai_provider_payload, "_shape_file_path", lambda: f)
+    monkeypatch.setattr(ai_provider_payload, "_shape_memory_loaded", False)
     try:
-        ai_routes._ensure_shape_memory_loaded()
-        assert ai_routes._provider_shape_memory[("http://u", "model")] == "tail_user"
-        assert ("http://x", "m2") not in ai_routes._provider_shape_memory
+        ai_provider_payload._ensure_shape_memory_loaded()
+        assert ai_provider_payload._provider_shape_memory[("http://u", "model")] == "tail_user"
+        assert ("http://x", "m2") not in ai_provider_payload._provider_shape_memory
     finally:
-        ai_routes._provider_shape_memory.pop(("http://u", "model"), None)
+        ai_provider_payload._provider_shape_memory.pop(("http://u", "model"), None)
 
 
 def test_t48c_shape_memory_skips_non_string_keys_and_unknown_shapes(monkeypatch):
-    monkeypatch.setattr(ai_routes, "_shape_file_path",
+    monkeypatch.setattr(ai_provider_payload, "_shape_file_path",
                         lambda: Path(chr(47) + "dev" + chr(47) + "null"))
-    monkeypatch.setattr(ai_routes, "_load_ai_json", lambda _p: {
+    monkeypatch.setattr(ai_state_history, "_load_ai_json", lambda _p: {
         42: "tail_system",                      # non-string key -> skipped
         "u" + chr(0) + "m": "not_a_shape",      # shape not in PROVIDER_SHAPES
         "ok" + chr(0) + "m2": "merged",
     })
-    monkeypatch.setattr(ai_routes, "_shape_memory_loaded", False)
+    monkeypatch.setattr(ai_provider_payload, "_shape_memory_loaded", False)
     try:
-        ai_routes._ensure_shape_memory_loaded()
-        assert ("ok", "m2") in ai_routes._provider_shape_memory
-        assert ai_routes._provider_shape_memory[("ok", "m2")] == "merged"
-        assert all(k != 42 for k in ai_routes._provider_shape_memory)
-        assert ("u", "m") not in ai_routes._provider_shape_memory
+        ai_provider_payload._ensure_shape_memory_loaded()
+        assert ("ok", "m2") in ai_provider_payload._provider_shape_memory
+        assert ai_provider_payload._provider_shape_memory[("ok", "m2")] == "merged"
+        assert all(k != 42 for k in ai_provider_payload._provider_shape_memory)
+        assert ("u", "m") not in ai_provider_payload._provider_shape_memory
     finally:
-        ai_routes._provider_shape_memory.pop(("ok", "m2"), None)
+        ai_provider_payload._provider_shape_memory.pop(("ok", "m2"), None)
 
 
 def test_t48c_shape_memory_load_error_is_swallowed(tmp_path, monkeypatch):
     def boom(_p):
         raise RuntimeError("disk on fire")
-    monkeypatch.setattr(ai_routes, "_shape_file_path", lambda: tmp_path / "x.json")
-    monkeypatch.setattr(ai_routes, "_load_ai_json", boom)
-    monkeypatch.setattr(ai_routes, "_shape_memory_loaded", False)
-    ai_routes._ensure_shape_memory_loaded()  # must not raise
-    assert ai_routes._shape_memory_loaded is True
-    assert ("http://u", "model") not in ai_routes._provider_shape_memory
+    monkeypatch.setattr(ai_provider_payload, "_shape_file_path", lambda: tmp_path / "x.json")
+    monkeypatch.setattr(ai_state_history, "_load_ai_json", boom)
+    monkeypatch.setattr(ai_provider_payload, "_shape_memory_loaded", False)
+    ai_provider_payload._ensure_shape_memory_loaded()  # must not raise
+    assert ai_provider_payload._shape_memory_loaded is True
+    assert ("http://u", "model") not in ai_provider_payload._provider_shape_memory
 
 
 # ── 6. _prepare_messages fail-safe seams ──────────────────────────────────
 
 def _t48c_env(monkeypatch):
-    monkeypatch.setattr(ai_routes, "load_printer_memory", lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, "load_printer_memory", lambda: PrinterMemory())
     monkeypatch.delenv("KWC_NO_SYSTEM", raising=False)
     monkeypatch.delenv("KWC_MINIMAL_PROMPT", raising=False)
 
@@ -3729,26 +3735,26 @@ def test_t48c_prepare_messages_derivation_seams_fail_safe_and_success(monkeypatc
         raise RuntimeError("derivation exploded")
     ctx = {"printer.cfg": {"content": _CFG}}
     msgs = [{"role": "user", "content": "hi"}]
-    real_facts = ai_routes.derive_machine_facts
-    real_inv = ai_routes.derive_hardware_inventory
+    real_facts = ai_prompts.derive_machine_facts
+    real_inv = ai_prompts.derive_hardware_inventory
 
     _t48c_env(monkeypatch)
-    monkeypatch.setattr(ai_routes, "derive_machine_facts", boom)
-    prepared = ai_routes._prepare_messages(msgs, context_files=ctx)
+    monkeypatch.setattr(ai_prompts, "derive_machine_facts", boom)
+    prepared = ai_prompts._prepare_messages(msgs, context_files=ctx)
     assert prepared and prepared[0]["role"] == "system"
     seam = _seam(prepared)
     assert "DERIVED MACHINE FACTS" not in seam
     assert "DERIVED HARDWARE INVENTORY" in seam
 
-    monkeypatch.setattr(ai_routes, "derive_machine_facts", real_facts)
-    monkeypatch.setattr(ai_routes, "derive_hardware_inventory", boom)
-    prepared = ai_routes._prepare_messages(msgs, context_files=ctx)
+    monkeypatch.setattr(ai_prompts, "derive_machine_facts", real_facts)
+    monkeypatch.setattr(ai_prompts, "derive_hardware_inventory", boom)
+    prepared = ai_prompts._prepare_messages(msgs, context_files=ctx)
     seam = _seam(prepared)
     assert "DERIVED HARDWARE INVENTORY" not in seam
     assert "DERIVED MACHINE FACTS" in seam
 
-    monkeypatch.setattr(ai_routes, "derive_hardware_inventory", real_inv)
-    prepared = ai_routes._prepare_messages(msgs, context_files=ctx)
+    monkeypatch.setattr(ai_prompts, "derive_hardware_inventory", real_inv)
+    prepared = ai_prompts._prepare_messages(msgs, context_files=ctx)
     seam = _seam(prepared)
     assert "DERIVED MACHINE FACTS" in seam
     assert "DERIVED HARDWARE INVENTORY" in seam
@@ -3759,8 +3765,8 @@ def test_t48c_prepare_messages_survives_ledger_render_raises(monkeypatch):
     def boom(*_a, **_k):
         raise RuntimeError("ledger exploded")
     _t48c_env(monkeypatch)
-    monkeypatch.setattr(ai_routes, "_render_work_ledger", boom)
-    prepared = ai_routes._prepare_messages(
+    monkeypatch.setattr(ai_prompts, "_render_work_ledger", boom)
+    prepared = ai_prompts._prepare_messages(
         [{"role": "user", "content": "hi"}],
         work_ledger=[{"turn": 1, "summary": "did a thing"}],
         work_ledger_current_turn=1)
@@ -3772,35 +3778,35 @@ def test_t48c_prepare_messages_survives_observation_raises(monkeypatch):
     def boom(*_a, **_k):
         raise RuntimeError("observation exploded")
     _t48c_env(monkeypatch)
-    monkeypatch.setattr(ai_routes, "_runtime_error_observation", boom)
-    prepared = ai_routes._prepare_messages([{"role": "user", "content": "hi"}])
+    monkeypatch.setattr(ai_prompts, "_runtime_error_observation", boom)
+    prepared = ai_prompts._prepare_messages([{"role": "user", "content": "hi"}])
     assert isinstance(prepared, list) and prepared
 
 
 def test_t48c_prepare_messages_empty_messages_env_arms(monkeypatch):
     # 1407: empty messages + no_system False -> exactly ONE system message.
     _t48c_env(monkeypatch)
-    prepared = ai_routes._prepare_messages([])
+    prepared = ai_prompts._prepare_messages([])
     assert len(prepared) == 1
     assert prepared[0]["role"] == "system"
     # no_system arm: [] (line 1407's empty list side).
     monkeypatch.setenv("KWC_NO_SYSTEM", "1")
-    assert ai_routes._prepare_messages([]) == []
+    assert ai_prompts._prepare_messages([]) == []
     # minimal arm: the tools-only system message only.
     monkeypatch.delenv("KWC_NO_SYSTEM")
     monkeypatch.setenv("KWC_MINIMAL_PROMPT", "1")
-    prepared = ai_routes._prepare_messages([])
+    prepared = ai_prompts._prepare_messages([])
     assert len(prepared) == 1 and prepared[0]["role"] == "system"
     assert "Available Tools" in prepared[0]["content"]
-    assert ai_routes.SYSTEM_PROMPT not in prepared[0]["content"]
+    assert ai_prompts.SYSTEM_PROMPT not in prepared[0]["content"]
 
 
 # ── 7. _extract_native_tool_calls (4171, 4188-4189, 4208-4209) ────────────
 
 def test_t48c_native_anthropic_missing_content_list_returns_none():
     # 4171: provider data lacks the expected container -> early None.
-    assert ai_routes._extract_native_tool_calls("anthropic", {}) is None
-    assert ai_routes._extract_native_tool_calls(
+    assert ai_provider_payload._extract_native_tool_calls("anthropic", {}) is None
+    assert ai_provider_payload._extract_native_tool_calls(
         "anthropic", {"content": "not-a-list"}) is None
 
 
@@ -3810,11 +3816,11 @@ def test_t48c_native_skips_non_function_and_blank_name_calls():
         {"type": "thinking", "text": "hmm"},
         {"type": "function", "function": {"name": "", "arguments": "{}"}},
     ]}}]}
-    assert ai_routes._extract_native_tool_calls("openai-compatible", data) is None
+    assert ai_provider_payload._extract_native_tool_calls("openai-compatible", data) is None
 
 
 def test_t48c_native_malformed_choices_envelope_returns_none():
     # 4208-4209: any raise inside the envelope walk is caught -> None.
-    assert ai_routes._extract_native_tool_calls("chatgpt", {"choices": []}) is None
-    assert ai_routes._extract_native_tool_calls(
+    assert ai_provider_payload._extract_native_tool_calls("chatgpt", {"choices": []}) is None
+    assert ai_provider_payload._extract_native_tool_calls(
         "chatgpt", {"choices": "not-a-list"}) is None

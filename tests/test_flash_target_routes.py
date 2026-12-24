@@ -121,6 +121,9 @@ def test_flash_state_route_includes_print_guard(monkeypatch, tmp_path):
     """r2-03 wiring: the dialog-facing GET carries print_guard (opt-in at the
     service layer); config checkout/kconfig stubs keep it HTTP-free."""
     import services.flash_targets as flash_targets_module
+    # LF-B4: kconfig engine lives in services.kconfig_io; device_scan binds its
+    # own copy of native_services names — patch both sides of dual bindings.
+    import services.kconfig_io as kconfig_io_module
 
     config = tmp_path / '.config'
     config.write_text('CONFIG_MACH_AVR=y\n', encoding='utf-8')
@@ -138,11 +141,11 @@ def test_flash_state_route_includes_print_guard(monkeypatch, tmp_path):
         def unset_values(self):
             pass
 
-    monkeypatch.setattr(flash_targets_module, '_load_target_kconfig_state',
+    monkeypatch.setattr(kconfig_io_module, '_load_target_kconfig_state',
                         lambda target, checkout_path: (object(), _ShimKconf(), config))
-    monkeypatch.setattr(flash_targets_module, '_serialize_kconfig_fields',
+    monkeypatch.setattr(kconfig_io_module, '_serialize_kconfig_fields',
                         lambda kconfiglib, kconf, help_limit=0: [])
-    monkeypatch.setattr(flash_targets_module, '_query_moonraker_print_status',
+    monkeypatch.setattr('services.moonraker_status._query_moonraker_print_status',
                         lambda *a, **k: {'is_printing': False, 'print_state': 'unknown',
                                          'print_filename': None})
 
@@ -891,7 +894,7 @@ def test_apply_config_symlink_escape_skip_and_reject(monkeypatch, tmp_path):
 
 
 def test_klipper_control_routes_success_and_error_mapping(monkeypatch):
-    monkeypatch.setattr(native_routes, 'firmware_restart_klipper', lambda: {
+    monkeypatch.setattr('services.klipper_rpc.firmware_restart_klipper', lambda: {
         'status': 'ok', 'method': 'gcode/firmware_restart', 'socket_path': '/tmp/klippy_uds',
     })
     ok = client.post('/api/native/klipper/firmware-restart')
@@ -899,13 +902,13 @@ def test_klipper_control_routes_success_and_error_mapping(monkeypatch):
     assert ok.json()['status'] == 'ok'
 
     monkeypatch.setattr(
-        native_routes, 'firmware_restart_klipper',
+        'services.klipper_rpc.firmware_restart_klipper',
         lambda: (_ for _ in ()).throw(FileNotFoundError('no socket')),
     )
     assert client.post('/api/native/klipper/firmware-restart').status_code == 503
 
     monkeypatch.setattr(
-        native_routes, 'firmware_restart_klipper',
+        'services.klipper_rpc.firmware_restart_klipper',
         lambda: (_ for _ in ()).throw(RuntimeError('api error')),
     )
     assert client.post('/api/native/klipper/firmware-restart').status_code == 500

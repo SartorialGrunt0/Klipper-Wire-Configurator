@@ -25,6 +25,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 import api.ai_routes as ai_routes  # noqa: E402
 from main import app  # noqa: E402
 from api.printer_memory_routes import PrinterMemory  # noqa: E402
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_provider_payload as ai_provider_payload  # noqa: E402 (LF-B1 seam repoint)
+import services.ai_edit_tools as ai_edit_tools  # noqa: E402 (LF-B1 seam repoint)
 
 client = TestClient(app)
 
@@ -71,8 +74,8 @@ class ScriptedClient:
 
 @pytest.fixture()
 def blank_memory(monkeypatch):
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
-    monkeypatch.setattr(ai_routes, '_execute_tool_call', lambda call: f"result for {call['name']}")
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call', lambda call: f"result for {call['name']}")
 
 
 def _chat(payload_over, replies, monkeypatch):
@@ -209,7 +212,7 @@ def test_verdict_guard_history_feed_strips_full_tool_markup(blank_memory, monkey
     </tool_call> residue on the final answer must not be fed back (pre-fix
     MCP-only leaves it and this assertion fails)."""
     monkeypatch.setattr(
-        ai_routes, '_execute_tool_call',
+        ai_provider_payload, '_execute_tool_call',
         lambda call: SIM_FAIL_OUTPUT if call['name'] == 'simulate_macro'
         else '{"status": "applied"}',
     )
@@ -413,7 +416,7 @@ def test_ack_guard_edit_prose_nudge_owns_inert_draft(blank_memory, monkeypatch):
     # ack guard silent (edit-prose nudge consumed the turn instead)
     assert body['usage']['ackReprompts'] == 0
     injected = scripted.payloads[1]['messages'][-1]
-    assert injected['content'] == ai_routes.EDIT_NUDGE_TEXT_NATIVE
+    assert injected['content'] == ai_edit_tools.EDIT_NUDGE_TEXT_NATIVE
 
 
 # ── Progress registry + endpoint (6.5.1 / 6.5.3) ───────────────────────
@@ -422,7 +425,7 @@ def test_ack_guard_edit_prose_nudge_owns_inert_draft(blank_memory, monkeypatch):
 def test_progress_emitted_before_execution_and_cleared(blank_memory, monkeypatch):
     seen = {}
 
-    real_async = ai_routes._execute_tool_call_async
+    real_async = ai_provider_payload._execute_tool_call_async
 
     async def spy(call):
         # Mid-execution, the poll must already see THIS batch (emit point
@@ -431,7 +434,7 @@ def test_progress_emitted_before_execution_and_cleared(blank_memory, monkeypatch
         seen['entry'] = dict(entry) if entry else None
         return await real_async(call)
 
-    monkeypatch.setattr(ai_routes, '_execute_tool_call_async', spy)
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call_async', spy)
 
     body, _ = _chat(
         {'requestId': 'prog-1',
@@ -494,7 +497,7 @@ def test_progress_narration_text_protocol_stripped(blank_memory, monkeypatch):
         seen['narration'] = entry['narration'] if entry else None
         return f"result for {call['name']}"
 
-    monkeypatch.setattr(ai_routes, '_execute_tool_call_async', spy)
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call_async', spy)
 
     _chat(
         {'requestId': 'prog-text-1',
@@ -525,7 +528,7 @@ def test_progress_dedupe_identical_consecutive_narration(blank_memory, monkeypat
             seen['turns'] = list(entry['turns'])
         return f"result for {call['name']}"
 
-    monkeypatch.setattr(ai_routes, '_execute_tool_call_async', spy)
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call_async', spy)
     _chat(
         {'requestId': 'prog-dup-2',
          'messages': [{'role': 'user', 'content': 'What does [bed_mesh] horizontal_move_z do?'}]},

@@ -36,11 +36,15 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import api.ai_routes as ai_routes  # noqa: E402
 from main import app  # noqa: E402
-from services.ai_edit_tools import (  # noqa: E402
-    EditSession,
+from services import approval as approval_mod  # noqa: E402
+from services.ai_edit_tools import EditSession  # noqa: E402
+from services.approval import (  # noqa: E402
     create_approval,
     format_approval_result,
 )
+import api.ai_chat_proxy as ai_chat_proxy  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_provider_payload as ai_provider_payload  # noqa: E402 (LF-B1 seam repoint)
 
 client = TestClient(app)
 
@@ -108,7 +112,7 @@ class _ScriptedClient:
 def _install(monkeypatch, replies):
     from api.printer_memory_routes import PrinterMemory
     scripted = _ScriptedClient(replies)
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
     monkeypatch.setattr(ai_routes.httpx, 'AsyncClient', lambda *a, **k: scripted)
     return scripted
 
@@ -173,7 +177,7 @@ def _gate_bg(tool_call, request_id, ctx=None):
     session = box['session']
 
     async def run_gate():
-        box['out'] = await ai_routes._run_approval_gate(
+        box['out'] = await ai_provider_payload._run_approval_gate(
             session, tool_call, None, request_id, ai_routes.logger)
 
     def thread_main():
@@ -317,7 +321,7 @@ def test_dormant_gate_manual_edit_clean_reapply(edit_flag):
 
 
 def test_dormant_gate_timeout_auto_declines(edit_flag, monkeypatch):
-    monkeypatch.setattr(ai_routes, 'APPROVAL_TIMEOUT_SECONDS', 0.4)
+    monkeypatch.setattr(approval_mod, 'APPROVAL_TIMEOUT_SECONDS', 0.4)
     t, box = _gate_bg(_call(SET_ACCEL), 'dormant-timeout-1')
     t.join(timeout=10)
     assert 'error' not in box, box['error']
@@ -335,11 +339,11 @@ def test_dormant_gate_one_card_at_a_time(edit_flag):
     box = {}
 
     async def run_two():
-        first = await ai_routes._run_approval_gate(
+        first = await ai_provider_payload._run_approval_gate(
             session, _call(SET_ACCEL), None, 'dormant-serial-1',
             ai_routes.logger)
         box['first'] = first
-        box['second'] = await ai_routes._run_approval_gate(
+        box['second'] = await ai_provider_payload._run_approval_gate(
             session, _call(second), None, 'dormant-serial-1',
             ai_routes.logger)
 
@@ -347,7 +351,7 @@ def test_dormant_gate_one_card_at_a_time(edit_flag):
     t.start()
     card1 = _wait_card('dormant-serial-1')
     assert card1['summary']
-    from services.ai_edit_tools import _pending_approvals
+    from services.approval import _pending_approvals
     only = [a for a in _pending_approvals.values()
             if a.request_id == 'dormant-serial-1']
     assert len(only) == 1
@@ -375,9 +379,9 @@ def test_dormant_gate_has_no_env_default_within_it():
     was the harness request field, which is inert now that the edit path
     does not call the gate at all."""
     import inspect
-    gate_src = inspect.getsource(ai_routes._run_approval_gate)
+    gate_src = inspect.getsource(ai_provider_payload._run_approval_gate)
     assert 'environ' not in gate_src
-    edit_path = inspect.getsource(ai_routes.chat_proxy)
+    edit_path = inspect.getsource(ai_chat_proxy.chat_proxy)
     assert 'autoApproveEdits' not in edit_path
     assert '_run_approval_gate' not in edit_path
 
@@ -416,7 +420,7 @@ def test_create_approval_requires_a_running_loop():
 
 
 def test_decline_reason_and_timeout_note_wording():
-    from services.ai_edit_tools import format_approval_result
+    from services.approval import format_approval_result
     content, details = format_approval_result('config_edit', {
         'decision': 'declined', 'reason': 'too aggressive for my frame'})
     assert details is None
@@ -461,7 +465,7 @@ _RUNTIME_ADVISORY = {'severity': 'warning',
 
 
 def test_approved_result_carries_the_runtime_escalation():
-    from services.ai_edit_tools import format_approval_result
+    from services.approval import format_approval_result
     content, details = format_approval_result('config_edit', {
         'decision': 'approved',
         'summary': 'added section [gcode_macro CIRCLE_HOME] to printer.cfg',
@@ -476,7 +480,7 @@ def test_approved_result_carries_the_runtime_escalation():
 
 
 def test_approved_result_keeps_cosmetic_advisories_without_escalation():
-    from services.ai_edit_tools import format_approval_result
+    from services.approval import format_approval_result
     content, _ = format_approval_result('config_edit', {
         'decision': 'approved', 'summary': 'renamed a macro',
         'advisories': [
@@ -492,7 +496,7 @@ def test_approved_result_keeps_cosmetic_advisories_without_escalation():
 
 
 def test_approved_rename_carries_the_stale_caller_directive():
-    from services.ai_edit_tools import format_approval_result
+    from services.approval import format_approval_result
     content, _ = format_approval_result('config_edit', {
         'decision': 'approved',
         'summary': 'renamed [gcode_macro Level_Bed] to [gcode_macro BED_LEVEL]',
@@ -510,7 +514,7 @@ def test_approved_rename_carries_the_stale_caller_directive():
 
 
 def test_approved_result_without_details_is_unchanged():
-    from services.ai_edit_tools import format_approval_result
+    from services.approval import format_approval_result
     content, details = format_approval_result('config_edit', {
         'decision': 'approved', 'summary': 'noop'})
     assert details is None
@@ -675,7 +679,7 @@ def test_staged_edits_are_published_live_on_the_progress_rail(
         # FINAL query, while the request is still open.
         _final_reply('Staged.'),
     ])
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
     monkeypatch.setattr(ai_routes.httpx, 'AsyncClient', lambda *a, **k: slow)
 
     resp = client.post('/ai/chat', json=_chat_payload('post-hoc-live-1'))

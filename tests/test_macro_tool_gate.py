@@ -27,6 +27,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import api.ai_routes as ai_routes  # noqa: E402
 from main import app  # noqa: E402
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_provider_payload as ai_provider_payload  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_tool_parsing as ai_tool_parsing  # noqa: E402 (LF-B1 seam repoint)
 
 client = TestClient(app)
 
@@ -112,7 +115,7 @@ def install(monkeypatch):
     from api.printer_memory_routes import PrinterMemory
     monkeypatch.delenv('KWC_MINIMAL_PROMPT', raising=False)
     monkeypatch.delenv('KWC_NO_SYSTEM', raising=False)
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     def _install(replies):
         scripted = _ScriptedClient(replies)
@@ -134,20 +137,20 @@ def _payload_text(payload):
 # ── Registry law ─────────────────────────────────────────────────────────────
 
 def test_registry_declares_the_gated_surface():
-    entry = ai_routes._SKILL_REGISTRY[ai_routes.MACRO_SKILL_NAME]
+    entry = ai_prompts._SKILL_REGISTRY[ai_prompts.MACRO_SKILL_NAME]
     assert set(entry["gates_tools"]) == GATED
     # config-editing keeps the SOLE write unlock
-    for name, e in ai_routes._SKILL_REGISTRY.items():
-        if name != ai_routes.MACRO_SKILL_NAME:
+    for name, e in ai_prompts._SKILL_REGISTRY.items():
+        if name != ai_prompts.MACRO_SKILL_NAME:
             assert not set(e.get("gates_tools", [])) & GATED
-    assert ai_routes._SKILL_REGISTRY[ai_routes.EDIT_SKILL_NAME]["gates_write"]
+    assert ai_prompts._SKILL_REGISTRY[ai_prompts.EDIT_SKILL_NAME]["gates_write"]
 
 
 # ── Builder units: BOTH surfaces, lock-step ──────────────────────────────────
 
 @pytest.mark.parametrize("edit_capable", [False, True])
 def test_native_tools_hidden_while_gate_closed(edit_capable):
-    names = {t["function"]["name"] for t in ai_routes._build_native_tools(
+    names = {t["function"]["name"] for t in ai_provider_payload._build_native_tools(
         edit_capable, skill_active=False, macro_skill_active=False)}
     assert not (names & GATED)
     # load_skill is advertised on EVERY arm — the read-only path needs it
@@ -157,14 +160,14 @@ def test_native_tools_hidden_while_gate_closed(edit_capable):
 
 @pytest.mark.parametrize("edit_capable", [False, True])
 def test_native_tools_present_when_armed(edit_capable):
-    names = {t["function"]["name"] for t in ai_routes._build_native_tools(
+    names = {t["function"]["name"] for t in ai_provider_payload._build_native_tools(
         edit_capable, skill_active=True, macro_skill_active=True)}
     assert GATED <= names
 
 
 @pytest.mark.parametrize("macro_active,expect_present", [(False, False), (True, True)])
 def test_head_snippets_lock_step_with_native(macro_active, expect_present):
-    head = ai_routes._build_mcp_tool_context(
+    head = ai_prompts._build_mcp_tool_context(
         edit_capable=True, skill_active=True, macro_skill_active=macro_active)
     for tool in GATED:
         assert (f"- {tool}:" in head) is expect_present
@@ -173,10 +176,10 @@ def test_head_snippets_lock_step_with_native(macro_active, expect_present):
 def test_head_shows_skill_index_while_macro_gate_closed():
     # Edit gate OPEN but macro gate CLOSED: the index must still ride —
     # it is the model's only pointer at the locked macro tools.
-    head = ai_routes._build_mcp_tool_context(
+    head = ai_prompts._build_mcp_tool_context(
         edit_capable=True, skill_active=True, macro_skill_active=False)
     assert "<available_skills>" in head
-    assert ai_routes.MACRO_SKILL_NAME in head
+    assert ai_prompts.MACRO_SKILL_NAME in head
 
 
 def test_route_forwards_macro_arm_into_the_text_head(install):
@@ -209,7 +212,7 @@ def test_route_forwards_macro_arm_into_the_text_head(install):
 def test_skill_index_names_the_unlocked_tools():
     # The activation lever is the index text (measured law): it must NAME
     # what loading unlocks, incl. validating/checking as a trigger.
-    text = ai_routes._SKILL_INDEX_BLOCK.lower()
+    text = ai_prompts._SKILL_INDEX_BLOCK.lower()
     assert "validate_macro" in text and "simulate_macro" in text
     assert "validat" in text  # checking/validating counts, not just writing
 
@@ -260,7 +263,7 @@ def test_closed_gate_call_kicks_back_and_never_executes(install, monkeypatch):
     # not execute (validate_macro would touch the real validator).
     calls = []
     monkeypatch.setattr(
-        ai_routes._mcp_server, "_handle_validate_macro",
+        ai_tool_parsing._mcp_server, "_handle_validate_macro",
         lambda *a, **k: calls.append(1))
     scripted = install([
         _text_tool_block('validate_macro', {'macro_text': '[gcode_macro X]\ngcode:\n  G28'}),
@@ -279,7 +282,7 @@ def test_closed_gate_call_kicks_back_and_never_executes(install, monkeypatch):
 def test_armed_gate_executes_normally(install, monkeypatch):
     hits = []
     monkeypatch.setattr(
-        ai_routes._mcp_server, "_handle_validate_macro",
+        ai_tool_parsing._mcp_server, "_handle_validate_macro",
         lambda args: (hits.append(1) or
                       json.dumps({"errors": [], "warnings": []})))
     scripted = install([
