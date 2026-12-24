@@ -36,6 +36,7 @@ def _setattr_native_bound(monkeypatch, name, value):
         if hasattr(_mod, name):
             monkeypatch.setattr(_mod, name, value)
 import services.native_services as native_services  # noqa: E402
+import services.moonraker_status as moonraker_status  # noqa: E402
 import services.secure_state as secure_state  # noqa: E402
 
 client = TestClient(main_mod.app)
@@ -455,11 +456,11 @@ def _moonraker_shape(monkeypatch, resp=None, connect_fails=False):
             if connect_fails:
                 raise httpx.ConnectError('nothing here')
             return resp
-    monkeypatch.setattr(native_services.httpx, 'Client', FakeClient)
-    monkeypatch.setattr(native_services, '_moonraker_api_key', lambda: '')
-    monkeypatch.setattr(native_services, '_moonraker_base_urls',
+    monkeypatch.setattr(moonraker_status.httpx, 'Client', FakeClient)
+    monkeypatch.setattr(moonraker_status, '_moonraker_api_key', lambda: '')
+    monkeypatch.setattr(moonraker_status, '_moonraker_base_urls',
                         lambda: ['http://127.0.0.1:7125'])
-    return native_services._query_moonraker_print_status()
+    return moonraker_status._query_moonraker_print_status()
 
 
 def test_moonraker_answered_but_unreadable_is_unknown(monkeypatch):

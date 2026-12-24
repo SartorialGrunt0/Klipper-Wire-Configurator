@@ -22,6 +22,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
 import services.native_services as native_services  # noqa: E402
+import services.klipper_rpc as klipper_rpc  # noqa: E402
+import services.moonraker_status as moonraker_status  # noqa: E402
 
 
 def test_query_canbus_uuids_captures_observed_applications(monkeypatch):
@@ -62,16 +64,16 @@ def test_query_canbus_uuids_captures_observed_applications(monkeypatch):
 
 def test_klipper_socket_candidates_env_dedupe_and_dedupe_pi_user(monkeypatch):
     monkeypatch.delenv('KWC_KLIPPER_SOCKET', raising=False)
-    monkeypatch.setattr(native_services.getpass, 'getuser', lambda: 'pi')
-    paths = [str(p) for p in native_services._klipper_socket_candidates()]
+    monkeypatch.setattr(klipper_rpc.getpass, 'getuser', lambda: 'pi')
+    paths = [str(p) for p in klipper_rpc._klipper_socket_candidates()]
     assert paths == [
         '/tmp/klippy_uds',
         '/home/pi/printer_data/comms/klippy.sock',
     ]
 
     monkeypatch.setenv('KWC_KLIPPER_SOCKET', '/tmp/klippy_uds')
-    monkeypatch.setattr(native_services.getpass, 'getuser', lambda: 'alice')
-    paths = [str(p) for p in native_services._klipper_socket_candidates()]
+    monkeypatch.setattr(klipper_rpc.getpass, 'getuser', lambda: 'alice')
+    paths = [str(p) for p in klipper_rpc._klipper_socket_candidates()]
     assert paths[0] == '/tmp/klippy_uds'
     assert paths.count('/tmp/klippy_uds') == 1
     assert '/home/alice/printer_data/comms/klippy.sock' in paths
@@ -132,11 +134,11 @@ def _frame(obj, split=False):
 
 def test_send_klipper_request_missing_socket_raises(monkeypatch, tmp_path):
     monkeypatch.setattr(
-        native_services, '_klipper_socket_candidates',
+        klipper_rpc, '_klipper_socket_candidates',
         lambda: [tmp_path / 'nope.sock'],
     )
     with pytest.raises(FileNotFoundError, match='Klipper API socket not found'):
-        native_services._send_klipper_request('info')
+        klipper_rpc._send_klipper_request('info')
 
 
 def test_send_klipper_request_success_with_split_frames_and_ignored_ids(monkeypatch, sock_dir):
@@ -150,11 +152,11 @@ def test_send_klipper_request_success_with_split_frames_and_ignored_ids(monkeypa
     )
     server, stop, thread = _start_unix_server(sock_path, [payload])
     monkeypatch.setattr(
-        native_services, '_klipper_socket_candidates', lambda: [sock_path],
+        klipper_rpc, '_klipper_socket_candidates', lambda: [sock_path],
     )
 
     try:
-        result = native_services._send_klipper_request('objects/query', {'x': 1}, timeout=2.0)
+        result = klipper_rpc._send_klipper_request('objects/query', {'x': 1}, timeout=2.0)
     finally:
         stop.set()
         server.close()
@@ -168,10 +170,10 @@ def test_send_klipper_request_error_dict_and_plain_error(monkeypatch, sock_dir):
     server, stop, thread = _start_unix_server(
         sock_path, [_frame({'id': 1, 'error': {'message': 'boom'}})],
     )
-    monkeypatch.setattr(native_services, '_klipper_socket_candidates', lambda: [sock_path])
+    monkeypatch.setattr(klipper_rpc, '_klipper_socket_candidates', lambda: [sock_path])
     try:
         with pytest.raises(RuntimeError, match='Klipper API error: boom'):
-            native_services._send_klipper_request('info', timeout=2.0)
+            klipper_rpc._send_klipper_request('info', timeout=2.0)
     finally:
         stop.set()
         server.close()
@@ -183,7 +185,7 @@ def test_send_klipper_request_error_dict_and_plain_error(monkeypatch, sock_dir):
     )
     try:
         with pytest.raises(RuntimeError, match='Klipper API error: plain failure'):
-            native_services._send_klipper_request('info', timeout=2.0)
+            klipper_rpc._send_klipper_request('info', timeout=2.0)
     finally:
         stop2.set()
         server2.close()
@@ -198,10 +200,10 @@ def test_send_klipper_request_falls_back_to_next_candidate(monkeypatch, sock_dir
         good_path, [_frame({'id': 1, 'result': {'from': 'good'}})],
     )
     monkeypatch.setattr(
-        native_services, '_klipper_socket_candidates', lambda: [bad_path, good_path],
+        klipper_rpc, '_klipper_socket_candidates', lambda: [bad_path, good_path],
     )
     try:
-        result = native_services._send_klipper_request('info', timeout=2.0)
+        result = klipper_rpc._send_klipper_request('info', timeout=2.0)
     finally:
         bad_stop.set()
         bad_server.close()
@@ -216,10 +218,10 @@ def test_send_klipper_request_falls_back_to_next_candidate(monkeypatch, sock_dir
 def test_send_klipper_request_timeout_and_wrong_id_only(monkeypatch, sock_dir):
     slow_path = sock_dir / 'slow.sock'
     server, stop, thread = _start_unix_server(slow_path, 0.4)  # sleeps past client timeout
-    monkeypatch.setattr(native_services, '_klipper_socket_candidates', lambda: [slow_path])
+    monkeypatch.setattr(klipper_rpc, '_klipper_socket_candidates', lambda: [slow_path])
     try:
         with pytest.raises(RuntimeError, match='Unable to communicate with Klipper API'):
-            native_services._send_klipper_request('info', timeout=0.05)
+            klipper_rpc._send_klipper_request('info', timeout=0.05)
     finally:
         stop.set()
         server.close()
@@ -229,10 +231,10 @@ def test_send_klipper_request_timeout_and_wrong_id_only(monkeypatch, sock_dir):
     server2, stop2, thread2 = _start_unix_server(
         wrong_path, [_frame({'id': 7, 'result': {}})],
     )
-    monkeypatch.setattr(native_services, '_klipper_socket_candidates', lambda: [wrong_path])
+    monkeypatch.setattr(klipper_rpc, '_klipper_socket_candidates', lambda: [wrong_path])
     try:
         with pytest.raises(RuntimeError, match='Unable to communicate with Klipper API'):
-            native_services._send_klipper_request('info', timeout=1.0)
+            klipper_rpc._send_klipper_request('info', timeout=1.0)
     finally:
         stop2.set()
         server2.close()
@@ -243,7 +245,7 @@ def test_send_klipper_request_timeout_and_wrong_id_only(monkeypatch, sock_dir):
 
 def test_query_klipper_status_ready_skips_log_and_merges_print_state(monkeypatch):
     monkeypatch.setattr(
-        native_services, '_send_klipper_request',
+        klipper_rpc, '_send_klipper_request',
         lambda method, params=None, timeout=10.0: {
             'socket_path': '/tmp/klippy.sock',
             'result': {'status': {'webhooks': {'state': 'ready', 'state_message': 'ok'}}},
@@ -255,7 +257,7 @@ def test_query_klipper_status_ready_skips_log_and_merges_print_state(monkeypatch
         lambda *a, **k: calls.append('errors') or ([], None),
     )
     monkeypatch.setattr(
-        native_services, '_query_moonraker_print_status',
+        moonraker_status, '_query_moonraker_print_status',
         lambda: {'is_printing': True, 'print_state': 'printing', 'print_filename': 'a.gcode'},
     )
 
@@ -282,7 +284,7 @@ def test_query_klipper_status_non_ready_variants_fetch_recent_errors(
     monkeypatch, result, expected_state, expected_message,
 ):
     monkeypatch.setattr(
-        native_services, '_send_klipper_request',
+        klipper_rpc, '_send_klipper_request',
         lambda method, params=None, timeout=10.0: {'socket_path': '/s', 'result': result},
     )
     monkeypatch.setattr(
@@ -290,7 +292,7 @@ def test_query_klipper_status_non_ready_variants_fetch_recent_errors(
         lambda *a, **k: (['Error loading config'], '/tmp/klippy.log'),
     )
     monkeypatch.setattr(
-        native_services, '_query_moonraker_print_status',
+        moonraker_status, '_query_moonraker_print_status',
         lambda: {'is_printing': False, 'print_state': None, 'print_filename': None},
     )
 
@@ -340,20 +342,20 @@ def _patch_moonraker_http(monkeypatch, responses, seen):
                 raise item
             return item
 
-    monkeypatch.setattr(native_services.httpx, 'Client', FakeClient)
+    monkeypatch.setattr(moonraker_status.httpx, 'Client', FakeClient)
 
 
 def test_query_moonraker_klippy_state_success_headers_and_fallbacks(monkeypatch):
     seen = []
-    monkeypatch.setattr(native_services, '_moonraker_base_urls', lambda: ['http://a', 'http://b'])
-    monkeypatch.setattr(native_services, '_moonraker_api_key', lambda: 'secret')
+    monkeypatch.setattr(moonraker_status, '_moonraker_base_urls', lambda: ['http://a', 'http://b'])
+    monkeypatch.setattr(moonraker_status, '_moonraker_api_key', lambda: 'secret')
     responses = [
-        _FakeResponse(raise_exc=native_services.httpx.ConnectError('refused')),
+        _FakeResponse(raise_exc=moonraker_status.httpx.ConnectError('refused')),
         _FakeResponse({'result': {'state': ' Ready '}}),
     ]
     _patch_moonraker_http(monkeypatch, responses, seen)
 
-    assert native_services._query_moonraker_klippy_state() == 'ready'
+    assert moonraker_status._query_moonraker_klippy_state() == 'ready'
     assert seen == [
         ('http://a/printer/info', {'X-Api-Key': 'secret'}),
         ('http://b/printer/info', {'X-Api-Key': 'secret'}),
@@ -361,18 +363,18 @@ def test_query_moonraker_klippy_state_success_headers_and_fallbacks(monkeypatch)
 
     # No API key -> no auth header
     seen.clear()
-    monkeypatch.setattr(native_services, '_moonraker_api_key', lambda: '')
+    monkeypatch.setattr(moonraker_status, '_moonraker_api_key', lambda: '')
     _patch_moonraker_http(
         monkeypatch, [_FakeResponse({'result': {'state': 'startup'}})], seen,
     )
-    assert native_services._query_moonraker_klippy_state() == 'startup'
+    assert moonraker_status._query_moonraker_klippy_state() == 'startup'
     assert seen == [('http://a/printer/info', None)]
 
 
 def test_query_moonraker_klippy_state_unknown_variants(monkeypatch):
     seen = []
-    monkeypatch.setattr(native_services, '_moonraker_base_urls', lambda: ['http://a'])
-    monkeypatch.setattr(native_services, '_moonraker_api_key', lambda: '')
+    monkeypatch.setattr(moonraker_status, '_moonraker_base_urls', lambda: ['http://a'])
+    monkeypatch.setattr(moonraker_status, '_moonraker_api_key', lambda: '')
 
     # ValueError from json() and AttributeError from {'result': None} -> None
     _patch_moonraker_http(monkeypatch, [
@@ -382,10 +384,10 @@ def test_query_moonraker_klippy_state_unknown_variants(monkeypatch):
         _FakeResponse({'result': {'state': '   '}}),
     ], seen)
     monkeypatch.setattr(
-        native_services, '_moonraker_base_urls',
+        moonraker_status, '_moonraker_base_urls',
         lambda: ['http://1', 'http://2', 'http://3', 'http://4'],
     )
-    assert native_services._query_moonraker_klippy_state() is None
+    assert moonraker_status._query_moonraker_klippy_state() is None
 
 
 # ── _extract_recent_klippy_errors ──────────────────────────────────

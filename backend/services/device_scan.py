@@ -7,12 +7,9 @@ from pathlib import Path
 from typing import Any
 
 import services.flash_targets as flash_targets
-from services import kconfig_io
+from services import kconfig_io, klipper_rpc, moonraker_status
 from services.native_services import (
-    _query_moonraker_klippy_state,
-    _query_moonraker_print_status,
     get_default_config_path,
-    klipper_service_state,
     list_can_interfaces,
     list_uart_devices,
     list_usb_serial_devices,
@@ -159,7 +156,7 @@ def _print_guard_value(print_status: dict[str, Any] | None = None) -> str:
     state COULD NOT BE READ (401/403/5xx/empty/unknown per PR #48 mapping,
     or Moonraker unreachable) — never presented as a fake "not printing".
     """
-    status = _query_moonraker_print_status(timeout=1.0) if print_status is None else print_status
+    status = moonraker_status._query_moonraker_print_status(timeout=1.0) if print_status is None else print_status
     if status.get("is_printing"):
         return "printing"
     state = status.get("print_state")
@@ -177,7 +174,7 @@ def _print_recheck_before_stop() -> tuple[str | None, str | None]:
     log_line set when the state is unreadable and the flash proceeds
     blind, so the job log records the skip.
     """
-    status = _query_moonraker_print_status(timeout=1.0)
+    status = moonraker_status._query_moonraker_print_status(timeout=1.0)
     if status.get("is_printing"):
         return ("A print started after the flash was confirmed — aborting before Klipper is stopped.", None)
     if _print_guard_value(status) == "unreadable":
@@ -608,10 +605,10 @@ def _can_broadcast_query_is_safe() -> bool:
     service probe (Moonraker-less benches); absent/unknown answers stay
     conservative — never gamble a CLEAR_NODE_ID broadcast on a bus that
     cannot be read."""
-    state = _query_moonraker_klippy_state(timeout=1.0)
+    state = moonraker_status._query_moonraker_klippy_state(timeout=1.0)
     if state is not None:
         return state == "disconnected"
-    return klipper_service_state() in {"inactive", "failed"}
+    return klipper_rpc.klipper_service_state() in {"inactive", "failed"}
 
 
 def _can_flash_device_candidates(script_path: Path | None, interface: str = "can0") -> list[dict[str, Any]]:

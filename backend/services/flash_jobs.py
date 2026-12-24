@@ -34,10 +34,8 @@ from services.device_scan import (
     _print_recheck_before_stop,
 )
 from services.kconfig_io import _hermetic_subprocess_env
-from services.native_services import (
-    _query_moonraker_klippy_state,
-    klipper_service_state,
-)
+from services import klipper_rpc
+from services import moonraker_status
 
 logger = logging.getLogger(__name__)
 
@@ -518,12 +516,12 @@ class FlashJobRunner:
             self._abandon_step(job, position, "skipped")
             return
         self._begin_step(job, position)
-        if klipper_service_state() == "active":
+        if klipper_rpc.klipper_service_state() == "active":
             self._abandon_step(job, position, "done")
             return
         deadline = time.monotonic() + _KLIPPER_PROBE_TIMEOUT_SECONDS
         while True:
-            klippy_state = _query_moonraker_klippy_state()
+            klippy_state = moonraker_status._query_moonraker_klippy_state()
             if klippy_state is None:
                 self._abandon_step(job, position, "skipped")
                 return

@@ -11,15 +11,11 @@ from pathlib import Path
 from typing import Any
 
 from services.flash_log import logger
+from services import klipper_rpc
+from services import moonraker_status
 from services.native_services import (
-    klipper_port_holder_report,
-    klipper_port_stop_command,
-    klipper_service_can_control,
-    klipper_service_start_command,
-    klipper_service_stop_command,
     load_settings,
     save_settings,
-    _query_moonraker_print_status,
 )
 
 _SUPPORTED_TARGETS = {"klipper", "katapult"}
@@ -1235,7 +1231,7 @@ def plan_flash_flash_job(
     # classified 'unreadable' here, so unreachable Moonraker confirms too.
     # The 1.0 s timeout keeps a blackholed :7125 from delaying every flash
     # POST.
-    print_status = _query_moonraker_print_status(timeout=1.0)
+    print_status = moonraker_status._query_moonraker_print_status(timeout=1.0)
     print_guard = device_scan._print_guard_value(print_status)
     if print_guard == "printing":
         state_label = print_status.get("print_state") or "active"
@@ -1467,8 +1463,8 @@ def plan_flash_flash_job(
     # job die on `sudo: a password is required`.
     cleanup_commands: list[list[str]] = []
     if _flash_method_needs_klipper_stop(resolved_method, resolved_device):
-        klipper_stop = klipper_service_stop_command()
-        if klipper_stop is not None and not klipper_service_can_control():
+        klipper_stop = klipper_rpc.klipper_service_stop_command()
+        if klipper_stop is not None and not klipper_rpc.klipper_service_can_control():
             return immediate(_command_result(
                 normalized_target,
                 False,
@@ -1482,7 +1478,7 @@ def plan_flash_flash_job(
             ))
         if klipper_stop is not None:
             commands.insert(0, klipper_stop)
-            klipper_start = klipper_service_start_command()
+            klipper_start = klipper_rpc.klipper_service_start_command()
             if klipper_start is not None:
                 cleanup_commands.append(klipper_start)
         else:
@@ -1493,7 +1489,7 @@ def plan_flash_flash_job(
             # foreign holders are reported, never killed. KWC cannot restart
             # a process it did not start, so there is no cleanup start —
             # the plan warning says so out loud.
-            holder_report = klipper_port_holder_report(resolved_device)
+            holder_report = klipper_rpc.klipper_port_holder_report(resolved_device)
             if holder_report is not None and holder_report["other"]:
                 names = ", ".join(
                     f"PID {row['pid']} ({row['cmdline']})" for row in holder_report["other"]
@@ -1509,7 +1505,7 @@ def plan_flash_flash_job(
                     resolved_method,
                 ))
             if holder_report is not None and holder_report["klipper"]:
-                commands.insert(0, klipper_port_stop_command(resolved_device))
+                commands.insert(0, klipper_rpc.klipper_port_stop_command(resolved_device))
                 plan_warnings.append(
                     "Klipper runs as a user-level process and will be stopped for the flash; "
                     "KWC cannot restart it automatically — restart Klipper after the flash finishes."

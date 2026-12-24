@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
 import services.stop_klipper_port_holder as port_stop  # noqa: E402
 import services.native_services as native_services  # noqa: E402
+import services.klipper_rpc as klipper_rpc  # noqa: E402
 import services.flash_targets as flash_targets  # noqa: E402
 from services.flash_targets import _wizard_step_for_command  # noqa: E402
 # LF-B4: _is_klipper_stop_command moved to services.device_scan
@@ -194,7 +195,7 @@ def test_holder_report_shape(monkeypatch, tmp_path):
         {'pid': 2, 'cmdline': 'picocom', 'is_klipper': False},
     ])
 
-    report = native_services.klipper_port_holder_report('/dev/ttyACM0')
+    report = klipper_rpc.klipper_port_holder_report('/dev/ttyACM0')
 
     assert [row['pid'] for row in report['klipper']] == [1]
     assert [row['pid'] for row in report['other']] == [2]
@@ -204,16 +205,16 @@ def test_holder_report_shape(monkeypatch, tmp_path):
 def test_holder_report_none_for_non_serial_device(monkeypatch):
     monkeypatch.setattr(port_stop, 'is_serial_device_path', lambda device: False)
 
-    assert native_services.klipper_port_holder_report('can0:cafe00000000') is None
+    assert klipper_rpc.klipper_port_holder_report('can0:cafe00000000') is None
 
 
 @_LINUX_ONLY
 def test_port_stop_command_shape_and_script_exists():
-    command = native_services.klipper_port_stop_command('/dev/serial/by-id/usb-Klipper_x-if00')
+    command = klipper_rpc.klipper_port_stop_command('/dev/serial/by-id/usb-Klipper_x-if00')
 
     assert command == ['python3', str(SCRIPT_PATH), '/dev/serial/by-id/usb-Klipper_x-if00']
     assert SCRIPT_PATH.exists()
-    assert Path(native_services._STOP_PORT_HOLDER_SCRIPT).name == flash_targets._STOP_PORT_HOLDER_SCRIPT_NAME
+    assert Path(klipper_rpc._STOP_PORT_HOLDER_SCRIPT).name == flash_targets._STOP_PORT_HOLDER_SCRIPT_NAME
 
 
 # ── classifier + wizard routing ──────────────────────────────────
