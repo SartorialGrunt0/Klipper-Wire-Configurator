@@ -8,7 +8,7 @@ import json
 import logging
 import os
 import re
-from api.printer_memory_routes import derive_hardware_inventory, derive_machine_facts, format_hardware_inventory, load_printer_memory, printer_memory_to_context, is_printer_memory_blank
+from api.printer_memory_routes import PrinterMemory, derive_hardware_inventory, derive_machine_facts, format_hardware_inventory, load_printer_memory, printer_memory_to_context, is_printer_memory_blank
 from services.ai_edit_tools import EDIT_PROTOCOL_PROMPT
 from api import ai_provider_payload  # owner modules (late-bound cross calls)
 from api import ai_routes  # models / control-route registries (late-bound)
@@ -226,6 +226,357 @@ def _runtime_error_observation(messages: list[dict],
 
 
 
+# ── Prompt pipeline transforms (CX-02) ──────────────────────────────────
+#
+# _prepare_messages decomposed into named transforms: head → partition →
+# trailing seam → assemble. This is a layout-only split: every prompt
+# string, every gate, and every side-effecting call
+# (load_printer_memory, derive_machine_facts, derive_hardware_inventory,
+# ai_routes.render_context_references, _render_work_ledger,
+# _runtime_error_observation, logger.*) fires in exactly the old order.
+# The seam builders all run BEFORE assembly — an empty `prepared` must not
+# skip them, so the corpus parity diff is empty by construction, not by
+# argument. Collaborators stay ai_prompts module globals, so the suite's
+# monkeypatch.setattr(ai_prompts, ...) seams resolve inside the helpers.
+
+
+def _build_system_head(messages: list[dict], *, minimal: bool,
+                       no_system: bool, system_prompt: str,
+                       edit_capable: bool, skill_active: bool,
+                       macro_skill_active: bool, native_mode: bool,
+                       tools_catalog: bool,
+                       context_files: dict | None) -> tuple[list[str], str, PrinterMemory]:
+    """Assemble the system HEAD parts.
+
+    Returns (system_parts, autofill_text, memory):
+      system_parts  — joined later into ONE head system message ([] under
+                      no_system, tool-catalog-only under minimal);
+      autofill_text — the rendered blank-memory auto-fill staged for the
+                      TRAILING seam ("" = no block this request; S3b/C —
+                      it never rides the head);
+      memory        — the loaded PrinterMemory, handed back for the
+                      debug log's blank check.
+    """
+    # ── Inject printer memory context ──
+    memory = load_printer_memory()
+    memory_context = printer_memory_to_context(memory)
+    memory_blank = is_printer_memory_blank(memory)
+    # S3b/C: the blank-memory auto-fill block rides the trailing seam; this
+    # holds the rendered text (empty = no block this request).
+    autofill_text = ""
+
+    if no_system:
+        # Experiment gate: no system content at all — no tools, no prompt,
+        # no memory, no anchor. Just the conversation.
+        return [], autofill_text, memory
+    if minimal:
+        # Experiment gate: tools only — no SYSTEM_PROMPT, no printer memory,
+        # no auto-fill, no task anchor.
+        return [_build_mcp_tool_context(tools_catalog=tools_catalog)], autofill_text, memory
+
+    # The catalog's channel depends on the arm: TEXT turns advertise
+    # every tool here (their only channel); NATIVE turns ship schemas
+    # once in the `tools` array and the head keeps only the behavioral
+    # laws — unless the endpoint was detected tools-blind (or the arm
+    # was forced), where the catalog substitutes back in.
+    tool_context = _build_mcp_tool_context(edit_capable=edit_capable,
+                                           skill_active=skill_active,
+                                           macro_skill_active=macro_skill_active,
+                                           native_mode=native_mode,
+                                           tools_catalog=tools_catalog)
+    system_parts = [system_prompt, tool_context, memory_context]
+    # The edit law travels inside the load_skill tool result (skill
+    # body), persisting in conversation history exactly once — it is
+    # never in the system prompt (the model-triggered skill gate is
+    # product behavior since the Phase-6 flag removal).
+
+    # If printer memory is completely blank and there are user messages
+    # to work with, prepare an auto-fill instruction asking the AI to
+    # investigate. S3b/C (2026-11-21): it rides the TRAILING SEAM, not
+    # the system head. The block embeds keystroke-derived facts
+    # (derive_machine_facts / derived hardware inventory) computed from
+    # the drafts the client sends, so its bytes change whenever the user
+    # edits a config — in the head that rewrites offset ~0 and busts the
+    # provider prefix cache for the whole transcript. Same content, same
+    # every-turn recurrence, stable head. The marker check (option A)
+    # keeps it idempotent if a trail already carries the block.
+    if memory_blank and not _autofill_in_trail(messages):
+        autofill_text = _build_autofill_prompt(edit_capable=edit_capable,
+                                               context_files=context_files)
+    return system_parts, autofill_text, memory
+
+
+def _build_autofill_prompt(*, edit_capable: bool,
+                           context_files: dict | None) -> str:
+    """Render the blank-memory auto-fill block (staged for the trailing
+    seam — see the S3b/C note in _build_system_head)."""
+    auto_fill_prompt = (
+        "\n---\n"
+        "**Printer Memory Auto-Fill**\n\n"
+        "The printer memory above is blank. Fill it in using the config files and tools below:\n"
+        "1. Examine the user's config files passed as context for clues about the mainboard, "
+        "toolhead board, kinematics, probe type, etc.\n"
+        "2. Use `search_example_configs` with board/printer/MCU keywords from the config, then "
+        "`read_example_config` on the best matches. Use `search_klipper_docs` and "
+        "`get_config_reference_section` to confirm details. Correlate with "
+        "the user's config — e.g. a Voron 2.4 usually uses CoreXY kinematics.\n"
+        "3. For any field you cannot determine, ask the user to provide it.\n"
+        "4. Return your proposal in a fenced `printer-memory` code block containing ONLY valid "
+        "JSON — no surrounding explanation or markdown inside the block. Only these 9 fields "
+        "are allowed; unsupported fields will be rejected: mainboard, toolheadBoard, "
+        "expanderBoards, printerName, kinematics, probe, buildVolume, extruderType, "
+        "additionalNotes. extruderType accepts ONLY 'direct' or 'bowden'. Omit fields you "
+        "cannot determine — never guess.\n"
+        "   ```printer-memory\n"
+        "   {\"mainboard\": \"BTT Octopus Pro v1.1\", \"kinematics\": \"CoreXY\", "
+        "\"buildVolume\": \"250x250x210\", \"extruderType\": \"direct\"}\n"
+        "   ```\n"
+        "The user confirms in a review dialog before anything is saved — do NOT save printer "
+        "memory directly."
+    )
+    if edit_capable:
+        # The full fact-finding playbook lives in the
+        # printer-memory skill; the prompt points there instead
+        # of duplicating it. (load_skill rides EVERY arm since the
+        # macro gate — the read-only path needs it to unlock the macro
+        # tools; edit-capable requests additionally get the playbook.)
+        auto_fill_prompt += (
+            "\nCall load_skill(name='printer-memory') first — it "
+            "lists exactly where each field's evidence lives in "
+            "the config."
+        )
+    # Mechanical head-start: kinematics and build volume are
+    # derivable from stepper limits (Macro Designer parity —
+    # derive_machine_facts), so the server derives them NOW and
+    # hands them over verbatim. The model must not re-derive
+    # them, and must not ASK for a value the server already
+    # computed.
+    texts = [
+        str((entry or {}).get("content", ""))
+        for entry in (context_files or {}).values()
+    ]
+    try:
+        facts = derive_machine_facts(texts)
+    except Exception:
+        # Review fix 2026-09-26: silently degrading to {} hid
+        # derivation bugs entirely; keep the fail-safe but make
+        # it observable (sibling seeds use logger.exception).
+        logger.exception("Machine-fact derivation failed | prompt degrades to no-facts")
+        facts = {}
+    if facts:
+        known = ", ".join(f"{k}={v}" for k, v in facts.items())
+        auto_fill_prompt += (
+            "\n\nDERIVED MACHINE FACTS (computed from the user's "
+            f"config by the app, treat as ground truth): {known}. "
+            "Include these in your block verbatim — do NOT ask "
+            "the user about them."
+        )
+    # Board roster + major components: the graph view already
+    # draws every [mcu] card and probe/accel with this same
+    # classification, so the model gets the identical roster
+    # instead of struggling to spot boards by prose inference.
+    try:
+        inv = derive_hardware_inventory(texts)
+    except Exception:
+        logger.exception("Hardware-inventory derivation failed | prompt degrades to no-inventory")
+        inv = {}
+    inv_line = format_hardware_inventory(inv) if inv else ""
+    if inv_line:
+        auto_fill_prompt += (
+            "\n\nDERIVED HARDWARE INVENTORY (parsed from the "
+            f"config by the app — ground truth): {inv_line}. "
+            "Use it to fill toolheadBoard, expanderBoards, and "
+            "probe verbatim (board NAMES are facts even when the "
+            "board model chip is unknown; a CAN uuid board is "
+            "still that named board). Say 'model unconfirmed' "
+            "only for the chip/model nuance, never drop a named "
+            "board."
+        )
+    return auto_fill_prompt
+
+
+def _partition_messages(messages: list[dict], system_prompt: str,
+                        system_parts: list[str]) -> list[dict]:
+    """Split the client trail into `prepared` chat messages.
+
+    Only system/user/assistant roles with stripped non-empty content
+    survive; a system message that is not a replay of SYSTEM_PROMPT joins
+    `system_parts` (after the head parts, in trail order) instead of the
+    conversation.
+    """
+    prepared: list[dict] = []
+    for msg in messages:
+        role = msg.get("role")
+        content = str(msg.get("content", "")).strip()
+        if role not in {"system", "user", "assistant"} or not content:
+            continue
+        if role == "system":
+            if content != system_prompt:
+                system_parts.append(content)
+            continue
+        prepared.append({"role": role, "content": content})
+    return prepared
+
+
+def _build_task_anchor_messages(minimal: bool, no_system: bool) -> list[dict]:
+    """Task anchor: with a long conversation the model can mistake an earlier
+    question for the current one. A trailing system message explicitly points
+    it at the LAST user message so it stays on task. Anthropic's payload
+    builder merges every system message (see _build_provider_payload), so the
+    anchor also survives there.
+    """
+    if minimal or no_system:
+        return []
+    task_anchor = (
+        "Your current task is the user's latest (last) message in this conversation. "
+        "Earlier messages are history and context only."
+    )
+    return [{"role": "system", "content": task_anchor}]
+
+
+def _build_reference_messages(context_references: list | None, minimal: bool,
+                              no_system: bool) -> list[dict]:
+    """User-attached context (the docked panel's chips) rides LAST as its own
+    system message. Appending rather than splicing into the system prompt
+    keeps the entire prefix — system prompt, tool context, memory, history —
+    byte-identical to the no-reference case, so the local model's KV cache
+    stays warm. Gated with the task anchor: `minimal` / `no_system` are
+    prompt-ablation instruments and are never run with references attached.
+    The render still runs under the ablations, exactly as before.
+    """
+    references_text = ai_routes.render_context_references(context_references)
+    if not references_text or minimal or no_system:
+        return []
+    return [{"role": "system", "content": references_text}]
+
+
+def _build_skill_body_messages(messages: list[dict],
+                               inject_edit_skill_body: bool, minimal: bool,
+                               no_system: bool) -> list[dict]:
+    """W0 sticky skill armament (Invariant B — trailing injection): while the
+    conversation has earned the edit surface, the skill body re-rides every
+    request as a trailing system message at this same seam. Appending (like
+    the references) keeps the replayed prefix byte-identical for the KV
+    cache, and trailing placement means head-truncation clips chat, never
+    the rulebook. Idempotent: a trail that already carries the body (this
+    turn's or a prior turn's load_skill result) gets no second copy.
+    Invariant A pairs this with the write-tool advertisement — the caller
+    only sets the flag when the effective skill state is active, so tools
+    and body always move together.
+    """
+    if inject_edit_skill_body and not _skill_body_in_trail(
+            messages, EDIT_SKILL_NAME):
+        skill_body = _edit_skill_body()
+        if minimal or no_system:
+            return []
+        return [{"role": "system", "content": skill_body}]
+    return []
+
+
+def _build_knowledge_messages(messages: list[dict], loaded_skills: list | None,
+                              minimal: bool, no_system: bool) -> list[dict]:
+    """W4-R2 sticky knowledge bodies: a loaded sticky skill's rules must
+    survive the lean replay exactly like the edit body — same trailing
+    seam, same Invariant B argument (append-only, prefix byte-identical),
+    same idempotence law (a trail already carrying the body gets no
+    second copy). Only STICKY non-gating skills re-inject: printer-memory
+    is one-shot (its block proposal lands in the history), and the edit
+    body above stays tied to atomic armament (tools + rulebook move
+    together), never to this list. Order: registry declaration order, so
+    the rendered prompt stays deterministic for the KV cache.
+    """
+    knowledge_messages: list[dict] = []
+    for _name in loaded_skills or []:
+        _entry = _SKILL_REGISTRY.get(str(_name))
+        if not _entry or not _entry["sticky"] or _entry["gates_write"]:
+            continue
+        if _skill_body_in_trail(messages, str(_name)):
+            continue
+        knowledge_messages.append(
+            {"role": "system", "content": _entry["body"]()})
+    if minimal or no_system:
+        return []
+    return knowledge_messages
+
+
+def _build_ledger_messages(work_ledger: list | None,
+                           work_ledger_current_turn: int | None,
+                           minimal: bool, no_system: bool) -> list[dict]:
+    """W6 conversation work-ledger: the client's action record (staged /
+    kept / undone / failed per section) rides the same trailing seam —
+    appended last-but-one so the turn-specific W3 observation stays
+    closest to the user message. Trailing placement keeps the replayed
+    prefix byte-identical for the KV cache (Invariant B rationale
+    applies verbatim). Verbatim re-delivery only: the backend never
+    interprets the record (review law). Fail-safe like the W3
+    observation — the chat must not die on the ledger — but never
+    silent (review B-L4 discipline).
+    """
+    if minimal or no_system:
+        return []
+    try:
+        ledger_text = _render_work_ledger(work_ledger,
+                                         current_turn=work_ledger_current_turn)
+    except Exception:
+        logger.warning("work-ledger render failed", exc_info=True)
+        ledger_text = None
+    if ledger_text:
+        return [{"role": "system", "content": ledger_text}]
+    return []
+
+
+def _build_trace_messages(messages: list[dict], context_files: dict | None,
+                          minimal: bool, no_system: bool) -> list[dict]:
+    """W3 runtime-error traceback (deterministic observation): rides LAST at
+    the same trailing seam. Guarded by the same ablation gates as the
+    references/body — minimal/no_system are prompt instruments and are
+    never run with harness observations attached.
+    """
+    if minimal or no_system:
+        return []
+    try:
+        observation = _runtime_error_observation(messages, context_files)
+    except Exception:
+        # fail-safe (chat must not die on an observation) but never
+        # silent — review B-L4, 2026-11-14
+        logger.warning("runtime-error observation failed",
+                       exc_info=True)
+        observation = None
+    if observation:
+        return [{"role": "system", "content": observation}]
+    return []
+
+
+def _build_autofill_messages(autofill_text: str, minimal: bool,
+                             no_system: bool) -> list[dict]:
+    """S3b/C: blank-memory auto-fill rides the seam AHEAD of the task anchor.
+    Rationale: on main it lived in the head with the anchor at the very end
+    (anchor dominant); keeping it before the anchor preserves that salience
+    order, while taking its keystroke-derived bytes out of the cached prefix.
+    Ablation instruments (minimal/no_system) never carry it.
+    """
+    if autofill_text and not (minimal or no_system):
+        return [{"role": "system", "content": autofill_text}]
+    return []
+
+
+def _assemble_prepared_messages(no_system: bool, system_text: str,
+                                prepared: list[dict],
+                                seam_groups: list[list[dict]]) -> list[dict]:
+    """Head → conversation → trailing seam. An empty `prepared` returns the
+    head alone (the seam was still BUILT above — building is where the
+    side-effecting collaborators fire)."""
+    head: list[dict] = (
+        [] if no_system else [{"role": "system", "content": system_text}]
+    )
+    if not prepared:
+        return head + prepared
+    out = [*head, *prepared]
+    for group in seam_groups:
+        out.extend(group)
+    return out
+
+
 def _prepare_messages(messages: list[dict],
                       edit_capable: bool = False, *,
                       skill_active: bool = False,
@@ -240,152 +591,27 @@ def _prepare_messages(messages: list[dict],
                       tools_catalog: bool = True) -> list[dict]:
     """Build a clean system prompt with MCP tool descriptions, printer memory,
     and user messages.
+
+    CX-02 pipeline shape: head → partition → trailing seam → assemble. Every
+    transform lives in this module so the suite's monkeypatch seams on the
+    collaborator globals stay live, and the whole seam is BUILT before
+    assembly so an empty conversation can never skip (or reorder) a
+    side-effecting collaborator call.
     """
     minimal = _minimal_prompt_enabled()
     system_prompt = SYSTEM_PROMPT
     no_system = _no_system_prompt_enabled()
 
-    # ── Inject printer memory context ──
-    memory = load_printer_memory()
-    memory_context = printer_memory_to_context(memory)
-    memory_blank = is_printer_memory_blank(memory)
-    # S3b/C: the blank-memory auto-fill block rides the trailing seam; this
-    # holds the rendered text (empty = no block this request).
-    autofill_text = ""
+    # ── Head ──
+    system_parts, autofill_text, memory = _build_system_head(
+        messages, minimal=minimal, no_system=no_system,
+        system_prompt=system_prompt, edit_capable=edit_capable,
+        skill_active=skill_active, macro_skill_active=macro_skill_active,
+        native_mode=native_mode, tools_catalog=tools_catalog,
+        context_files=context_files)
 
-    if no_system:
-        # Experiment gate: no system content at all — no tools, no prompt,
-        # no memory, no anchor. Just the conversation.
-        system_parts: list[str] = []
-    elif minimal:
-        # Experiment gate: tools only — no SYSTEM_PROMPT, no printer memory,
-        # no auto-fill, no task anchor.
-        system_parts = [_build_mcp_tool_context(tools_catalog=tools_catalog)]
-    else:
-        # The catalog's channel depends on the arm: TEXT turns advertise
-        # every tool here (their only channel); NATIVE turns ship schemas
-        # once in the `tools` array and the head keeps only the behavioral
-        # laws — unless the endpoint was detected tools-blind (or the arm
-        # was forced), where the catalog substitutes back in.
-        tool_context = _build_mcp_tool_context(edit_capable=edit_capable,
-                                               skill_active=skill_active,
-                                               macro_skill_active=macro_skill_active,
-                                               native_mode=native_mode,
-                                               tools_catalog=tools_catalog)
-        system_parts = [system_prompt, tool_context, memory_context]
-        # The edit law travels inside the load_skill tool result (skill
-        # body), persisting in conversation history exactly once — it is
-        # never in the system prompt (the model-triggered skill gate is
-        # product behavior since the Phase-6 flag removal).
-
-        # If printer memory is completely blank and there are user messages
-        # to work with, prepare an auto-fill instruction asking the AI to
-        # investigate. S3b/C (2026-11-21): it rides the TRAILING SEAM, not
-        # the system head. The block embeds keystroke-derived facts
-        # (derive_machine_facts / derived hardware inventory) computed from
-        # the drafts the client sends, so its bytes change whenever the user
-        # edits a config — in the head that rewrites offset ~0 and busts the
-        # provider prefix cache for the whole transcript. Same content, same
-        # every-turn recurrence, stable head. The marker check (option A)
-        # keeps it idempotent if a trail already carries the block.
-        if memory_blank and not _autofill_in_trail(messages):
-            auto_fill_prompt = (
-                "\n---\n"
-                "**Printer Memory Auto-Fill**\n\n"
-                "The printer memory above is blank. Fill it in using the config files and tools below:\n"
-                "1. Examine the user's config files passed as context for clues about the mainboard, "
-                "toolhead board, kinematics, probe type, etc.\n"
-                "2. Use `search_example_configs` with board/printer/MCU keywords from the config, then "
-                "`read_example_config` on the best matches. Use `search_klipper_docs` and "
-                "`get_config_reference_section` to confirm details. Correlate with "
-                "the user's config — e.g. a Voron 2.4 usually uses CoreXY kinematics.\n"
-                "3. For any field you cannot determine, ask the user to provide it.\n"
-                "4. Return your proposal in a fenced `printer-memory` code block containing ONLY valid "
-                "JSON — no surrounding explanation or markdown inside the block. Only these 9 fields "
-                "are allowed; unsupported fields will be rejected: mainboard, toolheadBoard, "
-                "expanderBoards, printerName, kinematics, probe, buildVolume, extruderType, "
-                "additionalNotes. extruderType accepts ONLY 'direct' or 'bowden'. Omit fields you "
-                "cannot determine — never guess.\n"
-                "   ```printer-memory\n"
-                "   {\"mainboard\": \"BTT Octopus Pro v1.1\", \"kinematics\": \"CoreXY\", "
-                "\"buildVolume\": \"250x250x210\", \"extruderType\": \"direct\"}\n"
-                "   ```\n"
-                "The user confirms in a review dialog before anything is saved — do NOT save printer "
-                "memory directly."
-            )
-            if edit_capable:
-                # The full fact-finding playbook lives in the
-                # printer-memory skill; the prompt points there instead
-                # of duplicating it. (load_skill rides EVERY arm since the
-                # macro gate — the read-only path needs it to unlock the macro
-                # tools; edit-capable requests additionally get the playbook.)
-                auto_fill_prompt += (
-                    "\nCall load_skill(name='printer-memory') first — it "
-                    "lists exactly where each field's evidence lives in "
-                    "the config."
-                )
-            # Mechanical head-start: kinematics and build volume are
-            # derivable from stepper limits (Macro Designer parity —
-            # derive_machine_facts), so the server derives them NOW and
-            # hands them over verbatim. The model must not re-derive
-            # them, and must not ASK for a value the server already
-            # computed.
-            texts = [
-                str((entry or {}).get("content", ""))
-                for entry in (context_files or {}).values()
-            ]
-            try:
-                facts = derive_machine_facts(texts)
-            except Exception:
-                # Review fix 2026-09-26: silently degrading to {} hid
-                # derivation bugs entirely; keep the fail-safe but make
-                # it observable (sibling seeds use logger.exception).
-                logger.exception("Machine-fact derivation failed | prompt degrades to no-facts")
-                facts = {}
-            if facts:
-                known = ", ".join(f"{k}={v}" for k, v in facts.items())
-                auto_fill_prompt += (
-                    "\n\nDERIVED MACHINE FACTS (computed from the user's "
-                    f"config by the app, treat as ground truth): {known}. "
-                    "Include these in your block verbatim — do NOT ask "
-                    "the user about them."
-                )
-            # Board roster + major components: the graph view already
-            # draws every [mcu] card and probe/accel with this same
-            # classification, so the model gets the identical roster
-            # instead of struggling to spot boards by prose inference.
-            try:
-                inv = derive_hardware_inventory(texts)
-            except Exception:
-                logger.exception("Hardware-inventory derivation failed | prompt degrades to no-inventory")
-                inv = {}
-            inv_line = format_hardware_inventory(inv) if inv else ""
-            if inv_line:
-                auto_fill_prompt += (
-                    "\n\nDERIVED HARDWARE INVENTORY (parsed from the "
-                    f"config by the app — ground truth): {inv_line}. "
-                    "Use it to fill toolheadBoard, expanderBoards, and "
-                    "probe verbatim (board NAMES are facts even when the "
-                    "board model chip is unknown; a CAN uuid board is "
-                    "still that named board). Say 'model unconfirmed' "
-                    "only for the chip/model nuance, never drop a named "
-                    "board."
-                )
-            # S3b/C: staged for the trailing seam (see the block comment
-            # above the memory_blank gate) — never appended to the head.
-            autofill_text = auto_fill_prompt
-
-    prepared: list[dict] = []
-    for msg in messages:
-        role = msg.get("role")
-        content = str(msg.get("content", "")).strip()
-        if role not in {"system", "user", "assistant"} or not content:
-            continue
-        if role == "system":
-            if content != system_prompt:
-                system_parts.append(content)
-            continue
-        prepared.append({"role": role, "content": content})
+    # ── Conversation partition (extra system notes join the head parts) ──
+    prepared = _partition_messages(messages, system_prompt, system_parts)
 
     system_text = "\n\n".join(system_parts)
     logger.debug(
@@ -393,120 +619,32 @@ def _prepare_messages(messages: list[dict],
         len(system_text), len(prepared), is_printer_memory_blank(memory)
     )
 
-    # Task anchor: with a long conversation the model can mistake an earlier
-    # question for the current one. A trailing system message explicitly points
-    # it at the LAST user message so it stays on task. Anthropic's payload
-    # builder merges every system message (see _build_provider_payload), so the
-    # anchor also survives there.
-    task_anchor = (
-        "Your current task is the user's latest (last) message in this conversation. "
-        "Earlier messages are history and context only."
-    )
+    # ── Trailing seam ── build order matches main exactly (constant
+    # anchor, then references / edit body / knowledge / ledger / trace /
+    # autofill); the assembled ORDER below is autofill → anchor →
+    # references → body → knowledge → ledger → trace. None of these may
+    # be skipped when `prepared` is empty.
+    anchor_messages = _build_task_anchor_messages(minimal, no_system)
+    reference_messages = _build_reference_messages(context_references,
+                                                   minimal, no_system)
+    skill_body_messages = _build_skill_body_messages(
+        messages, inject_edit_skill_body, minimal, no_system)
+    knowledge_messages = _build_knowledge_messages(messages, loaded_skills,
+                                                   minimal, no_system)
+    ledger_messages = _build_ledger_messages(work_ledger,
+                                            work_ledger_current_turn,
+                                            minimal, no_system)
+    trace_messages = _build_trace_messages(messages, context_files,
+                                           minimal, no_system)
+    autofill_messages = _build_autofill_messages(autofill_text, minimal,
+                                                 no_system)
 
-    # User-attached context (the docked panel's chips) rides LAST as its own
-    # system message. Appending rather than splicing into the system prompt
-    # keeps the entire prefix — system prompt, tool context, memory, history —
-    # byte-identical to the no-reference case, so the local model's KV cache
-    # stays warm. Gated with the task anchor: `minimal` / `no_system` are
-    # prompt-ablation instruments and are never run with references attached.
-    references_text = ai_routes.render_context_references(context_references)
-    reference_messages = (
-        [{"role": "system", "content": references_text}] if references_text else []
-    )
-
-    # W0 sticky skill armament (Invariant B — trailing injection): while the
-    # conversation has earned the edit surface, the skill body re-rides every
-    # request as a trailing system message at this same seam. Appending (like
-    # the references) keeps the replayed prefix byte-identical for the KV
-    # cache, and trailing placement means head-truncation clips chat, never
-    # the rulebook. Idempotent: a trail that already carries the body (this
-    # turn's or a prior turn's load_skill result) gets no second copy.
-    # Invariant A pairs this with the write-tool advertisement — the caller
-    # only sets the flag when the effective skill state is active, so tools
-    # and body always move together.
-    skill_body_messages: list[dict] = []
-    if inject_edit_skill_body and not _skill_body_in_trail(
-            messages, EDIT_SKILL_NAME):
-        skill_body_messages = [{"role": "system", "content": _edit_skill_body()}]
-
-    # W4-R2 sticky knowledge bodies: a loaded sticky skill's rules must
-    # survive the lean replay exactly like the edit body — same trailing
-    # seam, same Invariant B argument (append-only, prefix byte-identical),
-    # same idempotence law (a trail already carrying the body gets no
-    # second copy). Only STICKY non-gating skills re-inject: printer-memory
-    # is one-shot (its block proposal lands in the history), and the edit
-    # body above stays tied to atomic armament (tools + rulebook move
-    # together), never to this list. Order: registry declaration order, so
-    # the rendered prompt stays deterministic for the KV cache.
-    knowledge_messages: list[dict] = []
-    for _name in loaded_skills or []:
-        _entry = _SKILL_REGISTRY.get(str(_name))
-        if not _entry or not _entry["sticky"] or _entry["gates_write"]:
-            continue
-        if _skill_body_in_trail(messages, str(_name)):
-            continue
-        knowledge_messages.append(
-            {"role": "system", "content": _entry["body"]()})
-
-    # W6 conversation work-ledger: the client's action record (staged /
-    # kept / undone / failed per section) rides the same trailing seam —
-    # appended last-but-one so the turn-specific W3 observation stays
-    # closest to the user message. Trailing placement keeps the replayed
-    # prefix byte-identical for the KV cache (Invariant B rationale
-    # applies verbatim). Verbatim re-delivery only: the backend never
-    # interprets the record (review law). Fail-safe like the W3
-    # observation — the chat must not die on the ledger — but never
-    # silent (review B-L4 discipline).
-    ledger_messages: list[dict] = []
-    if not (minimal or no_system):
-        try:
-            ledger_text = _render_work_ledger(work_ledger,
-                                             current_turn=work_ledger_current_turn)
-        except Exception:
-            logger.warning("work-ledger render failed", exc_info=True)
-            ledger_text = None
-        if ledger_text:
-            ledger_messages = [{"role": "system", "content": ledger_text}]
-
-    # W3 runtime-error traceback (deterministic observation): rides LAST at
-    # the same trailing seam. Guarded by the same ablation gates as the
-    # references/body — minimal/no_system are prompt instruments and are
-    # never run with harness observations attached.
-    trace_messages: list[dict] = []
-    if not (minimal or no_system):
-        try:
-            observation = _runtime_error_observation(messages, context_files)
-        except Exception:
-            # fail-safe (chat must not die on an observation) but never
-            # silent — review B-L4, 2026-11-14
-            logger.warning("runtime-error observation failed",
-                           exc_info=True)
-            observation = None
-        if observation:
-            trace_messages = [{"role": "system", "content": observation}]
-
-    # S3b/C: blank-memory auto-fill rides the seam AHEAD of the task anchor.
-    # Rationale: on main it lived in the head with the anchor at the very end
-    # (anchor dominant); keeping it before the anchor preserves that salience
-    # order, while taking its keystroke-derived bytes out of the cached prefix.
-    # Ablation instruments (minimal/no_system) never carry it.
-    autofill_messages: list[dict] = []
-    if autofill_text and not (minimal or no_system):
-        autofill_messages = [{"role": "system", "content": autofill_text}]
-
-    if prepared:
-        return [
-            *([] if no_system else [{"role": "system", "content": system_text}]),
-            *prepared,
-            *autofill_messages,
-            *([] if (minimal or no_system) else [{"role": "system", "content": task_anchor}]),
-            *([] if (minimal or no_system) else reference_messages),
-            *([] if (minimal or no_system) else skill_body_messages),
-            *([] if (minimal or no_system) else knowledge_messages),
-            *([] if (minimal or no_system) else ledger_messages),
-            *([] if (minimal or no_system) else trace_messages),
-        ]
-    return ([] if no_system else [{"role": "system", "content": system_text}]) + prepared
+    # ── Assemble ──
+    return _assemble_prepared_messages(
+        no_system, system_text, prepared,
+        [autofill_messages, anchor_messages, reference_messages,
+         skill_body_messages, knowledge_messages, ledger_messages,
+         trace_messages])
 
 
 
