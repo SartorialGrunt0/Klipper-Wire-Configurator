@@ -381,7 +381,10 @@ def test_dormant_gate_has_no_env_default_within_it():
     import inspect
     gate_src = inspect.getsource(ai_provider_payload._run_approval_gate)
     assert 'environ' not in gate_src
-    edit_path = inspect.getsource(ai_chat_proxy.chat_proxy)
+    # CX-01 sliced chat_proxy into module-level helpers; pin the WHOLE module
+    # so the edit-path assertion covers the tool-execution sites wherever
+    # they live (the orchestrator alone no longer contains them).
+    edit_path = inspect.getsource(ai_chat_proxy)
     assert 'autoApproveEdits' not in edit_path
     assert '_run_approval_gate' not in edit_path
 
