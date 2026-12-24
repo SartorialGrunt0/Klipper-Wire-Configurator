@@ -3,8 +3,7 @@ import { type NodeProps } from '@xyflow/react';
 import type { GroupNodeData, GroupChildItem } from '../../types/graph';
 import { useGraphStore } from '../../stores/graphStore';
 import { useConfigStore } from '../../stores/configStore';
-import NodeActions from './NodeActions';
-import WarningBadge from './WarningBadge';
+import CompactTile, { OrphanBadge } from './CompactTile';
 import { validationDotsVisible } from '../../utils/validationVisibility';
 import { useVisibility } from '../../stores/validationSettingsStore';
 import type { ValidationStatus } from '../../types/graph';
@@ -41,45 +40,29 @@ function GroupNode({ data, selected, id }: NodeProps) {
   }, [id, removeFromGroup]);
 
   return (
-    <div
-      className={`kwc-compact-tile rounded-lg ${selected ? 'selected' : ''} ${hasErrors ? 'kwc-error' : ''} ${effectiveValidationStatus === 'warning' ? 'kwc-warning' : ''}`}
-      style={{
-        borderColor: color,
-        borderStyle: isFeature ? 'dashed' : 'solid',
-        backgroundColor: 'var(--color-bg-secondary)',
-        width: 180,
-        position: 'relative',
-      }}
-    >
-      {/* Actions overlay — shown above card when selected */}
-      {selected && (
-        <div className="kwc-actions-overlay" style={{ borderColor: color }}>
-          <NodeActions nodeId={id} color={color} />
-        </div>
-      )}
-
-      {/* Header — title + count badge */}
-      <div
-        className="kwc-tile-header"
-        style={{ backgroundColor: withAlpha(color, '22'), borderLeft: `3px solid ${color}` }}
-      >
-        {dotsVisible && <WarningBadge status={effectiveValidationStatus} />}
-        <span className="text-xs font-semibold truncate" style={{ color }}>
-          {nodeData.label}
-        </span>
-        {isOrphan && (
-          <span className="text-[9px] px-1 py-0.5 rounded kwc-error-tint-badge shrink-0">
-            ORPHAN
+    <CompactTile
+      nodeId={id}
+      color={color}
+      selected={selected ?? false}
+      hasErrors={hasErrors}
+      validationStatus={effectiveValidationStatus}
+      dotsVisible={dotsVisible}
+      label={nodeData.label}
+      headerAlpha="22"
+      borderStyle={isFeature ? 'dashed' : 'solid'}
+      labelClassName="text-xs font-semibold truncate"
+      badges={(
+        <>
+          {isOrphan && <OrphanBadge alignRight={false} />}
+          <span
+            className="text-[10px] px-1.5 py-0.5 rounded-full font-bold ml-auto shrink-0"
+            style={{ backgroundColor: withAlpha(color, '33'), color }}
+          >
+            {children.length}
           </span>
-        )}
-        <span
-          className="text-[10px] px-1.5 py-0.5 rounded-full font-bold ml-auto shrink-0"
-          style={{ backgroundColor: withAlpha(color, '33'), color }}
-        >
-          {children.length}
-        </span>
-      </div>
-
+        </>
+      )}
+    >
       {/* Expanded when selected: show child titles only */}
       {selected && children.length > 0 && (
         <div className="px-2 py-1.5 space-y-0.5">
@@ -119,7 +102,7 @@ function GroupNode({ data, selected, id }: NodeProps) {
           ))}
         </div>
       )}
-    </div>
+    </CompactTile>
   );
 }
 

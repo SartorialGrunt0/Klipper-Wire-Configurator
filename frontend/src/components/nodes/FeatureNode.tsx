@@ -1,12 +1,11 @@
 import { memo } from 'react';
 import { type NodeProps } from '@xyflow/react';
 import type { FeatureNodeData } from '../../types/graph';
-import NodeActions from './NodeActions';
-import WarningBadge from './WarningBadge';
+import CompactTile, { OffBadge, OrphanBadge } from './CompactTile';
 import { validationDotsVisible } from '../../utils/validationVisibility';
 import { useVisibility } from '../../stores/validationSettingsStore';
 import type { ValidationStatus } from '../../types/graph';
-import { FEATURE_COLORS, withAlpha } from '../../constants/graphColors';
+import { FEATURE_COLORS } from '../../constants/graphColors';
 
 function FeatureNode({ data, selected, id }: NodeProps) {
   const nodeData = data as unknown as FeatureNodeData;
@@ -23,44 +22,24 @@ function FeatureNode({ data, selected, id }: NodeProps) {
   const hasErrors = nodeData.hasErrors || isOrphan;
 
   return (
-    <div
-      className={`kwc-compact-tile rounded-lg ${selected ? 'selected' : ''} ${hasErrors ? 'kwc-error' : ''} ${effectiveValidationStatus === 'warning' ? 'kwc-warning' : ''}`}
-      style={{
-        borderColor: color,
-        borderStyle: 'dashed',
-        backgroundColor: 'var(--color-bg-secondary)',
-        width: 180,
-        opacity: isSuppressed ? 0.45 : 1,
-        position: 'relative',
-      }}
-    >
-      {/* Actions overlay — shown above the card when selected */}
-      {selected && (
-        <div className="kwc-actions-overlay" style={{ borderColor: color }}>
-          <NodeActions nodeId={id} color={color} />
-        </div>
+    <CompactTile
+      nodeId={id}
+      color={color}
+      selected={selected ?? false}
+      hasErrors={hasErrors}
+      validationStatus={effectiveValidationStatus}
+      dotsVisible={dotsVisible}
+      label={nodeData.label}
+      headerAlpha="15"
+      borderStyle="dashed"
+      opacity={isSuppressed ? 0.45 : 1}
+      badges={(
+        <>
+          {isOrphan && <OrphanBadge />}
+          {isSuppressed && <OffBadge />}
+        </>
       )}
-
-      <div
-        className="kwc-tile-header"
-        style={{ backgroundColor: withAlpha(color, '15'), borderLeft: `3px solid ${color}` }}
-      >
-        {dotsVisible && <WarningBadge status={effectiveValidationStatus} />}
-        <span className="text-xs truncate" style={{ color }}>
-          {nodeData.label}
-        </span>
-        {isOrphan && (
-          <span className="text-[9px] px-1 py-0.5 rounded kwc-error-tint-badge ml-auto shrink-0">
-            ORPHAN
-          </span>
-        )}
-        {isSuppressed && (
-          <span className="text-[9px] px-1 py-0.5 rounded bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] ml-auto shrink-0">
-            OFF
-          </span>
-        )}
-      </div>
-    </div>
+    />
   );
 }
 
