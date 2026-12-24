@@ -5,7 +5,8 @@ import { useConfigStore } from '../../stores/configStore';
 import { useVisibility } from '../../stores/validationSettingsStore';
 import { selectSaveGateIssues, type SaveGateFinding } from '../../utils/saveGate';
 import { filterValidationMap } from '../../utils/validationVisibility';
-import * as api from '../../services/api';
+import { parsePatch, type DiffLine } from '../../utils/configDiff';
+import { exportConfigText } from '../../utils/exportConfig';
 import type { ConfigFile } from '../../types/config';
 import Modal from '../Modal';
 import { StatusPill, FindingsPill } from '../FileStatusPill';
@@ -19,31 +20,6 @@ interface ExportDialogProps {
    *  the file/line (the text editor consumes the store's pending line jump
    *  once its text is loaded). */
   onShowTextView?: () => void;
-}
-
-interface DiffLine {
-  type: 'added' | 'removed' | 'context' | 'header';
-  content: string;
-}
-
-function parsePatch(patch: string): DiffLine[] {
-  const lines: DiffLine[] = [];
-  for (const line of patch.split('\n')) {
-    if (line.startsWith('@@')) {
-      lines.push({ type: 'header', content: line });
-    } else if (line.startsWith('+') && !line.startsWith('+++')) {
-      lines.push({ type: 'added', content: line.slice(1) });
-    } else if (line.startsWith('-') && !line.startsWith('---')) {
-      lines.push({ type: 'removed', content: line.slice(1) });
-    } else if (line.startsWith(' ')) {
-      lines.push({ type: 'context', content: line.slice(1) });
-    }
-  }
-  return lines;
-}
-
-async function exportConfigText(cf: ConfigFile): Promise<string> {
-  return api.exportConfig(cf);
 }
 
 const FileListItem = ({

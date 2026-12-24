@@ -1,8 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useConfigStore } from '../../stores/configStore';
-import * as api from '../../services/api';
-import type { ConfigFile } from '../../types/config';
 import { countChangedLines, createConfigPatch, parsePatch } from '../../utils/configDiff';
+import { exportConfigText } from '../../utils/exportConfig';
 import Modal from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
 
@@ -10,10 +9,6 @@ interface DiffDialogProps {
   /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
   motion?: DialogMotion;
   onClose: () => void;
-}
-
-async function exportConfigText(cf: ConfigFile): Promise<string> {
-  return api.exportConfig(cf);
 }
 
 export default function DiffDialog({ onClose, motion }: DiffDialogProps) {

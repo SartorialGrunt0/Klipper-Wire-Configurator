@@ -77,6 +77,7 @@ import { CategoryChip } from './CategoryChip';
 import { useDialogMotion } from '../hooks/useDialogMotion';
 import { useViewportClamp } from '../hooks/useViewportClamp';
 import { MOTION } from '../utils/motion';
+import { exportConfigTextWithFallback } from '../utils/exportConfig';
 
 interface SearchResult {
   file: string;
@@ -168,14 +169,10 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
   // Falls back to offline re-serialization when the backend is unreachable; callers use
   // `usedFallback` to warn that applying may normalize formatting.
   const exportTextRef = useRef<number>(0);
-  const exportConfigText = useCallback(async (cf: typeof config): Promise<{ text: string; usedFallback: boolean }> => {
-    if (!cf) return { text: '', usedFallback: false };
-    try {
-      return { text: await api.exportConfig(cf), usedFallback: false };
-    } catch {
-      return { text: configToText(cf), usedFallback: true };
-    }
-  }, []);
+  const exportConfigText = useCallback(
+    (cf: typeof config) => exportConfigTextWithFallback(cf, configToText),
+    [],
+  );
 
   // Tracks which files are currently showing fallback-derived text (per-file, component-lifetime)
   const [fallbackExportFiles, setFallbackExportFiles] = useState<Record<string, boolean>>({});
