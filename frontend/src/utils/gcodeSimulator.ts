@@ -23,6 +23,7 @@ import {
   splitTopLevelByKeyword,
   stripEnclosingParens,
 } from './expressionScan';
+import { interpolateMeshPoints } from './bedMeshPoints';
 
 export function parseParams(tokens: string[]): Record<string, string> {
   const params: Record<string, string> = {};
@@ -235,37 +236,6 @@ function parsePositiveInteger(value: string | undefined): number | null {
   return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null;
 }
 
-function buildRectangularBedMeshPoints(
-  meshMin: [number, number],
-  meshMax: [number, number],
-  probeCount: [number, number],
-): SimulationPoint[] {
-  const xCount = Math.max(1, Math.round(probeCount[0]));
-  const yCount = Math.max(1, Math.round(probeCount[1]));
-  const points: SimulationPoint[] = [];
-
-  for (let yIndex = 0; yIndex < yCount; yIndex += 1) {
-    const y = yCount === 1
-      ? meshMin[1]
-      : meshMin[1] + ((meshMax[1] - meshMin[1]) * yIndex) / (yCount - 1);
-    const reversed = yIndex % 2 !== 0;
-
-    for (let i = 0; i < xCount; i += 1) {
-      const xIndex = reversed ? (xCount - 1 - i) : i;
-      const x = xCount === 1
-        ? meshMin[0]
-        : meshMin[0] + ((meshMax[0] - meshMin[0]) * xIndex) / (xCount - 1);
-      points.push({
-        x: Math.round(x * 1000) / 1000,
-        y: Math.round(y * 1000) / 1000,
-        label: `${xIndex + 1},${yIndex + 1}`,
-      });
-    }
-  }
-
-  return points;
-}
-
 function buildRoundBedMeshPoints(
   meshRadius: number,
   meshOrigin: [number, number],
@@ -399,7 +369,7 @@ function getBedMeshCalibrationPlan(
 
   return {
     points: meshMin && meshMax && probeCount
-      ? buildRectangularBedMeshPoints(meshMin, meshMax, probeCount)
+      ? interpolateMeshPoints(meshMin, meshMax, probeCount, { round: true })
       : (profile.featurePoints.BED_MESH_CALIBRATE || []),
     moveZ,
     method,
@@ -1772,21 +1742,8 @@ function renderInlineTemplateSegments(
         if (isBranchActive()) {
           const iterable = coerceTemplateIterable(templateControl.iterable);
           const loopVariables = templateControl.loopVariables || [];
-          const savedValues = loopVariables.map((name) => ({
-            name,
-            hasValue: Object.prototype.hasOwnProperty.call(invocation.locals, name),
-            value: invocation.locals[name],
-          }));
-          iterable.forEach((entry) => {
-            assignLoopVariables(invocation.locals, loopVariables, entry);
+          withLoopVariables(invocation, loopVariables, iterable, () => {
             rendered += renderInlineTemplateSegments(body, invocation, plannerState, staticContext, conditionalStack);
-          });
-          savedValues.forEach(({ name, hasValue, value }) => {
-            if (hasValue) {
-              invocation.locals[name] = value;
-            } else {
-              delete invocation.locals[name];
-            }
           });
         }
         index = endIndex;
@@ -2478,21 +2435,8 @@ export function buildSimulationSteps(
               if (isBranchActive()) {
                 const iterable = coerceTemplateIterable(templateControl.iterable);
                 const loopVariables = templateControl.loopVariables || [];
-                const savedValues = loopVariables.map((name) => ({
-                  name,
-                  hasValue: Object.prototype.hasOwnProperty.call(invocation.locals, name),
-                  value: invocation.locals[name],
-                }));
-                iterable.forEach((entry) => {
-                  assignLoopVariables(invocation.locals, loopVariables, entry);
+                withLoopVariables(invocation, loopVariables, iterable, () => {
                   visitLines(body);
-                });
-                savedValues.forEach(({ name, hasValue, value }) => {
-                  if (hasValue) {
-                    invocation.locals[name] = value;
-                  } else {
-                    delete invocation.locals[name];
-                  }
                 });
               }
               lineIndex = endIndex;
@@ -2560,6 +2504,56 @@ function updateTargetTemperature(current: number, target: number): number {
   return current + Math.sign(delta) * step;
 }
 
+/** Run `body` once per iterable entry with the loop variables bound in
+ *  `invocation.locals`, restoring the caller's previous bindings (or deleting
+ *  entries that did not exist) afterwards. Shared by the inline-segment and
+ *  line-template `{% for %}` handlers (D-16). */
+export function withLoopVariables(
+  invocation: MacroInvocationContext,
+  loopVariables: string[],
+  iterable: unknown[],
+  body: (entry: unknown) => void,
+): void {
+  const savedValues = loopVariables.map((name) => ({
+    name,
+    hasValue: Object.prototype.hasOwnProperty.call(invocation.locals, name),
+    value: invocation.locals[name],
+  }));
+  iterable.forEach((entry) => {
+    assignLoopVariables(invocation.locals, loopVariables, entry);
+    body(entry);
+  });
+  savedValues.forEach(({ name, hasValue, value }) => {
+    if (hasValue) {
+      invocation.locals[name] = value;
+    } else {
+      delete invocation.locals[name];
+    }
+  });
+}
+
+/** A move that does not execute (refused, or deferred for template values):
+ *  axes stay put; only feed rate and temperature targets progress. */
+export function refusedMove(
+  state: MacroRuntimeState,
+  feedRate: number | null,
+  warnings: string[],
+  eventSummary: string,
+): SimulationTickResult {
+  return {
+    nextState: {
+      ...state,
+      feedRate: feedRate ?? state.feedRate,
+      nozzle: { ...state.nozzle, current: updateTargetTemperature(state.nozzle.current, state.nozzle.target) },
+      bed: { ...state.bed, current: updateTargetTemperature(state.bed.current, state.bed.target) },
+      activeProbePoint: null,
+      activeBuiltInCommand: null,
+    },
+    warnings,
+    eventSummary,
+  };
+}
+
 function applyLinearMove(
   state: MacroRuntimeState,
   params: Record<string, string>,
@@ -2587,18 +2581,7 @@ function applyLinearMove(
   const warnings: string[] = [];
 
   if (isTemplateValue(params.X) || isTemplateValue(params.Y) || isTemplateValue(params.Z) || isTemplateValue(params.E)) {
-    return {
-      nextState: {
-        ...state,
-        feedRate: fValue ?? state.feedRate,
-        nozzle: { ...state.nozzle, current: updateTargetTemperature(state.nozzle.current, state.nozzle.target) },
-        bed: { ...state.bed, current: updateTargetTemperature(state.bed.current, state.bed.target) },
-        activeProbePoint: null,
-        activeBuiltInCommand: null,
-      },
-      warnings,
-      eventSummary: 'Dynamic move with template values',
-    };
+    return refusedMove(state, fValue, warnings, 'Dynamic move with template values');
   }
 
   // Klipper refuses moves on axes that have not been homed yet ("Must home
@@ -2626,18 +2609,7 @@ function applyLinearMove(
 
   if (unhomedAxes.length > 0 || (extrudeDelta > 0 && state.nozzle.current < minExtrudeTemp)) {
     // Klipper raises an error and the move does not execute.
-    return {
-      nextState: {
-        ...state,
-        feedRate: fValue ?? state.feedRate,
-        nozzle: { ...state.nozzle, current: updateTargetTemperature(state.nozzle.current, state.nozzle.target) },
-        bed: { ...state.bed, current: updateTargetTemperature(state.bed.current, state.bed.target) },
-        activeProbePoint: null,
-        activeBuiltInCommand: null,
-      },
-      warnings,
-      eventSummary: 'Move refused',
-    };
+    return refusedMove(state, fValue, warnings, 'Move refused');
   }
 
   if (!isPointInMoveBounds(profile, nextX, nextY)) {
