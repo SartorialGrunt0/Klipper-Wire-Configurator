@@ -12,7 +12,7 @@ import {
 } from '../constants/sectionGroups';
 import type { ConfigSection, CommunicationType, ExampleConfig, HardwareType } from '../types/config';
 import McuNameDialog from './dialogs/McuNameDialog';
-import Modal from './Modal';
+import Modal, { DialogCloseButton } from './Modal';
 import { CategoryChip } from './CategoryChip';
 import { useDialogMotion, type DialogMotion } from '../hooks/useDialogMotion';
 
@@ -446,11 +446,7 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
             </button>
           ))}
           </div>
-          <button aria-label="Close" onClick={onClose} className="mr-3 shrink-0 p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </button>
+          <DialogCloseButton onClick={onClose} className="mr-3 shrink-0 p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]" />
         </div>
 
         <div className="overflow-y-auto max-h-[calc(70vh-48px)] p-4">

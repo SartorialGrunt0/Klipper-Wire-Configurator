@@ -452,3 +452,24 @@ describe('getSectionParamValue', () => {
     expect(getSectionParamValue(undefined, 'gcode')).toBe('');
   });
 });
+
+describe('BED_MESH_CALIBRATE mesh coordinate precision (D-16)', () => {
+  it('keeps designer mesh coordinates unrounded (fraction not truncated)', () => {
+    const profile = createMachineProfile(
+      files(
+        sec('bed_mesh', [
+          p('mesh_min', '0, 0'),
+          p('mesh_max', '100, 100'),
+          p('probe_count', '4'),
+          p('horizontal_move_z', '6'),
+        ]),
+      ),
+      [],
+      null,
+    );
+    const points = profile.featurePoints.BED_MESH_CALIBRATE;
+    expect(points).toHaveLength(16);
+    expect(points[1].x).toBe(100 / 3);
+    expect(points[1].x).not.toBe(Math.round((100 / 3) * 1000) / 1000);
+  });
+});

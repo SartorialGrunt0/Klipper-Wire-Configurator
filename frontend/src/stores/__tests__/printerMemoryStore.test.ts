@@ -60,9 +60,9 @@ describe('printerMemoryStore actions', () => {
   it('load() populates memory from the backend', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => ({
-        ok: true,
-        json: async () => SAMPLE,
+      vi.fn(async () => new Response(JSON.stringify(SAMPLE), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
       })),
     );
 
@@ -72,15 +72,15 @@ describe('printerMemoryStore actions', () => {
     expect(state.memory).toEqual(SAMPLE);
     expect(state.loading).toBe(false);
     expect(state.error).toBeNull();
-    expect(fetch).toHaveBeenCalledWith('/api/printer-memory');
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/printer-memory');
   });
 
   it('load() fills missing fields with empty strings', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => ({
-        ok: true,
-        json: async () => ({ mainboard: 'Spider' }),
+      vi.fn(async () => new Response(JSON.stringify({ mainboard: 'Spider' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
       })),
     );
 
@@ -95,24 +95,24 @@ describe('printerMemoryStore actions', () => {
   it('load() records an error when the API fails', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => ({
-        ok: false,
-        status: 500,
-      })),
+      vi.fn(async () => new Response('Internal Server Error', { status: 500 })),
     );
 
     await usePrinterMemoryStore.getState().load();
 
     const state = usePrinterMemoryStore.getState();
-    expect(state.error).toBe('API error 500');
+    // Named change (D-21): the store now reports api.request's uniform
+    // ApiError text — status plus the backend's response body.
+    expect(state.error).toBe('API error 500: Internal Server Error');
     expect(state.loading).toBe(false);
   });
 
   it('save() PUTs memory and updates state', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => ({
-        ok: true,
+      vi.fn(async () => new Response(JSON.stringify({ status: 'ok', memory: SAMPLE }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
       })),
     );
 
@@ -149,8 +149,9 @@ describe('printerMemoryStore actions', () => {
   it('updateField updates one field and saves', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => ({
-        ok: true,
+      vi.fn(async () => new Response(JSON.stringify({ status: 'ok' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
       })),
     );
 

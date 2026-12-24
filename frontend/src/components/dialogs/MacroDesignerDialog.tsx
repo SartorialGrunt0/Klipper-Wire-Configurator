@@ -44,7 +44,7 @@ import {
 } from '../../utils/gcodeSimulator';
 import { logMacroDesignerEvent } from '../../utils/macroDesignerLog';
 import type { TrapezoidalProfile } from '../../utils/gcodeSimulator';
-import Modal from '../Modal';
+import Modal, { DialogHeader } from '../Modal';
 import { useDialogMotion } from '../../hooks/useDialogMotion';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
 
@@ -1949,25 +1949,24 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
           onChange={handleLoadPlaybackFile}
           className="hidden"
         />
-        <div className="flex items-center justify-between border-b border-[var(--color-bg-tertiary)] px-5 py-4">
-          <div>
-            <h2 className="text-sm font-semibold text-[var(--color-text-primary)]">G-Code Macro Designer</h2>
-            <p className="text-xs text-[var(--color-text-secondary)]">Design, simulate, and add macros to your Klipper configuration.</p>
-          </div>
-          <div className="flex items-center gap-2">
-            <select value={targetFile} onChange={(event) => setTargetFile(event.target.value)} className="rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-3 py-1.5 text-xs text-[var(--color-text-primary)]">
-              {Object.keys(configFiles).map((filename) => (
-                <option key={filename} value={filename}>{filename}</option>
-              ))}
-            </select>
-            <button onClick={handleAddToConfiguration} disabled={addToConfigurationState.disabled} className="rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-40">{addToConfigurationState.label}</button>
-            <button aria-label="Close" onClick={handleCloseRequest} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-            </button>
-          </div>
-        </div>
+        <DialogHeader
+          title="G-Code Macro Designer"
+          subtitle="Design, simulate, and add macros to your Klipper configuration."
+          onClose={handleCloseRequest}
+          className="flex items-center justify-between border-b border-[var(--color-bg-tertiary)] px-5 py-4"
+          titleClassName="text-sm font-semibold text-[var(--color-text-primary)]"
+          subtitleClassName="text-xs text-[var(--color-text-secondary)]"
+          actions={(
+            <>
+              <select value={targetFile} onChange={(event) => setTargetFile(event.target.value)} className="rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-3 py-1.5 text-xs text-[var(--color-text-primary)]">
+                {Object.keys(configFiles).map((filename) => (
+                  <option key={filename} value={filename}>{filename}</option>
+                ))}
+              </select>
+              <button onClick={handleAddToConfiguration} disabled={addToConfigurationState.disabled} className="rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-40">{addToConfigurationState.label}</button>
+            </>
+          )}
+        />
 
         <div className="grid h-[calc(100%-69px)] grid-cols-[260px_minmax(0,1fr)_minmax(380px,30rem)]">
           {/* ==================== LEFT SIDEBAR ==================== */}
@@ -2763,14 +2762,13 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
             backdropClassName="fixed inset-0 z-[70] flex items-center justify-center bg-black/45"
             panelClassName="w-[720px] max-w-[95vw] rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] p-4 shadow-2xl"
           >
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <div className="text-sm font-semibold text-[var(--color-text-primary)]">Supported gcode commands</div>
-                <button aria-label="Close" onClick={() => setShowCommandPicker(false)} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                    <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                  </svg>
-                </button>
-              </div>
+              <DialogHeader
+                title="Supported gcode commands"
+                onClose={() => setShowCommandPicker(false)}
+                className="mb-3 flex items-center justify-between gap-2"
+                titleAs="div"
+                titleClassName="text-sm font-semibold text-[var(--color-text-primary)]"
+              />
               <input
                 value={commandSearch}
                 onChange={(event) => setCommandSearch(event.target.value)}
@@ -2811,17 +2809,16 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
               className="w-[360px] max-w-[95vw] rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] p-4 shadow-2xl"
               onClick={(event) => event.stopPropagation()}
             >
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-sm font-semibold text-[var(--color-text-primary)]">Set exact position</div>
-                  <div className="text-[11px] text-[var(--color-text-secondary)]">{exactPositionDialog.target === 'dock' ? 'Dock position' : 'No-go zone bounds'}</div>
-                </div>
-                <button type="button" aria-label="Close" onClick={() => setExactPositionDialog(null)} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                    <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                  </svg>
-                </button>
-              </div>
+              <DialogHeader
+                onClose={() => setExactPositionDialog(null)}
+                className="mb-3 flex items-center justify-between gap-2"
+                leading={(
+                  <div>
+                    <div className="text-sm font-semibold text-[var(--color-text-primary)]">Set exact position</div>
+                    <div className="text-[11px] text-[var(--color-text-secondary)]">{exactPositionDialog.target === 'dock' ? 'Dock position' : 'No-go zone bounds'}</div>
+                  </div>
+                )}
+              />
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <label>
                   <span className="mb-1 block text-[var(--color-text-secondary)]">X</span>

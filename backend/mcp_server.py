@@ -1529,6 +1529,24 @@ class McpServer:
                 coerced[key] = value
         return coerced
 
+    @staticmethod
+    def _coerce_name_list(raw: Any) -> list[str]:
+        """Normalise a batch name argument into a clean list of names.
+
+        Accepts a real list (native function calling) or a string in the
+        text protocol — comma/newline separated, optionally JSON-array
+        brackets and quoted entries (small models emit array args as
+        strings). Strips whitespace/brackets/quotes and drops empty
+        items; preserves input order.
+        """
+        if isinstance(raw, str):
+            return [
+                s.strip().strip("[]").strip("\"'")
+                for s in re.split(r"[,\n]", raw)
+                if s.strip()
+            ]
+        return [str(s).strip() for s in raw if str(s).strip()]
+
     def _handle_search(self, args: dict[str, Any]) -> str:
         query = args.get("query", "").strip()
         limit = min(int(args.get("limit", MAX_SEARCH_RESULTS)), 20)
@@ -1647,14 +1665,7 @@ class McpServer:
         # JSON-array string in the text protocol) to fetch in ONE call.
         sections_raw = args.get("sections")
         if sections_raw:
-            if isinstance(sections_raw, str):
-                names = [
-                    s.strip().strip("[]").strip("\"'")
-                    for s in re.split(r"[,\n]", sections_raw)
-                    if s.strip()
-                ]
-            else:
-                names = [str(s).strip() for s in sections_raw if str(s).strip()]
+            names = self._coerce_name_list(sections_raw)
             parts: list[str] = []
             missing: list[str] = []
             for name in names:
@@ -2428,14 +2439,7 @@ class McpServer:
         # call (or a comma/newline/JSON-array string in the text protocol).
         files_raw = args.get("files")
         if files_raw:
-            if isinstance(files_raw, str):
-                names = [
-                    s.strip().strip("[]").strip("\"'")
-                    for s in re.split(r"[,\n]", files_raw)
-                    if s.strip()
-                ]
-            else:
-                names = [str(s).strip() for s in files_raw if str(s).strip()]
+            names = self._coerce_name_list(files_raw)
             parts: list[str] = []
             missing: list[str] = []
             for name in names:
@@ -2553,16 +2557,7 @@ class McpServer:
         elif sections_raw:
             # Batch read: accept a list of section names (or a comma/newline
             # separated string — small local models often pass a string).
-            if isinstance(sections_raw, str):
-                section_names = [
-                    s.strip().strip("[]").strip("\"'")
-                    for s in re.split(r"[,\n]", sections_raw)
-                    if s.strip()
-                ]
-            else:
-                section_names = [
-                    str(s).strip() for s in sections_raw if str(s).strip()
-                ]
+            section_names = self._coerce_name_list(sections_raw)
             parts: list[str] = []
             missing: list[str] = []
             ambiguous: list[str] = []
@@ -4607,14 +4602,7 @@ class McpServer:
         files_raw = args.get("filenames")
         seed: list[str] = []
         if files_raw:
-            if isinstance(files_raw, str):
-                names = [
-                    s.strip().strip("[]").strip("\"'")
-                    for s in re.split(r"[,\n]", files_raw)
-                    if s.strip()
-                ]
-            else:
-                names = [str(s).strip() for s in files_raw if str(s).strip()]
+            names = self._coerce_name_list(files_raw)
             # Resolve through the same fuzzy resolver read_user_config uses,
             # so 'printer' finds printer.cfg the way models expect.
             for name in names:
@@ -4748,14 +4736,7 @@ class McpServer:
         sections_raw = args.get("sections")
         names: list[str] = []
         if sections_raw:
-            if isinstance(sections_raw, str):
-                names = [
-                    s.strip().strip("[]").strip("\"'")
-                    for s in re.split(r"[,\n]", sections_raw)
-                    if s.strip()
-                ]
-            else:
-                names = [str(s).strip() for s in sections_raw if str(s).strip()]
+            names = self._coerce_name_list(sections_raw)
         if raw_single:
             names.insert(0, raw_single.strip("[]"))
         if not names:

@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from main import app  # noqa: E402
 from parser.config_parser import parse_config  # noqa: E402
+from conftest import make_config_dict as _config_dict  # noqa: E402
 
 client = TestClient(app)
 
@@ -75,13 +76,6 @@ serial: /dev/ttyFAKE
 """
 
 TAIL_REQUIRED = {"delta_radius", "position_endstop", "arm_length"}
-
-
-def _config_dict(text: str, filename: str = "printer.cfg") -> dict:
-    """Exactly what the frontend store sends: to_dict() + raw_text."""
-    d = parse_config(text, filename).to_dict()
-    d["raw_text"] = text
-    return d
 
 
 def _tail_missing_errors(errors: list[dict]) -> list[dict]:

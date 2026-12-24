@@ -14,10 +14,10 @@
  * - Fire-and-forget: batching + silent failure, logging must never
  *   throw or block the caller.
  */
+import { logMacroDesignerEvents } from '../services/api';
+
 type MacroDesignerLogEvent = Record<string, unknown>;
 
-const API_BASE = (import.meta.env.VITE_API_URL as string | undefined) || '/api';
-const LOG_URL = `${API_BASE}/log/macro-designer`;
 const FLUSH_INTERVAL_MS = 500;
 const MAX_BATCH = 50;
 
@@ -39,11 +39,7 @@ function flush(): void {
   const batch = pending;
   pending = [];
   try {
-    void fetch(LOG_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ events: batch }),
-    }).catch(() => {
+    void logMacroDesignerEvents(batch).catch(() => {
       // Backend absent/offline — drop silently; logging never blocks.
     });
   } catch {

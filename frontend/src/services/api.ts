@@ -1,3 +1,11 @@
+/**
+ * HTTP client for the backend API.
+ *
+ * This is the ONLY frontend module that talks to the KWC backend over fetch.
+ * One documented exception: ConfigReferenceDialog fetches the bundled static
+ * docs asset `/reference/docs/Config_Reference.md` directly when the backend
+ * is unreachable — that is a static-asset read, not an API call.
+ */
 import type {
   ConfigFile,
   ConfigSection,
@@ -8,6 +16,7 @@ import type {
 } from '../types/config';
 import type { ChatReference } from '../utils/chatReferences';
 import type { WorkLedgerRow } from '../utils/chatWorkLedger';
+import type { PrinterMemory } from '../stores/printerMemoryStore';
 
 const BASE_URL = (import.meta.env.VITE_API_URL as string | undefined) || '/api';
 
@@ -1550,4 +1559,28 @@ export async function getGcodeCommands(): Promise<GcodeCommandsPayload | null> {
   } catch {
     return null;
   }
+}
+
+/* ── Printer memory ──────────────────────────────────── */
+
+export async function getPrinterMemory(): Promise<PrinterMemory> {
+  return request<PrinterMemory>('/printer-memory');
+}
+
+export async function savePrinterMemory(memory: PrinterMemory): Promise<void> {
+  await request('/printer-memory', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(memory),
+  });
+}
+
+/* ── Macro designer trace log ─────────────────────────── */
+
+export async function logMacroDesignerEvents(events: unknown[]): Promise<void> {
+  await request('/log/macro-designer', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ events }),
+  });
 }

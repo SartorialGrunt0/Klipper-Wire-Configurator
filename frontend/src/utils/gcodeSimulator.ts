@@ -13,6 +13,17 @@ import type {
 } from '../types/macroDesigner';
 import { logMacroDesignerEvent } from './macroDesignerLog';
 import { findPathZoneHit, findZoneHit, isPointInBounds, isPointInMoveBounds, parseMacroVariables } from './macroDesigner';
+import {
+  extractBracketExpression,
+  findTopLevelBinaryCharacter,
+  findTopLevelOperator,
+  findTemplateExpressionEnd,
+  isBalancedCallExpression,
+  splitTopLevelByCharacter,
+  splitTopLevelByKeyword,
+  stripEnclosingParens,
+} from './expressionScan';
+import { interpolateMeshPoints } from './bedMeshPoints';
 
 export function parseParams(tokens: string[]): Record<string, string> {
   const params: Record<string, string> = {};
@@ -225,37 +236,6 @@ function parsePositiveInteger(value: string | undefined): number | null {
   return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null;
 }
 
-function buildRectangularBedMeshPoints(
-  meshMin: [number, number],
-  meshMax: [number, number],
-  probeCount: [number, number],
-): SimulationPoint[] {
-  const xCount = Math.max(1, Math.round(probeCount[0]));
-  const yCount = Math.max(1, Math.round(probeCount[1]));
-  const points: SimulationPoint[] = [];
-
-  for (let yIndex = 0; yIndex < yCount; yIndex += 1) {
-    const y = yCount === 1
-      ? meshMin[1]
-      : meshMin[1] + ((meshMax[1] - meshMin[1]) * yIndex) / (yCount - 1);
-    const reversed = yIndex % 2 !== 0;
-
-    for (let i = 0; i < xCount; i += 1) {
-      const xIndex = reversed ? (xCount - 1 - i) : i;
-      const x = xCount === 1
-        ? meshMin[0]
-        : meshMin[0] + ((meshMax[0] - meshMin[0]) * xIndex) / (xCount - 1);
-      points.push({
-        x: Math.round(x * 1000) / 1000,
-        y: Math.round(y * 1000) / 1000,
-        label: `${xIndex + 1},${yIndex + 1}`,
-      });
-    }
-  }
-
-  return points;
-}
-
 function buildRoundBedMeshPoints(
   meshRadius: number,
   meshOrigin: [number, number],
@@ -389,7 +369,7 @@ function getBedMeshCalibrationPlan(
 
   return {
     points: meshMin && meshMax && probeCount
-      ? buildRectangularBedMeshPoints(meshMin, meshMax, probeCount)
+      ? interpolateMeshPoints(meshMin, meshMax, probeCount, { round: true })
       : (profile.featurePoints.BED_MESH_CALIBRATE || []),
     moveZ,
     method,
@@ -1048,234 +1028,6 @@ function applyPlannerCommandEffects(command: ParsedGcodeCommand, plannerState: P
   }
 }
 
-function isWordBoundary(char: string | undefined): boolean {
-  return !char || /[^A-Za-z0-9_]/.test(char);
-}
-
-function stripEnclosingParens(expression: string): string {
-  let trimmed = expression.trim();
-  while (trimmed.startsWith('(') && trimmed.endsWith(')')) {
-    let depth = 0;
-    let inSingleQuote = false;
-    let inDoubleQuote = false;
-    let closesAtEnd = true;
-
-    for (let index = 0; index < trimmed.length; index += 1) {
-      const char = trimmed[index];
-      if (char === "'" && !inDoubleQuote) {
-        inSingleQuote = !inSingleQuote;
-        continue;
-      }
-      if (char === '"' && !inSingleQuote) {
-        inDoubleQuote = !inDoubleQuote;
-        continue;
-      }
-      if (inSingleQuote || inDoubleQuote) {
-        continue;
-      }
-      if (char === '(') depth += 1;
-      if (char === ')') {
-        depth -= 1;
-        if (depth === 0 && index < trimmed.length - 1) {
-          closesAtEnd = false;
-          break;
-        }
-      }
-    }
-
-    if (!closesAtEnd || depth !== 0) {
-      break;
-    }
-    trimmed = trimmed.slice(1, -1).trim();
-  }
-  return trimmed;
-}
-
-function splitTopLevelByKeyword(expression: string, keyword: 'and' | 'or' | 'else' | 'if'): string[] {
-  const parts: string[] = [];
-  let start = 0;
-  let depthParen = 0;
-  let depthBracket = 0;
-  let depthBrace = 0;
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-
-  for (let index = 0; index < expression.length; index += 1) {
-    const char = expression[index];
-    if (char === "'" && !inDoubleQuote) {
-      inSingleQuote = !inSingleQuote;
-      continue;
-    }
-    if (char === '"' && !inSingleQuote) {
-      inDoubleQuote = !inDoubleQuote;
-      continue;
-    }
-    if (inSingleQuote || inDoubleQuote) {
-      continue;
-    }
-
-    if (char === '(') depthParen += 1;
-    if (char === ')') depthParen -= 1;
-    if (char === '[') depthBracket += 1;
-    if (char === ']') depthBracket -= 1;
-    if (char === '{') depthBrace += 1;
-    if (char === '}') depthBrace -= 1;
-
-    if (depthParen !== 0 || depthBracket !== 0 || depthBrace !== 0) {
-      continue;
-    }
-
-    if (
-      expression.slice(index, index + keyword.length).toLowerCase() === keyword
-      && isWordBoundary(expression[index - 1])
-      && isWordBoundary(expression[index + keyword.length])
-    ) {
-      parts.push(expression.slice(start, index).trim());
-      start = index + keyword.length;
-      index += keyword.length - 1;
-    }
-  }
-
-  if (parts.length === 0) {
-    return [expression.trim()];
-  }
-
-  parts.push(expression.slice(start).trim());
-  return parts;
-}
-
-function splitTopLevelByCharacter(expression: string, separator: string): string[] {
-  const parts: string[] = [];
-  let start = 0;
-  let depthParen = 0;
-  let depthBracket = 0;
-  let depthBrace = 0;
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-
-  for (let index = 0; index < expression.length; index += 1) {
-    const char = expression[index];
-    if (char === "'" && !inDoubleQuote) {
-      inSingleQuote = !inSingleQuote;
-      continue;
-    }
-    if (char === '"' && !inSingleQuote) {
-      inDoubleQuote = !inDoubleQuote;
-      continue;
-    }
-    if (inSingleQuote || inDoubleQuote) {
-      continue;
-    }
-
-    if (char === '(') depthParen += 1;
-    if (char === ')') depthParen -= 1;
-    if (char === '[') depthBracket += 1;
-    if (char === ']') depthBracket -= 1;
-    if (char === '{') depthBrace += 1;
-    if (char === '}') depthBrace -= 1;
-
-    if (depthParen === 0 && depthBracket === 0 && depthBrace === 0 && char === separator) {
-      parts.push(expression.slice(start, index).trim());
-      start = index + 1;
-    }
-  }
-
-  if (parts.length === 0) {
-    return [expression.trim()];
-  }
-
-  parts.push(expression.slice(start).trim());
-  return parts;
-}
-
-function findTopLevelBinaryCharacter(expression: string, operators: string[]): { index: number; operator: string } | null {
-  let depthParen = 0;
-  let depthBracket = 0;
-  let depthBrace = 0;
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-
-  for (let index = expression.length - 1; index >= 0; index -= 1) {
-    const char = expression[index];
-    if (char === "'" && !inDoubleQuote) {
-      inSingleQuote = !inSingleQuote;
-      continue;
-    }
-    if (char === '"' && !inSingleQuote) {
-      inDoubleQuote = !inDoubleQuote;
-      continue;
-    }
-    if (inSingleQuote || inDoubleQuote) {
-      continue;
-    }
-
-    if (char === ')') depthParen += 1;
-    if (char === '(') depthParen -= 1;
-    if (char === ']') depthBracket += 1;
-    if (char === '[') depthBracket -= 1;
-    if (char === '}') depthBrace += 1;
-    if (char === '{') depthBrace -= 1;
-
-    if (depthParen !== 0 || depthBracket !== 0 || depthBrace !== 0 || !operators.includes(char)) {
-      continue;
-    }
-
-    if (index === 0) {
-      continue;
-    }
-
-    const previous = expression.slice(0, index).trimEnd().slice(-1);
-    if (!previous || '([{,+-*/%<>=:'.includes(previous)) {
-      continue;
-    }
-
-    return { index, operator: char };
-  }
-
-  return null;
-}
-
-function findTopLevelOperator(expression: string, operators: string[]): { index: number; operator: string } | null {
-  let depthParen = 0;
-  let depthBracket = 0;
-  let depthBrace = 0;
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-
-  for (let index = 0; index < expression.length; index += 1) {
-    const char = expression[index];
-    if (char === "'" && !inDoubleQuote) {
-      inSingleQuote = !inSingleQuote;
-      continue;
-    }
-    if (char === '"' && !inSingleQuote) {
-      inDoubleQuote = !inDoubleQuote;
-      continue;
-    }
-    if (inSingleQuote || inDoubleQuote) {
-      continue;
-    }
-
-    if (char === '(') depthParen += 1;
-    if (char === ')') depthParen -= 1;
-    if (char === '[') depthBracket += 1;
-    if (char === ']') depthBracket -= 1;
-    if (char === '{') depthBrace += 1;
-    if (char === '}') depthBrace -= 1;
-
-    if (depthParen !== 0 || depthBracket !== 0 || depthBrace !== 0) {
-      continue;
-    }
-
-    const match = operators.find((operator) => expression.slice(index, index + operator.length) === operator);
-    if (match) {
-      return { index, operator: match };
-    }
-  }
-
-  return null;
-}
-
 function coerceBoolean(value: unknown): boolean | null {
   if (isUnresolved(value)) {
     return null;
@@ -1355,41 +1107,6 @@ function evaluateMembership(left: unknown, right: unknown): boolean | null {
       || Object.prototype.hasOwnProperty.call(right, left.toLowerCase())
       || Object.prototype.hasOwnProperty.call(right, left.toUpperCase());
   }
-  return null;
-}
-
-function extractBracketExpression(expression: string, startIndex: number): { content: string; nextIndex: number } | null {
-  let depth = 0;
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-
-  for (let index = startIndex; index < expression.length; index += 1) {
-    const char = expression[index];
-    if (char === "'" && !inDoubleQuote) {
-      inSingleQuote = !inSingleQuote;
-      continue;
-    }
-    if (char === '"' && !inSingleQuote) {
-      inDoubleQuote = !inDoubleQuote;
-      continue;
-    }
-    if (inSingleQuote || inDoubleQuote) {
-      continue;
-    }
-
-    if (char === '[') {
-      depth += 1;
-    } else if (char === ']') {
-      depth -= 1;
-      if (depth === 0) {
-        return {
-          content: expression.slice(startIndex + 1, index),
-          nextIndex: index + 1,
-        };
-      }
-    }
-  }
-
   return null;
 }
 
@@ -2025,21 +1742,8 @@ function renderInlineTemplateSegments(
         if (isBranchActive()) {
           const iterable = coerceTemplateIterable(templateControl.iterable);
           const loopVariables = templateControl.loopVariables || [];
-          const savedValues = loopVariables.map((name) => ({
-            name,
-            hasValue: Object.prototype.hasOwnProperty.call(invocation.locals, name),
-            value: invocation.locals[name],
-          }));
-          iterable.forEach((entry) => {
-            assignLoopVariables(invocation.locals, loopVariables, entry);
+          withLoopVariables(invocation, loopVariables, iterable, () => {
             rendered += renderInlineTemplateSegments(body, invocation, plannerState, staticContext, conditionalStack);
-          });
-          savedValues.forEach(({ name, hasValue, value }) => {
-            if (hasValue) {
-              invocation.locals[name] = value;
-            } else {
-              delete invocation.locals[name];
-            }
           });
         }
         index = endIndex;
@@ -2082,43 +1786,6 @@ function assignLoopVariables(target: Record<string, unknown>, names: string[], v
   names.forEach((name, index) => {
     target[name] = values[index];
   });
-}
-
-function findTemplateExpressionEnd(line: string, startIndex: number): number {
-  let depthParen = 0;
-  let depthBracket = 0;
-  let depthBrace = 0;
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-
-  for (let index = startIndex; index < line.length; index += 1) {
-    const char = line[index];
-    if (char === "'" && !inDoubleQuote) {
-      inSingleQuote = !inSingleQuote;
-      continue;
-    }
-    if (char === '"' && !inSingleQuote) {
-      inDoubleQuote = !inDoubleQuote;
-      continue;
-    }
-    if (inSingleQuote || inDoubleQuote) {
-      continue;
-    }
-
-    if (char === '(') depthParen += 1;
-    if (char === ')') depthParen -= 1;
-    if (char === '[') depthBracket += 1;
-    if (char === ']') depthBracket -= 1;
-    if (char === '{') depthBrace += 1;
-    if (char === '}') {
-      if (depthBrace === 0 && depthParen === 0 && depthBracket === 0) {
-        return index;
-      }
-      depthBrace -= 1;
-    }
-  }
-
-  return -1;
 }
 
 function stringifyTemplateValue(value: unknown): string {
@@ -2202,36 +1869,6 @@ function parseTemplateAwareGcodeLine(
 
 function extractRawParams(commandRaw: string, commandName: string): string {
   return commandRaw.slice(commandName.length).trim();
-}
-
-function isBalancedCallExpression(expression: string): boolean {
-  let depth = 0;
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-
-  for (let index = 0; index < expression.length; index += 1) {
-    const char = expression[index];
-    if (char === "'" && !inDoubleQuote) {
-      inSingleQuote = !inSingleQuote;
-      continue;
-    }
-    if (char === '"' && !inSingleQuote) {
-      inDoubleQuote = !inDoubleQuote;
-      continue;
-    }
-    if (inSingleQuote || inDoubleQuote) {
-      continue;
-    }
-    if (char === '(') depth += 1;
-    if (char === ')') {
-      depth -= 1;
-      if (depth === 0 && index < expression.length - 1) {
-        return false;
-      }
-    }
-  }
-
-  return depth === 0;
 }
 
 function evaluateTemplateCall(
@@ -2798,21 +2435,8 @@ export function buildSimulationSteps(
               if (isBranchActive()) {
                 const iterable = coerceTemplateIterable(templateControl.iterable);
                 const loopVariables = templateControl.loopVariables || [];
-                const savedValues = loopVariables.map((name) => ({
-                  name,
-                  hasValue: Object.prototype.hasOwnProperty.call(invocation.locals, name),
-                  value: invocation.locals[name],
-                }));
-                iterable.forEach((entry) => {
-                  assignLoopVariables(invocation.locals, loopVariables, entry);
+                withLoopVariables(invocation, loopVariables, iterable, () => {
                   visitLines(body);
-                });
-                savedValues.forEach(({ name, hasValue, value }) => {
-                  if (hasValue) {
-                    invocation.locals[name] = value;
-                  } else {
-                    delete invocation.locals[name];
-                  }
                 });
               }
               lineIndex = endIndex;
@@ -2880,6 +2504,56 @@ function updateTargetTemperature(current: number, target: number): number {
   return current + Math.sign(delta) * step;
 }
 
+/** Run `body` once per iterable entry with the loop variables bound in
+ *  `invocation.locals`, restoring the caller's previous bindings (or deleting
+ *  entries that did not exist) afterwards. Shared by the inline-segment and
+ *  line-template `{% for %}` handlers (D-16). */
+export function withLoopVariables(
+  invocation: MacroInvocationContext,
+  loopVariables: string[],
+  iterable: unknown[],
+  body: (entry: unknown) => void,
+): void {
+  const savedValues = loopVariables.map((name) => ({
+    name,
+    hasValue: Object.prototype.hasOwnProperty.call(invocation.locals, name),
+    value: invocation.locals[name],
+  }));
+  iterable.forEach((entry) => {
+    assignLoopVariables(invocation.locals, loopVariables, entry);
+    body(entry);
+  });
+  savedValues.forEach(({ name, hasValue, value }) => {
+    if (hasValue) {
+      invocation.locals[name] = value;
+    } else {
+      delete invocation.locals[name];
+    }
+  });
+}
+
+/** A move that does not execute (refused, or deferred for template values):
+ *  axes stay put; only feed rate and temperature targets progress. */
+export function refusedMove(
+  state: MacroRuntimeState,
+  feedRate: number | null,
+  warnings: string[],
+  eventSummary: string,
+): SimulationTickResult {
+  return {
+    nextState: {
+      ...state,
+      feedRate: feedRate ?? state.feedRate,
+      nozzle: { ...state.nozzle, current: updateTargetTemperature(state.nozzle.current, state.nozzle.target) },
+      bed: { ...state.bed, current: updateTargetTemperature(state.bed.current, state.bed.target) },
+      activeProbePoint: null,
+      activeBuiltInCommand: null,
+    },
+    warnings,
+    eventSummary,
+  };
+}
+
 function applyLinearMove(
   state: MacroRuntimeState,
   params: Record<string, string>,
@@ -2907,18 +2581,7 @@ function applyLinearMove(
   const warnings: string[] = [];
 
   if (isTemplateValue(params.X) || isTemplateValue(params.Y) || isTemplateValue(params.Z) || isTemplateValue(params.E)) {
-    return {
-      nextState: {
-        ...state,
-        feedRate: fValue ?? state.feedRate,
-        nozzle: { ...state.nozzle, current: updateTargetTemperature(state.nozzle.current, state.nozzle.target) },
-        bed: { ...state.bed, current: updateTargetTemperature(state.bed.current, state.bed.target) },
-        activeProbePoint: null,
-        activeBuiltInCommand: null,
-      },
-      warnings,
-      eventSummary: 'Dynamic move with template values',
-    };
+    return refusedMove(state, fValue, warnings, 'Dynamic move with template values');
   }
 
   // Klipper refuses moves on axes that have not been homed yet ("Must home
@@ -2946,18 +2609,7 @@ function applyLinearMove(
 
   if (unhomedAxes.length > 0 || (extrudeDelta > 0 && state.nozzle.current < minExtrudeTemp)) {
     // Klipper raises an error and the move does not execute.
-    return {
-      nextState: {
-        ...state,
-        feedRate: fValue ?? state.feedRate,
-        nozzle: { ...state.nozzle, current: updateTargetTemperature(state.nozzle.current, state.nozzle.target) },
-        bed: { ...state.bed, current: updateTargetTemperature(state.bed.current, state.bed.target) },
-        activeProbePoint: null,
-        activeBuiltInCommand: null,
-      },
-      warnings,
-      eventSummary: 'Move refused',
-    };
+    return refusedMove(state, fValue, warnings, 'Move refused');
   }
 
   if (!isPointInMoveBounds(profile, nextX, nextY)) {

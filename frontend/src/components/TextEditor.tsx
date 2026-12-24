@@ -72,11 +72,13 @@ import { selectionToReference } from '../utils/chatReferences';
 import { useMediaQuery, WIDE_VIEWPORT_QUERY } from '../hooks/useMediaQuery';
 import type { TextIssue } from '../types/editor';
 import type { ExampleConfig, ConfigFile, ConfigSection, ValidationError } from '../types/config';
-import Modal from './Modal';
+import Modal, { DialogHeader } from './Modal';
 import { CategoryChip } from './CategoryChip';
 import { useDialogMotion } from '../hooks/useDialogMotion';
 import { useViewportClamp } from '../hooks/useViewportClamp';
 import { MOTION } from '../utils/motion';
+import { exportConfigTextWithFallback } from '../utils/exportConfig';
+import { errorMessage } from '../utils/errorMessage';
 
 interface SearchResult {
   file: string;
@@ -168,14 +170,10 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
   // Falls back to offline re-serialization when the backend is unreachable; callers use
   // `usedFallback` to warn that applying may normalize formatting.
   const exportTextRef = useRef<number>(0);
-  const exportConfigText = useCallback(async (cf: typeof config): Promise<{ text: string; usedFallback: boolean }> => {
-    if (!cf) return { text: '', usedFallback: false };
-    try {
-      return { text: await api.exportConfig(cf), usedFallback: false };
-    } catch {
-      return { text: configToText(cf), usedFallback: true };
-    }
-  }, []);
+  const exportConfigText = useCallback(
+    (cf: typeof config) => exportConfigTextWithFallback(cf, configToText),
+    [],
+  );
 
   // Tracks which files are currently showing fallback-derived text (per-file, component-lifetime)
   const [fallbackExportFiles, setFallbackExportFiles] = useState<Record<string, boolean>>({});
@@ -414,7 +412,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       } catch (err) {
         if (requestId !== liveValidateRequestRef.current) return;
         // Parse failed — don't keep stale validation on screen, hold last-good model
-        setTextParseError(activeFile, err instanceof Error ? err.message : 'Unable to parse configuration text.');
+        setTextParseError(activeFile, errorMessage(err, 'Unable to parse configuration text.'));
       }
     }, 800);
     return () => {
@@ -2244,14 +2242,13 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
           backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
           panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[480px] max-h-[70vh] overflow-hidden"
         >
-            <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--color-bg-tertiary)]">
-              <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">Add Configuration</h3>
-              <button aria-label="Close" onClick={() => { setShowAddConfig(false); setAddConfigStep('choose'); setNewFileName(''); setFileError(''); setReferenceSearch(''); }} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                  <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                </svg>
-              </button>
-            </div>
+            <DialogHeader
+              title="Add Configuration"
+              onClose={() => { setShowAddConfig(false); setAddConfigStep('choose'); setNewFileName(''); setFileError(''); setReferenceSearch(''); }}
+              className="flex items-center justify-between px-5 py-4 border-b border-[var(--color-bg-tertiary)]"
+              titleAs="h3"
+              titleClassName="text-sm font-semibold text-[var(--color-text-primary)]"
+            />
 
             <div className="p-5 overflow-y-auto max-h-[calc(70vh-65px)]">
               {addConfigStep === 'choose' && (

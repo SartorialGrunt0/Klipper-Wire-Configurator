@@ -38,7 +38,7 @@ import {
   wizardMergePreviewPanel,
   type WizardPanelState,
 } from '../../stores/wizardStore';
-import Modal from '../Modal';
+import Modal, { DialogHeader } from '../Modal';
 import StepRoadmap from './StepRoadmap';
 import StepDevice from './StepDevice';
 import StepTarget from './StepTarget';
@@ -46,6 +46,7 @@ import StepParams from './StepParams';
 import StepSummary from './StepSummary';
 import StepProgress from './StepProgress';
 import type { WizardEngine } from './wizardEngine';
+import { errorMessage } from '../../utils/errorMessage';
 
 interface FlashWizardDialogProps {
   /** Parent's useDialogMotion result; omitted = snap (unwired). */
@@ -149,7 +150,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
           ...panel,
           status: 'idle',
           loaded: true,
-          message: error instanceof Error ? error.message : 'Failed to load the flash target configuration.',
+          message: errorMessage(error, 'Failed to load the flash target configuration.'),
           messageTone: 'error',
         };
       });
@@ -186,7 +187,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       updatePanel(target, (current) => ({
         ...current,
         status: 'idle',
-        message: error instanceof Error ? error.message : 'Failed to refresh the menuconfig preview.',
+        message: errorMessage(error, 'Failed to refresh the menuconfig preview.'),
         messageTone: 'error',
       }));
     }
@@ -249,7 +250,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       updatePanel(target, (current) => ({
         ...current,
         status: 'idle',
-        message: error instanceof Error ? error.message : 'Failed to save the build configuration.',
+        message: errorMessage(error, 'Failed to save the build configuration.'),
         messageTone: 'error',
       }));
       return false;
@@ -292,7 +293,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     try {
       existing = await api.listNativeFlashProfiles(target);
     } catch (error) {
-      return { error: error instanceof Error ? error.message : 'Failed to read saved profiles.' };
+      return { error: errorMessage(error, 'Failed to read saved profiles.') };
     }
     // W2 save-path fork: device saves re-dedupe by device and delete the
     // old name on rename (D3); device-less saves overwrite BY NAME (never
@@ -461,10 +462,10 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
           }
           return { name };
         } catch (retryError) {
-          return { error: retryError instanceof Error ? retryError.message : 'Failed to store the flash profile.' };
+          return { error: errorMessage(retryError, 'Failed to store the flash profile.') };
         }
       }
-      return { error: error instanceof Error ? error.message : 'Failed to store the flash profile.' };
+      return { error: errorMessage(error, 'Failed to store the flash profile.') };
     }
   }, []);
 
@@ -510,7 +511,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       // sticky assignments, field values, and isDirty in one pass.
       await loadState(target);
     } catch (error) {
-      setParamsError(error instanceof Error ? error.message : 'Failed to clear the saved profile.');
+      setParamsError(errorMessage(error, 'Failed to clear the saved profile.'));
     } finally {
       setClearingProfile(false);
     }
@@ -525,7 +526,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     try {
       loadedProfile = await api.loadNativeFlashProfile(target, name);
     } catch (error) {
-      return { error: error instanceof Error ? error.message : 'Failed to load the saved flash profile.' };
+      return { error: errorMessage(error, 'Failed to load the saved flash profile.') };
     }
     const requestedPath = loadedProfile.checkout_path.trim();
     const normalizedAssignments = normalizeProfileAssignments(loadedProfile.assignments);
@@ -574,7 +575,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       });
       return loadedProfile;
     } catch (error) {
-      return { error: error instanceof Error ? error.message : 'Failed to apply the saved flash profile.' };
+      return { error: errorMessage(error, 'Failed to apply the saved flash profile.') };
     }
   }, []);
 
@@ -779,7 +780,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
     } catch (error) {
       // Failure keeps the popup OPEN with the error inline — closing it
       // would strand the message on a step that can't show paramsError.
-      setRekeyError(error instanceof Error ? error.message : 'Failed to delete the existing profile.');
+      setRekeyError(errorMessage(error, 'Failed to delete the existing profile.'));
     } finally {
       rekeyBusyRef.current = false;
     }
@@ -1025,7 +1026,7 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       } catch (error) {
         // B-2 (round-2 review): the error renders on the Device step,
         // where the delete was attempted — paramsError is invisible here.
-        setDeviceError(error instanceof Error ? error.message : 'Failed to delete the saved config.');
+        setDeviceError(errorMessage(error, 'Failed to delete the saved config.'));
       }
     })();
   }
@@ -1264,30 +1265,26 @@ export default function FlashWizardDialog({ onClose, motion }: FlashWizardDialog
       label="Flash"
       panelClassName="flex max-h-[92vh] w-[880px] max-w-[96vw] flex-col overflow-hidden rounded-2xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shadow-2xl"
     >
-      <div className="flex items-start justify-between border-b border-[var(--color-bg-tertiary)] px-5 py-4">
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold text-[var(--color-text-primary)]">{STEP_TITLES[store.stepIndex] || 'Flash'}</h2>
-          <div className="mt-2">
-            <StepRoadmap
-              steps={steps}
-              current={store.stepIndex}
-              failed={jobFailed}
-              succeeded={jobSucceeded}
-              maxVisited={store.maxVisited}
-              onJump={setStep}
-            />
+      <DialogHeader
+        onClose={onClose}
+        className="flex items-start justify-between border-b border-[var(--color-bg-tertiary)] px-5 py-4"
+        closeClassName="rounded p-1 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)]"
+        leading={(
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-[var(--color-text-primary)]">{STEP_TITLES[store.stepIndex] || 'Flash'}</h2>
+            <div className="mt-2">
+              <StepRoadmap
+                steps={steps}
+                current={store.stepIndex}
+                failed={jobFailed}
+                succeeded={jobSucceeded}
+                maxVisited={store.maxVisited}
+                onJump={setStep}
+              />
+            </div>
           </div>
-        </div>
-        <button
-          aria-label="Close"
-          onClick={onClose}
-          className="rounded p-1 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)]"
-        >
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-            <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          </svg>
-        </button>
-      </div>
+        )}
+      />
 
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{stepBody}</div>
 

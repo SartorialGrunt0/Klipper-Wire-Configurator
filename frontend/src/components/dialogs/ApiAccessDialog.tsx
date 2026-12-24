@@ -4,6 +4,7 @@ import { useNativeStore } from '../../stores/nativeStore';
 import { copyText } from '../../utils/clipboard';
 import { EXPIRY_PRESETS, expiryFromPreset, type ExpiryPreset } from '../../utils/keyExpiry';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
+import { errorMessage } from '../../utils/errorMessage';
 
 interface ApiAccessDialogProps {
   /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
@@ -151,7 +152,7 @@ export default function ApiAccessDialog({ onClose, motion }: ApiAccessDialogProp
       setToken('');
       setSaved(true);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e, String(e)));
     } finally {
       setBusy(false);
     }
@@ -164,7 +165,7 @@ export default function ApiAccessDialog({ onClose, motion }: ApiAccessDialogProp
       await setMoonrakerApiKey('');
       setSaved(true);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e, String(e)));
     } finally {
       setBusy(false);
     }
@@ -175,7 +176,6 @@ export default function ApiAccessDialog({ onClose, motion }: ApiAccessDialogProp
       motion={motion}
       onClose={onClose}
       label="API Access"
-      backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl shadow-2xl w-[520px] max-h-[70vh] flex flex-col border border-[var(--color-bg-tertiary)]"
     >
       <div className="flex items-center justify-between p-4 pb-0">

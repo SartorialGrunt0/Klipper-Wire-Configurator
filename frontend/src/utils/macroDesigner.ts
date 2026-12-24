@@ -9,6 +9,7 @@ import type {
 } from '../types/macroDesigner';
 import { logMacroDesignerEvent } from './macroDesignerLog';
 import { DELTA_KINEMATICS, PROBE_SECTION_TYPES } from '../constants/sectionGroups';
+import { interpolateMeshPoints } from './bedMeshPoints';
 
 const SPECIAL_MACRO_PARAM_KEYS = new Set(['gcode', 'rename_existing', 'description']);
 
@@ -250,27 +251,6 @@ function parseScrewPoints(section: ConfigSection | undefined): SimulationPoint[]
     if (pair) {
       const label = getParamValue(section, `screw${index}_name`) || `S${index}`;
       points.push({ x: pair[0], y: pair[1], label });
-    }
-  }
-  return points;
-}
-
-function interpolateMeshPoints(meshMin: [number, number], meshMax: [number, number], probeCount: [number, number]): SimulationPoint[] {
-  const xCount = Math.max(1, Math.round(probeCount[0]));
-  const yCount = Math.max(1, Math.round(probeCount[1]));
-  const points: SimulationPoint[] = [];
-  for (let yIndex = 0; yIndex < yCount; yIndex += 1) {
-    const y = yCount === 1
-      ? meshMin[1]
-      : meshMin[1] + ((meshMax[1] - meshMin[1]) * yIndex) / (yCount - 1);
-    // Klipper probes in boustrophedon (serpentine) order: odd rows are reversed
-    const reversed = yIndex % 2 !== 0;
-    for (let i = 0; i < xCount; i += 1) {
-      const xIndex = reversed ? (xCount - 1 - i) : i;
-      const x = xCount === 1
-        ? meshMin[0]
-        : meshMin[0] + ((meshMax[0] - meshMin[0]) * xIndex) / (xCount - 1);
-      points.push({ x, y, label: `${xIndex + 1},${yIndex + 1}` });
     }
   }
   return points;

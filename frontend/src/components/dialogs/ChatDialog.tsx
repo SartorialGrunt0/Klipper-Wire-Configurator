@@ -12,7 +12,7 @@
  */
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { useAiStore, AiProvider, providerRequiresApiKey, type ChatMessage } from '../../stores/aiStore';
-import Modal from '../Modal';
+import Modal, { DialogCloseButton, DialogHeader } from '../Modal';
 import { useChatHistoryStore } from '../../stores/chatHistoryStore';
 import { useConfigStore } from '../../stores/configStore';
 import { usePendingEditStore } from '../../stores/pendingEditStore';
@@ -84,6 +84,7 @@ import type { PendingAiChatRequest } from '../../types/ai';
 import type { AiChatRole } from '../../services/api';
 import type { SavedConversation } from '../../stores/chatHistoryStore';
 import { useDialogMotion } from '../../hooks/useDialogMotion';
+import { errorMessage } from '../../utils/errorMessage';
 
 /**
  * Heuristic for failures worth auto-recovering from: network drops and
@@ -92,7 +93,7 @@ import { useDialogMotion } from '../../hooks/useDialogMotion';
  */
 function looksLikeTransientFailure(err: unknown): boolean {
   if (err instanceof api.ChatStoppedError) return false;
-  const message = err instanceof Error ? err.message : String(err);
+  const message = errorMessage(err, String(err));
   return /failed to fetch|networkerror|network error|timed out|timeout|econnreset|aborted/i.test(message);
 }
 
@@ -749,7 +750,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
             useAiStore.getState().setChatStatus('error');
           }
         } else {
-          const message = err instanceof Error ? err.message : 'Failed to get response.';
+          const message = errorMessage(err, 'Failed to get response.');
           setError(message);
           // Keep the user message in history (no rollback) so a follow-up or
           // retry sends the full conversation — including the failed question —
@@ -1243,7 +1244,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
         setProposedMemory(null);
         setShowPrinterMemory(false);
       } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Failed to save printer memory');
+        setError(errorMessage(err, 'Failed to save printer memory'));
       }
     },
     [],
@@ -1399,14 +1400,11 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
         label="AI Chat"
         panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[600px] overflow-hidden flex flex-col max-h-[85vh]"
       >
-          <div className="shrink-0 flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
-            <h2 className="text-sm font-semibold">AI Chat</h2>
-            <button aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-            </button>
-          </div>
+          <DialogHeader
+            title="AI Chat"
+            onClose={onClose}
+            className="shrink-0 flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]"
+          />
           <div className="p-6 min-h-0 overflow-y-auto">
             <ChatSettingsPanel
               standalone
@@ -1536,11 +1534,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
           </svg>
         </button>
-        <button aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-            <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          </svg>
-        </button>
+        <DialogCloseButton onClick={onClose} />
       </div>
     </div>
   );

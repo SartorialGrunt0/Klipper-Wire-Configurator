@@ -9,6 +9,8 @@
  */
 
 import { create } from 'zustand';
+import * as api from '../services/api';
+import { errorMessage } from '../utils/errorMessage';
 // ── Types ───────────────────────────────────────────────────────────
 
 export interface PrinterMemory {
@@ -67,9 +69,7 @@ export const usePrinterMemoryStore = create<PrinterMemoryStore>((set, get) => ({
   load: async () => {
     set({ loading: true, error: null });
     try {
-      const res = await fetch('/api/printer-memory');
-      if (!res.ok) throw new Error(`API error ${res.status}`);
-      const data = await res.json();
+      const data = await api.getPrinterMemory();
       const memory: PrinterMemory = {
         mainboard: data.mainboard || '',
         toolheadBoard: data.toolheadBoard || '',
@@ -83,7 +83,7 @@ export const usePrinterMemoryStore = create<PrinterMemoryStore>((set, get) => ({
       };
       set({ memory, loading: false });
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to load printer memory';
+      const message = errorMessage(err, 'Failed to load printer memory');
       set({ error: message, loading: false });
     }
   },
@@ -91,15 +91,10 @@ export const usePrinterMemoryStore = create<PrinterMemoryStore>((set, get) => ({
   save: async (memory: PrinterMemory) => {
     set({ loading: true, error: null });
     try {
-      const res = await fetch('/api/printer-memory', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(memory),
-      });
-      if (!res.ok) throw new Error(`API error ${res.status}`);
+      await api.savePrinterMemory(memory);
       set({ memory, loading: false });
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to save printer memory';
+      const message = errorMessage(err, 'Failed to save printer memory');
       set({ error: message, loading: false });
     }
   },
