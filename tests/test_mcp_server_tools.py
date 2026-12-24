@@ -14,6 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
 import mcp_server  # noqa: E402
+from conftest import call_mcp_tool as _call_tool, isolate_mcp_dirs  # noqa: E402
 from mcp_server import DocIndex, McpServer  # noqa: E402
 
 
@@ -31,20 +32,6 @@ def _index_for(tmp_path):
     index = DocIndex(docs_dir=tmp_path)
     index.load()
     return index
-
-
-def _call_tool(server, name, arguments):
-    """Invoke a tool via the JSON-RPC surface and return its text result."""
-    response = server.handle_jsonrpc({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {"name": name, "arguments": arguments},
-    })
-    assert response is not None
-    assert "result" in response, response
-    content = response["result"].get("content", [])
-    return "\n".join(item.get("text", "") for item in content)
 
 
 def _server(tmp_path):
@@ -70,13 +57,8 @@ def _server(tmp_path):
     server = McpServer(index=DocIndex(docs_dir=tmp_path / "docs"))
     server.index.load()
 
-    # Isolated user config storage.
-    mcp_server.LOCAL_CONFIGS_DIR = tmp_path / "user_configs"
-    # Handlers resolve per call via _system_config_path(); point it at the
-    # isolated dir so tests don't read the real host settings.
-    mcp_server._system_config_path = lambda: tmp_path / "system_config"
-    mcp_server.CONFIG_EXAMPLES_DIR = tmp_path / "config"
-    (tmp_path / "config").mkdir(parents=True, exist_ok=True)
+    # Isolated user config storage + system/config-example dirs.
+    isolate_mcp_dirs(tmp_path, config_examples=True)
     return server, tmp_path
 
 

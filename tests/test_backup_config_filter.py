@@ -15,6 +15,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
 import mcp_server  # noqa: E402
+from conftest import call_mcp_tool as _call_tool  # noqa: E402
 from services.native_services import is_backup_config_file, list_config_files  # noqa: E402
 
 
@@ -85,19 +86,6 @@ def _make_server_with_configs(tmp_path):
     (configs / "printer-20250810_142619.cfg").write_text("[printer]\n# main config\n")
     mcp_server.LOCAL_CONFIGS_DIR = configs
     return server
-
-
-def _call_tool(server, name, arguments):
-    response = server.handle_jsonrpc({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {"name": name, "arguments": arguments},
-    })
-    assert response is not None
-    assert "result" in response, response
-    content = response["result"].get("content", [])
-    return "\n".join(item.get("text", "") for item in content)
 
 
 def test_list_user_configs_excludes_backups(tmp_path):

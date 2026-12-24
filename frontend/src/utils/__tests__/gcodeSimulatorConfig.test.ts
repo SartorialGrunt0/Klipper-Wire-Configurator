@@ -8,60 +8,7 @@ import {
   executeStandaloneCommand,
   parseGcodeLine,
 } from '@/utils/gcodeSimulator';
-
-function makeProfile(overrides: Partial<MachineProfile> = {}): MachineProfile {
-  return {
-    shape: 'rect',
-    kinematics: 'corexy',
-    minX: 0,
-    maxX: 300,
-    minY: 0,
-    maxY: 300,
-    minZ: 0,
-    maxZ: 250,
-    moveMinX: -5,
-    moveMaxX: 305,
-    moveMinY: -5,
-    moveMaxY: 305,
-    centerX: 150,
-    centerY: 150,
-    radius: null,
-    homeX: 0,
-    homeY: 0,
-    homeZ: 0,
-    hasProbe: true,
-    probeOffsetX: 5,
-    probeOffsetY: -2,
-    probeSamples: 3,
-    probeSpeed: 5,
-    probeLiftSpeed: 10,
-    probeSampleRetractDist: 2,
-    horizontalMoveZ: 5,
-    nozzleMaxTemp: 260,
-    bedMaxTemp: 120,
-    maxExtrudeCrossSection: 100,
-    maxVelocity: 500,
-    maxAccel: 3000,
-    noGoZones: [],
-    dockPosition: null,
-    homingOverride: null,
-    featurePoints: {},
-    ...overrides,
-  };
-}
-
-function makeMacro(gcode: string, overrides: Partial<MacroSourceItem> = {}): MacroSourceItem {
-  return {
-    key: 'test',
-    source: 'draft',
-    title: 'TEST',
-    renameExisting: '',
-    description: '',
-    variables: '',
-    gcode,
-    ...overrides,
-  };
-}
+import { machineProfile, macroSource as makeMacro } from '@/test-utils/factories';
 
 function p(key: string, value: string, overrides: Partial<ConfigParam> = {}): ConfigParam {
   return { key, value, comment: '', is_commented_out: false, separator: ':', ...overrides };
@@ -100,6 +47,10 @@ const homedState = (profile: MachineProfile) => ({
   ...createInitialRuntimeState(profile, 'TEST'),
   homedAxes: ['X', 'Y', 'Z'],
 });
+
+function makeProfile(overrides: Partial<MachineProfile> = {}): MachineProfile {
+  return machineProfile({ probeOffsetX: 5, probeOffsetY: -2, ...overrides });
+}
 
 describe('SET_KINEMATIC_POSITION force_move gating', () => {
   const profile = makeProfile();

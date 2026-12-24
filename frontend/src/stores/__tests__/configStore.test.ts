@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigFile, ConfigParam, ConfigSection, ValidationResult } from '@/types/config';
 import { useConfigStore } from '@/stores/configStore';
 import { planApprovedEditApply } from '@/utils/approvalApply';
+import { configFile as makeConfigFile, configParam as makeParam, configSection as makeSection } from '@/test-utils/factories';
 
 vi.mock('@/services/api', () => ({
   validateConfig: vi.fn(async (cf: ConfigFile) => ({
@@ -17,40 +18,6 @@ const validResult: ValidationResult = {
   has_warnings: false,
   errors: [],
 };
-
-function makeSection(overrides: Partial<ConfigSection> = {}): ConfigSection {
-  return {
-    section_type: 'mcu',
-    section_name: '',
-    full_header: 'mcu',
-    line_number: 1,
-    params: [],
-    header_comments: [],
-    trailing_comments: [],
-    is_commented_out: false,
-    ...overrides,
-  };
-}
-
-function makeParam(key: string, value = 'x'): ConfigParam {
-  return {
-    key,
-    value,
-    is_commented_out: false,
-    comment: '',
-    separator: ':',
-  };
-}
-
-function makeConfigFile(sections: ConfigSection[] = [makeSection()]): ConfigFile {
-  return {
-    filename: 'printer.cfg',
-    sections,
-    includes: [],
-    header_comments: [],
-    raw_text: '',
-  };
-}
 
 beforeEach(() => {
   vi.useFakeTimers();
