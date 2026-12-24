@@ -714,3 +714,26 @@ describe('probe step execution warnings', () => {
     expect(zoned.warnings).toEqual(['Move through path crosses no-go zone "Blocked".']);
   });
 });
+
+describe('BED_MESH_CALIBRATE coordinate rounding (D-16)', () => {
+  it('rounds mesh coordinates to 3 decimals on the simulator path', () => {
+    const config = files(
+      sec('bed_mesh', [
+        p('mesh_min', '0, 0'),
+        p('mesh_max', '100, 100'),
+        p('probe_count', '4'),
+        p('horizontal_move_z', '6'),
+      ]),
+    );
+    const profile = makeProfile();
+    const macro = makeMacro('BED_MESH_CALIBRATE');
+    const plan = buildSimulationSteps(macro, [macro], profile, config);
+    const probe = plan.steps
+      .filter((step) => step.kind === 'probe')
+      .find((step) => step.label === 'Probe 2,1 sample 1/3');
+    expect(probe).toBeDefined();
+    // exact 100/3 is 33.333333…; simulator rounds to 3 decimals (33.333).
+    expect(probe!.x).toBe(33.333);
+    expect(probe!.y).toBe(0);
+  });
+});

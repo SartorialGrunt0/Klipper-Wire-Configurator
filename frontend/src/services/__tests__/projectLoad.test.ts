@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 vi.mock('@/services/api', () => ({
   validateConfig: vi.fn(async () => ({ has_errors: false, has_warnings: false, errors: [] })),
@@ -72,5 +75,24 @@ describe('loadProjectIntoStores (D-13)', () => {
       },
     });
     expect(useConfigStore.getState().originalTexts).toEqual({ 'printer.cfg': 'OLD\n' });
+  });
+});
+
+describe('loadProjectIntoStores call sites (D-13 staging lock)', () => {
+  const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const read = (rel: string) => readFileSync(path.join(srcDir, rel), 'utf8');
+
+  it('ImportDialog stages with setBaseline: false (imported files stay unsaved)', () => {
+    const src = read('components/dialogs/ImportDialog.tsx');
+    expect(src).toMatch(/loadProjectIntoStores\([^;]*?\{\s*setBaseline:\s*false\s*\}\s*\)/);
+  });
+
+  it('boot/revert/open-from-host callers keep the default baseline seeding', () => {
+    for (const rel of ['App.tsx', 'components/dialogs/RevertDialog.tsx', 'components/dialogs/OpenFromPiDialog.tsx']) {
+      const src = read(rel);
+      const call = src.match(/loadProjectIntoStores\(([^)]*)\)/);
+      expect(call, `${rel} must call loadProjectIntoStores`).not.toBeNull();
+      expect(call![1], `${rel} must not pass options`).not.toMatch(/setBaseline/);
+    }
   });
 });
