@@ -16,11 +16,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
 import api.ai_routes as ai_routes  # noqa: E402
 import main as backend_main  # noqa: E402
+import api.ai_chat_proxy as ai_chat_proxy  # noqa: E402 (LF-B1 seam repoint)
 
 
 @pytest.fixture(autouse=True)
 def _no_native_tools_probes(monkeypatch):
-    monkeypatch.setattr(ai_routes, '_spawn_native_tools_probe',
+    monkeypatch.setattr(ai_chat_proxy, '_spawn_native_tools_probe',
                         lambda *a, **k: None)
 
 

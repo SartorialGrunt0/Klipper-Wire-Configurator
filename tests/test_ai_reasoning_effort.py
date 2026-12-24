@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
 import api.ai_routes as ai_routes  # noqa: E402
 from main import app  # noqa: E402
+import api.ai_provider_payload as ai_provider_payload  # noqa: E402 (LF-B1 seam repoint)
 
 client = TestClient(app)
 
@@ -72,13 +73,13 @@ OK_BODY = {'choices': [{'message': {'content': 'ok'}, 'finish_reason': 'stop'}]}
 
 def test_default_sends_nothing():
     for value in ('default', '', None):
-        payload = ai_routes._build_provider_payload(
+        payload = ai_provider_payload._build_provider_payload(
             'openai-compatible', MSGS, 'm', reasoning_effort=value)
         assert 'reasoning_effort' not in payload
 
 
 def test_level_forwarded_verbatim_for_openai_compatible():
-    payload = ai_routes._build_provider_payload(
+    payload = ai_provider_payload._build_provider_payload(
         'openai-compatible', MSGS, 'm', reasoning_effort='xhigh')
     assert payload['reasoning_effort'] == 'xhigh'
 
@@ -87,17 +88,17 @@ def test_off_level_forwarded_as_none_string_not_omitted():
     # 'none' is a REAL level (disable thinking where supported) — distinct
     # from 'default' (send nothing). Confusing the two silently changes
     # behavior on every reasoning-capable server.
-    payload = ai_routes._build_provider_payload(
+    payload = ai_provider_payload._build_provider_payload(
         'openai-compatible', MSGS, 'm', reasoning_effort='none')
     assert payload['reasoning_effort'] == 'none'
 
 
 def test_other_providers_never_receive_the_field():
     for provider in ('chatgpt', 'google', 'github'):
-        payload = ai_routes._build_provider_payload(
+        payload = ai_provider_payload._build_provider_payload(
             provider, MSGS, 'm', reasoning_effort='high')
         assert 'reasoning_effort' not in payload, provider
-    payload = ai_routes._build_provider_payload(
+    payload = ai_provider_payload._build_provider_payload(
         'anthropic', MSGS, 'm', reasoning_effort='high')
     assert 'reasoning_effort' not in payload
 
@@ -106,11 +107,11 @@ def test_builder_trims_at_the_boundary():
     # This function IS the gate: a raw API caller's padded level is
     # normalized, never shipped as untrimmed bytes, and padded 'default'
     # still sends nothing.
-    payload = ai_routes._build_provider_payload(
+    payload = ai_provider_payload._build_provider_payload(
         'openai-compatible', MSGS, 'm', reasoning_effort=' high ')
     assert payload['reasoning_effort'] == 'high'
     for padded in (' default ', '   ', '\t'):
-        payload = ai_routes._build_provider_payload(
+        payload = ai_provider_payload._build_provider_payload(
             'openai-compatible', MSGS, 'm', reasoning_effort=padded)
         assert 'reasoning_effort' not in payload, repr(padded)
 
@@ -118,7 +119,7 @@ def test_builder_trims_at_the_boundary():
 def test_enum_provider_compares_by_value():
     # The route passes req.apiProvider (the str-Enum); the provider gate
     # must fire on the enum too, not only on raw strings.
-    payload = ai_routes._build_provider_payload(
+    payload = ai_provider_payload._build_provider_payload(
         ai_routes.AiProvider.openai_compatible, MSGS, 'm', reasoning_effort='low')
     assert payload['reasoning_effort'] == 'low'
 
@@ -126,13 +127,13 @@ def test_enum_provider_compares_by_value():
 # ── 3: rejection matcher + degrade ───────────────────────────────────────
 
 def test_rejection_matcher_is_literal():
-    assert ai_routes._looks_like_reasoning_effort_rejection(
+    assert ai_provider_payload._looks_like_reasoning_effort_rejection(
         400, '{"error":"Unsupported value: \'reasoning_effort\' does not support \'high\'"}')
-    assert ai_routes._looks_like_reasoning_effort_rejection(
+    assert ai_provider_payload._looks_like_reasoning_effort_rejection(
         400, 'Invalid request: Reasoning Effort level unknown')
-    assert not ai_routes._looks_like_reasoning_effort_rejection(400, 'missing field: model')
-    assert not ai_routes._looks_like_reasoning_effort_rejection(500, 'reasoning_effort blew up')
-    assert not ai_routes._looks_like_reasoning_effort_rejection(401, 'reasoning_effort? never heard')
+    assert not ai_provider_payload._looks_like_reasoning_effort_rejection(400, 'missing field: model')
+    assert not ai_provider_payload._looks_like_reasoning_effort_rejection(500, 'reasoning_effort blew up')
+    assert not ai_provider_payload._looks_like_reasoning_effort_rejection(401, 'reasoning_effort? never heard')
 
 
 def _run(coro):
@@ -150,37 +151,37 @@ def test_rejected_field_retried_once_and_remembered():
                                  text='{"error":"Unsupported value: reasoning_effort"}')
         return DummyResponse(OK_BODY)
 
-    saved = set(ai_routes._effort_rejected_endpoints)
-    saved_decl = dict(ai_routes._declared_effort_levels)
+    saved = set(ai_provider_payload._effort_rejected_endpoints)
+    saved_decl = dict(ai_provider_payload._declared_effort_levels)
     try:
-        ai_routes._effort_rejected_endpoints.clear()
+        ai_provider_payload._effort_rejected_endpoints.clear()
         # #6 send gate: the field may only reach the wire for a DECLARED
         # level — the settings probe would have populated this cache
         # before the user could pick a level.
-        ai_routes._declared_effort_levels[
-            ai_routes._effort_declare_key(url, 'm')] = frozenset({'high'})
-        payload = ai_routes._build_provider_payload(
+        ai_provider_payload._declared_effort_levels[
+            ai_provider_payload._effort_declare_key(url, 'm')] = frozenset({'high'})
+        payload = ai_provider_payload._build_provider_payload(
             'openai-compatible', MSGS, 'm', reasoning_effort='high')
-        content, _ = _run(ai_routes._query_provider(
+        content, _ = _run(ai_provider_payload._query_provider(
             FakeAsyncClient(post_handler=post), url, {}, payload, 'openai-compatible'))
         assert content == 'ok'
         # first attempt WITH the field, retry WITHOUT it.
         assert 'reasoning_effort' in posts[0] and 'reasoning_effort' not in posts[1]
-        assert ai_routes._effort_declare_key(url, 'm') in \
-            ai_routes._effort_rejected_endpoints
+        assert ai_provider_payload._effort_declare_key(url, 'm') in \
+            ai_provider_payload._effort_rejected_endpoints
         # second request: proactive omission, exactly one post.
         posts.clear()
-        payload2 = ai_routes._build_provider_payload(
+        payload2 = ai_provider_payload._build_provider_payload(
             'openai-compatible', MSGS, 'm', reasoning_effort='high')
-        content2, _ = _run(ai_routes._query_provider(
+        content2, _ = _run(ai_provider_payload._query_provider(
             FakeAsyncClient(post_handler=post), url, {}, payload2, 'openai-compatible'))
         assert content2 == 'ok'
         assert len(posts) == 1 and 'reasoning_effort' not in posts[0]
     finally:
-        ai_routes._effort_rejected_endpoints.clear()
-        ai_routes._effort_rejected_endpoints.update(saved)
-        ai_routes._declared_effort_levels.clear()
-        ai_routes._declared_effort_levels.update(saved_decl)
+        ai_provider_payload._effort_rejected_endpoints.clear()
+        ai_provider_payload._effort_rejected_endpoints.update(saved)
+        ai_provider_payload._declared_effort_levels.clear()
+        ai_provider_payload._declared_effort_levels.update(saved_decl)
 
 
 def test_echo_4xx_retries_once_but_never_poisons_memory():
@@ -198,27 +199,27 @@ def test_echo_4xx_retries_once_but_never_poisons_memory():
         return DummyResponse({}, status_code=400,
                              text=f'max_tokens too large; body keys={keys}')
 
-    saved = set(ai_routes._effort_rejected_endpoints)
-    saved_decl = dict(ai_routes._declared_effort_levels)
+    saved = set(ai_provider_payload._effort_rejected_endpoints)
+    saved_decl = dict(ai_provider_payload._declared_effort_levels)
     try:
-        ai_routes._declared_effort_levels[
-            ai_routes._effort_declare_key(url, 'm')] = frozenset({'high'})
-        ai_routes._effort_rejected_endpoints.discard((url, 'm'))
-        payload = ai_routes._build_provider_payload(
+        ai_provider_payload._declared_effort_levels[
+            ai_provider_payload._effort_declare_key(url, 'm')] = frozenset({'high'})
+        ai_provider_payload._effort_rejected_endpoints.discard((url, 'm'))
+        payload = ai_provider_payload._build_provider_payload(
             'openai-compatible', MSGS, 'm', reasoning_effort='high')
         try:
-            _run(ai_routes._query_provider(
+            _run(ai_provider_payload._query_provider(
                 FakeAsyncClient(post_handler=post), url, {}, payload, 'openai-compatible'))
             raise AssertionError('expected HTTPStatusError')
         except httpx.HTTPStatusError:
             pass
         assert len(posts) == 2          # retried once (matcher did fire)
         assert 'reasoning_effort' not in posts[1]
-        assert (url, 'm') not in ai_routes._effort_rejected_endpoints  # NOT remembered
+        assert (url, 'm') not in ai_provider_payload._effort_rejected_endpoints  # NOT remembered
     finally:
-        ai_routes._effort_rejected_endpoints.discard((url, 'm'))
-        ai_routes._declared_effort_levels.clear()
-        ai_routes._declared_effort_levels.update(saved_decl)
+        ai_provider_payload._effort_rejected_endpoints.discard((url, 'm'))
+        ai_provider_payload._declared_effort_levels.clear()
+        ai_provider_payload._declared_effort_levels.update(saved_decl)
 
 
 def test_unrelated_400_never_retries():
@@ -230,18 +231,18 @@ def test_unrelated_400_never_retries():
         return DummyResponse({}, status_code=400, text='bad request: messages empty')
 
     try:
-        ai_routes._effort_rejected_endpoints.discard((url, 'm'))
-        payload = ai_routes._build_provider_payload(
+        ai_provider_payload._effort_rejected_endpoints.discard((url, 'm'))
+        payload = ai_provider_payload._build_provider_payload(
             'openai-compatible', MSGS, 'm', reasoning_effort='high')
         try:
-            _run(ai_routes._query_provider(
+            _run(ai_provider_payload._query_provider(
                 FakeAsyncClient(post_handler=post), url, {}, payload, 'openai-compatible'))
             raise AssertionError('expected HTTPStatusError')
         except httpx.HTTPStatusError:
             pass
         assert len(posts) == 1  # surfaces on the FIRST try, unchanged behavior
     finally:
-        ai_routes._effort_rejected_endpoints.discard((url, 'm'))
+        ai_provider_payload._effort_rejected_endpoints.discard((url, 'm'))
 
 
 # ── 4: /ai/reasoning-levels ──────────────────────────────────────────────
@@ -394,13 +395,13 @@ def test_chat_request_reasoning_effort_defaults_to_default():
 
 def _with_declared_cache():
     """Snapshot/restore helper for the process-wide declaration cache."""
-    saved = dict(ai_routes._declared_effort_levels)
+    saved = dict(ai_provider_payload._declared_effort_levels)
     return saved
 
 
 def _restore_declared_cache(saved):
-    ai_routes._declared_effort_levels.clear()
-    ai_routes._declared_effort_levels.update(saved)
+    ai_provider_payload._declared_effort_levels.clear()
+    ai_provider_payload._declared_effort_levels.update(saved)
 
 
 def test_gate_never_sends_a_level_the_endpoint_never_declared():
@@ -416,11 +417,11 @@ def test_gate_never_sends_a_level_the_endpoint_never_declared():
 
     saved = _with_declared_cache()
     try:
-        ai_routes._declared_effort_levels.pop(
-            ai_routes._effort_declare_key(url, 'm'), None)
-        payload = ai_routes._build_provider_payload(
+        ai_provider_payload._declared_effort_levels.pop(
+            ai_provider_payload._effort_declare_key(url, 'm'), None)
+        payload = ai_provider_payload._build_provider_payload(
             'openai-compatible', MSGS, 'm', reasoning_effort='high')
-        content, _ = _run(ai_routes._query_provider(
+        content, _ = _run(ai_provider_payload._query_provider(
             FakeAsyncClient(post_handler=post), url, {}, payload, 'openai-compatible'))
         assert content == 'ok'
         assert len(posts) == 1 and 'reasoning_effort' not in posts[0]
@@ -434,9 +435,9 @@ def test_gate_authoritative_empty_declaration_never_sends():
     url = 'http://empty.test/v1/chat/completions'
     saved = _with_declared_cache()
     try:
-        ai_routes._declared_effort_levels[
-            ai_routes._effort_declare_key(url, 'm')] = frozenset()
-        out = ai_routes._gate_reasoning_effort(
+        ai_provider_payload._declared_effort_levels[
+            ai_provider_payload._effort_declare_key(url, 'm')] = frozenset()
+        out = ai_provider_payload._gate_reasoning_effort(
             {'model': 'm', 'reasoning_effort': 'high'}, url)
         assert 'reasoning_effort' not in out
     finally:
@@ -448,13 +449,13 @@ def test_gate_key_normalizes_probe_and_send_url_shapes():
     # both normalize to the props URL or a probed endpoint never sends.
     saved = _with_declared_cache()
     try:
-        ai_routes._remember_declared_effort('http://h:8080/v1', 'm', ['high'])
+        ai_provider_payload._remember_declared_effort('http://h:8080/v1', 'm', ['high'])
         for send_url in ('http://h:8080/v1/chat/completions', 'http://h:8080/v1'):
-            out = ai_routes._gate_reasoning_effort(
+            out = ai_provider_payload._gate_reasoning_effort(
                 {'model': 'm', 'reasoning_effort': 'high'}, send_url)
             assert out.get('reasoning_effort') == 'high', send_url
         # A level OUTSIDE the declared set on a declared endpoint drops.
-        assert 'reasoning_effort' not in ai_routes._gate_reasoning_effort(
+        assert 'reasoning_effort' not in ai_provider_payload._gate_reasoning_effort(
             {'model': 'm', 'reasoning_effort': 'xhigh'},
             'http://h:8080/v1/chat/completions')
     finally:
@@ -471,13 +472,13 @@ def test_probe_props_answer_populates_declaration_cache(monkeypatch):
         }})
     saved = _with_declared_cache()
     try:
-        ai_routes._declared_effort_levels.pop(
-            ai_routes._effort_declare_key(
+        ai_provider_payload._declared_effort_levels.pop(
+            ai_provider_payload._effort_declare_key(
                 'http://srv.test:8080/v1/chat/completions', 'm1'), None)
         body = _probe(monkeypatch, get)
         assert body['source'] == 'props'
-        assert ai_routes._declared_effort_levels[
-            ai_routes._effort_declare_key(
+        assert ai_provider_payload._declared_effort_levels[
+            ai_provider_payload._effort_declare_key(
                 'http://srv.test:8080/v1/chat/completions', 'm1')] \
             == frozenset({'low', 'medium', 'high'})
     finally:
@@ -493,8 +494,8 @@ def test_probe_supports_false_populates_empty_declaration(monkeypatch):
     try:
         body = _probe(monkeypatch, get)
         assert body == {'levels': [], 'source': 'props'}
-        assert ai_routes._declared_effort_levels.get(
-            ai_routes._effort_declare_key(
+        assert ai_provider_payload._declared_effort_levels.get(
+            ai_provider_payload._effort_declare_key(
                 'http://srv.test:8080/v1/chat/completions', 'm1')) \
             == frozenset()
     finally:
@@ -508,13 +509,13 @@ def test_probe_unanswered_leaves_declaration_cache_untouched(monkeypatch):
         return DummyResponse({'total_slots': 1})
     saved = _with_declared_cache()
     try:
-        ai_routes._declared_effort_levels.pop(
-            ai_routes._effort_declare_key(
+        ai_provider_payload._declared_effort_levels.pop(
+            ai_provider_payload._effort_declare_key(
                 'http://srv.test:8080/v1/chat/completions', 'm1'), None)
         body = _probe(monkeypatch, get)
         assert body['source'] is None
-        assert ai_routes._effort_declare_key(
+        assert ai_provider_payload._effort_declare_key(
             'http://srv.test:8080/v1/chat/completions', 'm1') \
-            not in ai_routes._declared_effort_levels
+            not in ai_provider_payload._declared_effort_levels
     finally:
         _restore_declared_cache(saved)

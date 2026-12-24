@@ -34,6 +34,11 @@ from services.ai_edit_tools import (  # noqa: E402
     THRASH_BUDGET_DEFAULT,
     EditSession,
 )
+import api.ai_chat_proxy as ai_chat_proxy  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_provider_payload as ai_provider_payload  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_tool_parsing as ai_tool_parsing  # noqa: E402 (LF-B1 seam repoint)
+import services.ai_edit_tools as ai_edit_tools  # noqa: E402 (LF-B1 seam repoint)
 
 client = TestClient(app)
 
@@ -161,7 +166,7 @@ def _install(monkeypatch, replies):
     def factory(*args, **kwargs):
         return scripted
 
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
     monkeypatch.setattr(ai_routes.httpx, 'AsyncClient', factory)
     return scripted
 
@@ -169,31 +174,31 @@ def _install(monkeypatch, replies):
 # ── advertisement parity + gating ───────────────────────────────────────
 
 def test_write_tools_not_advertised_by_default():
-    ctx = ai_routes._build_mcp_tool_context()
+    ctx = ai_prompts._build_mcp_tool_context()
     assert 'config_edit' not in ctx
-    native = ai_routes._build_native_tools()
+    native = ai_provider_payload._build_native_tools()
     names = {t['function']['name'] for t in native}
     assert EDIT_TOOL_NAMES.isdisjoint(names)
 
 
 def test_write_tools_advertised_on_both_surfaces():
-    ctx = ai_routes._build_mcp_tool_context(edit_capable=True,
+    ctx = ai_prompts._build_mcp_tool_context(edit_capable=True,
                                             skill_active=True)
     assert '- config_edit:' in ctx
     assert '- config_write:' in ctx
-    native = ai_routes._build_native_tools(edit_capable=True,
+    native = ai_provider_payload._build_native_tools(edit_capable=True,
                                            skill_active=True)
     by_name = {t['function']['name']: t['function'] for t in native}
     assert EDIT_TOOL_NAMES <= set(by_name)
     # Parity: every schema param of the edit specs appears in its text
     # snippet (same lock as test_tool_context_snippets_cover_schema_params).
     for spec in EDIT_TOOL_SPECS:
-        snippet = ai_routes._EDIT_TOOL_SNIPPETS[spec['name']]
+        snippet = ai_prompts._EDIT_TOOL_SNIPPETS[spec['name']]
         for param in spec['inputSchema']['properties']:
             assert param in snippet, f"{spec['name']}.{param} missing from snippet"
     # Enum values in the native schema must be mentioned in the snippet too.
     op_enum = by_name['config_edit']['parameters']['properties']['op']['enum']
-    snippet = ai_routes._EDIT_TOOL_SNIPPETS['config_edit']
+    snippet = ai_prompts._EDIT_TOOL_SNIPPETS['config_edit']
     for value in op_enum:
         assert value in snippet
 
@@ -201,9 +206,9 @@ def test_write_tools_advertised_on_both_surfaces():
 def test_edit_protocol_prompt_only_when_capable(monkeypatch):
     monkeypatch.delenv('KWC_NO_SYSTEM', raising=False)
     monkeypatch.delenv('KWC_MINIMAL_PROMPT', raising=False)
-    plain = ai_routes._prepare_messages([{'role': 'user', 'content': 'hi'}])
+    plain = ai_prompts._prepare_messages([{'role': 'user', 'content': 'hi'}])
     assert 'config_edit' not in plain[0]['content']
-    edit = ai_routes._prepare_messages([{'role': 'user', 'content': 'hi'}],
+    edit = ai_prompts._prepare_messages([{'role': 'user', 'content': 'hi'}],
                                        edit_capable=True)
     # Skill gate product behavior: the system prompt carries the skill
     # INDEX, never the write-tool list or the edit law (those travel in
@@ -221,7 +226,7 @@ _SKILL_RESULT_MSG = ('[Tool result: load_skill(name=config-editing)]\n\n'
 
 
 def test_load_skill_active_predicate():
-    from api.ai_routes import _load_skill_active
+    from api.ai_prompts import _load_skill_active
     assert not _load_skill_active([{'role': 'user', 'content': 'set max_accel'}])
     assert not _load_skill_active([{'role': 'user', 'content': 'load_skill'}])
     assert _load_skill_active([
@@ -240,24 +245,24 @@ def test_load_skill_active_predicate():
 
 
 def test_skill_gate_hides_write_tools_until_loaded():
-    ctx = ai_routes._build_mcp_tool_context(edit_capable=True,
+    ctx = ai_prompts._build_mcp_tool_context(edit_capable=True,
                                             skill_active=False)
     assert '- config_edit:' not in ctx
     assert '- config_write:' not in ctx
     assert 'load_skill' in ctx and 'config-editing' in ctx
     assert '<available_skills>' in ctx
-    on = ai_routes._build_mcp_tool_context(edit_capable=True,
+    on = ai_prompts._build_mcp_tool_context(edit_capable=True,
                                            skill_active=True)
     assert '- config_edit:' in on and '- config_write:' in on
 
 
 def test_skill_gate_native_parity():
-    off = ai_routes._build_native_tools(edit_capable=True,
+    off = ai_provider_payload._build_native_tools(edit_capable=True,
                                         skill_active=False)
     names = {t['function']['name'] for t in off}
     assert 'load_skill' in names
     assert EDIT_TOOL_NAMES.isdisjoint(names)
-    on = ai_routes._build_native_tools(edit_capable=True,
+    on = ai_provider_payload._build_native_tools(edit_capable=True,
                                        skill_active=True)
     names_on = {t['function']['name'] for t in on}
     assert EDIT_TOOL_NAMES <= names_on
@@ -271,19 +276,19 @@ def test_edit_law_never_in_system_prompt():
     monkey.delenv('KWC_NO_SYSTEM', raising=False)
     monkey.delenv('KWC_MINIMAL_PROMPT', raising=False)
     msgs = [{'role': 'user', 'content': 'hi'}]
-    gated = ai_routes._prepare_messages(msgs, edit_capable=True,
+    gated = ai_prompts._prepare_messages(msgs, edit_capable=True,
                                         skill_active=False)
     sys_txt = gated[0]['content']
     assert 'MUST call config_edit' not in sys_txt
     assert 'config-editing' in sys_txt  # index block IS present
-    unlocked = ai_routes._prepare_messages(msgs, edit_capable=True,
+    unlocked = ai_prompts._prepare_messages(msgs, edit_capable=True,
                                            skill_active=True)
     assert 'MUST call config_edit' not in unlocked[0]['content']
     monkey.undo()
 
 
 def test_load_skill_returns_body_with_law_and_tools():
-    body = ai_routes._edit_skill_body()
+    body = ai_prompts._edit_skill_body()
     assert 'config_edit' in body and 'MUST call' in body
     assert 'STAGED' in body
     # text-protocol models need the arg shapes (no schema is sent)
@@ -294,7 +299,7 @@ def test_gate_off_path_no_longer_exists():
     """Phase-6: there is no ungated edit-capable context anymore —
     edit_capable without skill_active shows the INDEX, never the bare
     write-tool list."""
-    ctx = ai_routes._build_mcp_tool_context(edit_capable=True)
+    ctx = ai_prompts._build_mcp_tool_context(edit_capable=True)
     assert '<available_skills>' in ctx and '- config_edit:' not in ctx
 
 
@@ -781,7 +786,7 @@ def test_flag_on_applied_writes_extend_the_turn_cap(edit_flag, monkeypatch):
     buys +5 and the full script completes with the work staged. Cap
     pinned small so the test stays fast (behavior test, not a
     default-value test)."""
-    monkeypatch.setattr(ai_routes, 'MAX_MCP_TOOL_TURNS_EDIT', 6)
+    monkeypatch.setattr(ai_chat_proxy, 'MAX_MCP_TOOL_TURNS_EDIT', 6)
     monkeypatch.setenv('KWC_THRASH_BUDGET', '0')  # thrash must not interfere
     monkeypatch.delenv('KWC_CAP_GRANT_PER_APPLIED_WRITE', raising=False)
     replies = [
@@ -807,7 +812,7 @@ def test_flag_on_no_credit_dies_at_the_flat_cap(edit_flag, monkeypatch):
     """The guard half: a model that burns the whole flat cap on searches
     and only tries an edit AFTER the budget is spent never earns credit
     — the loop exits at the cap and the edit never executes."""
-    monkeypatch.setattr(ai_routes, 'MAX_MCP_TOOL_TURNS_EDIT', 6)
+    monkeypatch.setattr(ai_chat_proxy, 'MAX_MCP_TOOL_TURNS_EDIT', 6)
     monkeypatch.setenv('KWC_THRASH_BUDGET', '0')
     monkeypatch.delenv('KWC_CAP_GRANT_PER_APPLIED_WRITE', raising=False)
     replies = [
@@ -833,7 +838,7 @@ def test_flag_on_no_credit_dies_at_the_flat_cap(edit_flag, monkeypatch):
 def test_flag_on_failed_writes_never_earn_credit(edit_flag, monkeypatch):
     """Same shape as the extension test, but the edit FAILS: zero
     credit, so the loop dies at the flat cap mid-script."""
-    monkeypatch.setattr(ai_routes, 'MAX_MCP_TOOL_TURNS_EDIT', 6)
+    monkeypatch.setattr(ai_chat_proxy, 'MAX_MCP_TOOL_TURNS_EDIT', 6)
     monkeypatch.setenv('KWC_THRASH_BUDGET', '0')
     monkeypatch.delenv('KWC_CAP_GRANT_PER_APPLIED_WRITE', raising=False)
     replies = [
@@ -859,8 +864,8 @@ def test_flag_on_runaway_ceiling_bounds_the_credit(edit_flag, monkeypatch):
     """The credit relaxes the TURN cap, never the absolute per-request
     op ceiling: writes keep granting credit but 12 executed calls stop
     the loop silently."""
-    monkeypatch.setattr(ai_routes, 'MAX_MCP_TOOL_TURNS_EDIT', 6)
-    monkeypatch.setattr(ai_routes, 'MAX_TOOL_OPS_PER_REQUEST', 12)
+    monkeypatch.setattr(ai_chat_proxy, 'MAX_MCP_TOOL_TURNS_EDIT', 6)
+    monkeypatch.setattr(ai_chat_proxy, 'MAX_TOOL_OPS_PER_REQUEST', 12)
     monkeypatch.setenv('KWC_THRASH_BUDGET', '0')
     monkeypatch.delenv('KWC_CAP_GRANT_PER_APPLIED_WRITE', raising=False)
     replies = []
@@ -999,7 +1004,7 @@ def test_flag_on_runaway_ceiling_stops_silent(monkeypatch):
     reads (distinct args keep every call executing, past the repeat
     guard). Reads past grace charge, but the budget is disabled so only
     the ceiling can stop the loop."""
-    monkeypatch.setattr(ai_routes, 'MAX_TOOL_OPS_PER_REQUEST', 12)
+    monkeypatch.setattr(ai_chat_proxy, 'MAX_TOOL_OPS_PER_REQUEST', 12)
     monkeypatch.setenv('KWC_THRASH_BUDGET', '0')  # budget must not interfere
     def _batch(b: int) -> dict:
         blocks = '\n'.join(
@@ -1050,7 +1055,7 @@ def test_flag_on_kickback_loop_converges_in_two(edit_flag, monkeypatch):
 def test_flag_on_without_context_files_and_empty_mirror_no_session(monkeypatch):
     # No contextFiles AND no mirror content (nothing on disk to seed
     # from): session stays unarmed, edit tools stay unadvertised.
-    monkeypatch.setattr(ai_routes, '_mirror_user_config_files', lambda: {})
+    monkeypatch.setattr(ai_provider_payload, '_mirror_user_config_files', lambda: {})
     scripted = _install(monkeypatch, [
         _final_reply('no files loaded'),
     ])
@@ -1070,7 +1075,7 @@ def test_flag_on_without_context_files_seeds_from_mirror(monkeypatch):
     # request silently loses the whole write path (model correctly falls
     # back to prose when it has no tools).
     mirror = {'printer.cfg': {'content': '[printer]\nmax_accel: 3000\n'}}
-    monkeypatch.setattr(ai_routes, '_mirror_user_config_files', lambda: mirror)
+    monkeypatch.setattr(ai_provider_payload, '_mirror_user_config_files', lambda: mirror)
     scripted = _install(monkeypatch, [
         _text_tool_call('config_edit', {'file': 'printer.cfg', 'op': 'set_param',
                                         'section': 'printer', 'key': 'max_accel',
@@ -1095,7 +1100,7 @@ def test_flag_on_mirror_failure_disables_edit_tools(monkeypatch):
     def boom():
         raise RuntimeError('disk on fire')
 
-    monkeypatch.setattr(ai_routes, '_mirror_user_config_files', boom)
+    monkeypatch.setattr(ai_provider_payload, '_mirror_user_config_files', boom)
     scripted = _install(monkeypatch, [_final_reply('ok plain answer')])
     payload = _chat_payload([{'role': 'user', 'content': 'hi'}])
     payload['contextFiles'] = {}
@@ -1114,7 +1119,7 @@ def test_draft_only_context_files_sees_mirror_files_too(monkeypatch):
     22:06 trace). The mirror is now a FLOOR: the draft files AND the disk
     files are all editable in one session."""
     mirror = {'printer.cfg': {'content': PRINTER_CFG}}
-    monkeypatch.setattr(ai_routes, '_mirror_user_config_files', lambda: mirror)
+    monkeypatch.setattr(ai_provider_payload, '_mirror_user_config_files', lambda: mirror)
     draft = {'mainsail.cfg': {'content': '[gcode_macro DRAFT]\ngcode:\n    M117 x\n'}}
     scripted = _install(monkeypatch, [
         # The edit lands on a file NOT in contextFiles — the exact failing
@@ -1140,7 +1145,7 @@ def test_draft_content_wins_over_mirror_for_same_file(monkeypatch):
     (approval re-validation still checks against the client's latest text
     — same no-clobber guarantee as the old contextFiles-only seeding)."""
     mirror = {'printer.cfg': {'content': PRINTER_CFG}}  # max_accel: 1000
-    monkeypatch.setattr(ai_routes, '_mirror_user_config_files', lambda: mirror)
+    monkeypatch.setattr(ai_provider_payload, '_mirror_user_config_files', lambda: mirror)
     draft_cfg = PRINTER_CFG.replace('max_accel: 1000', 'max_accel: 2500')
     scripted = _install(monkeypatch, [
         _text_tool_call('config_edit', {'file': 'printer.cfg', 'op': 'set_param',
@@ -1169,7 +1174,7 @@ def test_mirror_failure_still_arms_from_drafts(monkeypatch):
     def boom():
         raise RuntimeError('disk on fire')
 
-    monkeypatch.setattr(ai_routes, '_mirror_user_config_files', boom)
+    monkeypatch.setattr(ai_provider_payload, '_mirror_user_config_files', boom)
     scripted = _install(monkeypatch, [
         _text_tool_call('config_edit', {'file': 'printer.cfg', 'op': 'set_param',
                                         'section': 'printer', 'key': 'max_accel',
@@ -1606,7 +1611,7 @@ def test_native_mode_nudge_drops_fence_law(monkeypatch):
     use that specific fence format... my instructions require me to use
     the internal tool calling system'). The native nudge keeps the
     argument shapes but never mentions the ```tool fence."""
-    monkeypatch.setattr(ai_routes, '_mirror_user_config_files', lambda: {})
+    monkeypatch.setattr(ai_provider_payload, '_mirror_user_config_files', lambda: {})
     seen = []
 
     class _Resp:
@@ -1881,7 +1886,7 @@ def test_commented_param_prepares_card_after_prior_edit():
 
 
 def test_memory_skill_body_playbook():
-    body = ai_routes._memory_skill_body()
+    body = ai_prompts._memory_skill_body()
     assert 'buildVolume' in body and 'position_max' in body
     assert "'direct' or 'bowden'" in body
     assert 'printer-memory' in body
@@ -1890,7 +1895,7 @@ def test_memory_skill_body_playbook():
 
 
 def test_skill_index_advertises_both_skills():
-    ctx = ai_routes._build_mcp_tool_context(edit_capable=True)
+    ctx = ai_prompts._build_mcp_tool_context(edit_capable=True)
     assert '- config-editing:' in ctx
     assert '- printer-memory:' in ctx
 
@@ -1898,7 +1903,7 @@ def test_skill_index_advertises_both_skills():
 def test_load_skill_active_is_name_anchored():
     """A printer-memory skill load must NOT count as the edit skill
     being active — the gate is per-skill, not per-loader-call."""
-    from api.ai_routes import _load_skill_active
+    from api.ai_prompts import _load_skill_active
     mem_msg = ('[Tool result: load_skill(name=printer-memory)]\n\n'
                'Skill \'printer-memory\' loaded.\n\n[End tool result. '
                'Use this information to answer the user\'s latest '
@@ -1930,7 +1935,7 @@ def test_native_memory_load_still_locks_write_tools():
     edit tools stay gated; a config-edit call gets the load-first
     kickback. (Verified at the predicate level above; here the context
     built from a memory-only history still advertises the skill index.)"""
-    ctx = ai_routes._build_mcp_tool_context(edit_capable=True,
+    ctx = ai_prompts._build_mcp_tool_context(edit_capable=True,
                                                                                         skill_active=False)
     assert '- config_edit:' not in ctx
     assert '<available_skills>' in ctx
@@ -1968,9 +1973,9 @@ def test_extruder_type_closed_set():
 
 def test_blank_autofill_prompt_lists_9_fields(monkeypatch):
     from api.printer_memory_routes import PrinterMemory
-    monkeypatch.setattr(ai_routes, 'load_printer_memory',
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory',
                         lambda: PrinterMemory())
-    msgs = ai_routes._prepare_messages(
+    msgs = ai_prompts._prepare_messages(
         [{'role': 'user', 'content': 'hi'}],
         edit_capable=True)
     sys_text = '\n'.join(str(m.get('content', ''))
@@ -2020,14 +2025,14 @@ def test_derive_machine_facts_conservative():
 
 def test_autofill_prompt_injects_derived_facts(monkeypatch):
     from api.printer_memory_routes import PrinterMemory
-    monkeypatch.setattr(ai_routes, 'load_printer_memory',
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory',
                         lambda: PrinterMemory())
     ctx = {'printer.cfg': {'content': (
         '[printer]\nkinematics: corexy\n'
         '[stepper_x]\nposition_max: 250\n'
         '[stepper_y]\nposition_max: 250\n'
         '[stepper_z]\nposition_max: 210\n'), 'label': 'printer.cfg'}}
-    msgs = ai_routes._prepare_messages(
+    msgs = ai_prompts._prepare_messages(
         [{'role': 'user', 'content': 'hi'}],
         edit_capable=True, context_files=ctx)
     sys_text = '\n'.join(str(m.get('content', ''))
@@ -2036,7 +2041,7 @@ def test_autofill_prompt_injects_derived_facts(monkeypatch):
     assert 'kinematics=corexy' in sys_text
     assert 'buildVolume=250x250x210' in sys_text
     # no contextFiles -> no facts section (model derives via tools)
-    msgs2 = ai_routes._prepare_messages(
+    msgs2 = ai_prompts._prepare_messages(
         [{'role': 'user', 'content': 'hi'}],
         edit_capable=True)
     sys2 = '\n'.join(str(m.get('content', ''))
@@ -2045,7 +2050,7 @@ def test_autofill_prompt_injects_derived_facts(monkeypatch):
 
 
 def test_memory_skill_body_documents_mechanical_derivation():
-    body = ai_routes._memory_skill_body()
+    body = ai_prompts._memory_skill_body()
     assert 'MECHANICALLY DERIVABLE' in body
     assert 'position_max' in body
     assert 'print_radius' in body
@@ -2115,14 +2120,14 @@ def test_derive_hardware_inventory_sbc_and_empty():
 
 def test_autofill_prompt_injects_board_roster(monkeypatch):
     from api.printer_memory_routes import PrinterMemory
-    monkeypatch.setattr(ai_routes, 'load_printer_memory',
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory',
                         lambda: PrinterMemory())
     ctx = {
         'printer.cfg': {'content': _TRIDENT_MAIN, 'label': 'printer.cfg'},
         'ebb.cfg': {'content': _TRIDENT_EBB, 'label': 'ebb.cfg'},
         'exp.cfg': {'content': _TRIDENT_EXP, 'label': 'exp.cfg'},
     }
-    msgs = ai_routes._prepare_messages(
+    msgs = ai_prompts._prepare_messages(
         [{'role': 'user', 'content': 'hi'}],
         edit_capable=True, context_files=ctx)
     sys_text = '\n'.join(str(m.get('content', ''))
@@ -2306,7 +2311,7 @@ def test_list_hardware_working_state_not_disk():
     # edit must be visible to the next list_hardware call
     from api import ai_routes as ar
     import asyncio
-    es = ar.EditSession({'printer.cfg': {'content': _HW_LEDS}})
+    es = ai_edit_tools.EditSession({'printer.cfg': {'content': _HW_LEDS}})
     result_text, details = es.execute({
         'name': 'config_write',
         'arguments': {'file': 'extra.cfg',
@@ -2319,18 +2324,18 @@ def test_list_hardware_working_state_not_disk():
 
 
 def test_list_hardware_advertised_on_both_protocols():
-    native = ai_routes._build_native_tools(edit_capable=False)
+    native = ai_provider_payload._build_native_tools(edit_capable=False)
     names = {t['function']['name'] for t in native}
     assert 'list_hardware' in names
     # text protocol parity: the same tool appears in the prompt surface
-    text_ctx = ai_routes._build_mcp_tool_context(native_mode=False)
+    text_ctx = ai_prompts._build_mcp_tool_context(native_mode=False)
     assert 'list_hardware' in text_ctx
-    native_ctx = ai_routes._build_mcp_tool_context(native_mode=True)
+    native_ctx = ai_prompts._build_mcp_tool_context(native_mode=True)
     assert 'list_hardware' in native_ctx
 
 
 def test_extract_text_call_recognises_list_hardware():
-    calls = ai_routes._extract_tool_calls(
+    calls = ai_tool_parsing._extract_tool_calls(
         '```tool\n{"name": "list_hardware", "arguments": '
         '{"type": "led"}}\n```')
     assert calls and calls[0]['name'] == 'list_hardware'
@@ -3195,7 +3200,7 @@ def test_comment_section_row_carries_canonical_header():
 def test_batch_surfaces_parity():
     """The batching law reaches ALL FOUR model-facing surfaces (plan):
     schema, tool snippet, both nudges, protocol prompt."""
-    from api.ai_routes import _EDIT_TOOL_SNIPPETS
+    from api.ai_prompts import _EDIT_TOOL_SNIPPETS
     from services.ai_edit_tools import (
         EDIT_NUDGE_TEXT, EDIT_NUDGE_TEXT_NATIVE, EDIT_PROTOCOL_PROMPT,
         EDIT_TOOL_SPECS)

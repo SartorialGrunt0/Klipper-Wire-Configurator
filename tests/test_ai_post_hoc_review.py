@@ -28,6 +28,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 import api.ai_routes as ai_routes  # noqa: E402
 from services.ai_edit_tools import resolve_change_chain  # noqa: E402
 from main import app  # noqa: E402
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
 
 client = TestClient(app)
 
@@ -101,7 +102,7 @@ class _ScriptedClient:
 def _install(monkeypatch, replies, on_call=None):
     from api.printer_memory_routes import PrinterMemory
     scripted = _ScriptedClient(replies, on_call=on_call)
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
     monkeypatch.setattr(ai_routes.httpx, 'AsyncClient', lambda *a, **k: scripted)
     return scripted
 
@@ -530,7 +531,7 @@ def test_change_set_is_resolvable_while_the_request_is_still_running(
         _tool_call('config_edit', SET_ACCEL),
         _final_reply('Set max_accel to 3000.'),
     ])
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
     monkeypatch.setattr(ai_routes.httpx, 'AsyncClient', lambda *a, **k: holding)
 
     t, result = _post_chat_bg(_payload('resolve-midloop-1'))
