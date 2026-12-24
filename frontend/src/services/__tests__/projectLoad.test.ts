@@ -90,9 +90,11 @@ describe('loadProjectIntoStores call sites (D-13 staging lock)', () => {
   it('boot/revert/open-from-host callers keep the default baseline seeding', () => {
     for (const rel of ['App.tsx', 'components/dialogs/RevertDialog.tsx', 'components/dialogs/OpenFromPiDialog.tsx']) {
       const src = read(rel);
-      const call = src.match(/loadProjectIntoStores\(([^)]*)\)/);
-      expect(call, `${rel} must call loadProjectIntoStores`).not.toBeNull();
-      expect(call![1], `${rel} must not pass options`).not.toMatch(/setBaseline/);
+      const calls = [...src.matchAll(/loadProjectIntoStores\(([\s\S]*?)\);/g)];
+      expect(calls.length, `${rel} must call loadProjectIntoStores`).toBeGreaterThan(0);
+      for (const call of calls) {
+        expect(call[1], `${rel} must not pass options (including nested-paren args)`).not.toMatch(/setBaseline/);
+      }
     }
   });
 });
