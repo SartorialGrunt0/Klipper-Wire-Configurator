@@ -18,7 +18,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 import services.stop_klipper_port_holder as port_stop  # noqa: E402
 import services.native_services as native_services  # noqa: E402
 import services.flash_targets as flash_targets  # noqa: E402
-from services.flash_targets import _is_klipper_stop_command, _wizard_step_for_command  # noqa: E402
+from services.flash_targets import _wizard_step_for_command  # noqa: E402
+# LF-B4: _is_klipper_stop_command moved to services.device_scan
+from services.device_scan import _is_klipper_stop_command  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[1] / 'backend'
 SCRIPT_PATH = BACKEND / 'services' / 'stop_klipper_port_holder.py'

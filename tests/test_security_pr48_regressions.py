@@ -26,6 +26,15 @@ import api.ai_routes as ai_routes  # noqa: E402
 import api.native_routes as native_routes  # noqa: E402
 from services import api_keys  # noqa: E402
 import services.flash_targets as flash_targets  # noqa: E402
+import services.device_scan as device_scan  # noqa: E402  (LF-B4 owner module)
+
+
+def _setattr_native_bound(monkeypatch, name, value):
+    """Patch a native_services binding in EVERY module that holds it (LF-B4:
+    device_scan binds its own copy; flash_targets-only patches go stale)."""
+    for _mod in (flash_targets, device_scan):
+        if hasattr(_mod, name):
+            monkeypatch.setattr(_mod, name, value)
 import services.native_services as native_services  # noqa: E402
 import services.secure_state as secure_state  # noqa: E402
 
@@ -344,7 +353,7 @@ def test_read_paths_ignore_user_checkout_path(monkeypatch, tmp_path):
     parameter checkout_path= — reads must resolve from settings/env/
     defaults ONLY (mutations keep the explicit path, Host-guarded)."""
     box = {}
-    monkeypatch.setattr(flash_targets, 'load_settings', lambda: dict(box))
+    _setattr_native_bound(monkeypatch, 'load_settings', lambda: dict(box))
     monkeypatch.setattr(flash_targets, 'save_settings',
                         lambda s: box.clear() or box.update(s))
     evil = tmp_path / 'evil'
@@ -390,7 +399,7 @@ def test_flashtool_katapult_lookup_is_a_read(monkeypatch, tmp_path):
         requested.append((target, checkout_path, persist))
         return None, 'not found'
     monkeypatch.setattr(flash_targets, 'resolve_flash_target_checkout', spy)
-    assert flash_targets._katapult_flashtool_path('klipper', tmp_path) is None
+    assert device_scan._katapult_flashtool_path('klipper', tmp_path) is None
     assert requested == [('katapult', None, False)]
 
 
@@ -578,7 +587,7 @@ def test_mutations_never_resolve_a_user_path(monkeypatch, tmp_path):
     from settings/env/defaults like reads — the request path rides
     along inert."""
     box = {}
-    monkeypatch.setattr(flash_targets, 'load_settings', lambda: dict(box))
+    _setattr_native_bound(monkeypatch, 'load_settings', lambda: dict(box))
     monkeypatch.setattr(flash_targets, 'save_settings',
                         lambda s: box.clear() or box.update(s))
     # Defaults must not find the developer's real ~/klipper either way.
@@ -619,7 +628,7 @@ def test_checkout_path_endpoint_validates_before_storing(monkeypatch, tmp_path):
     can never become the resolved checkout, and stored settings drive
     every later resolution."""
     box = {}
-    monkeypatch.setattr(flash_targets, 'load_settings', lambda: dict(box))
+    _setattr_native_bound(monkeypatch, 'load_settings', lambda: dict(box))
     monkeypatch.setattr(flash_targets, 'save_settings',
                         lambda s: box.clear() or box.update(s))
     evil = tmp_path / 'evil'
