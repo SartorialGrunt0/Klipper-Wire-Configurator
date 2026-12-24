@@ -4,7 +4,8 @@
  * entry points.
  */
 import { describe, expect, it } from 'vitest';
-import { createInitialRuntimeState, refusedMove, withLoopVariables } from '../gcodeSimulator';
+import { createInitialRuntimeState, refusedMove } from '../gcodeSimulator';
+import { withLoopVariables } from '../gcodeTemplateEngine';
 import { machineProfile } from '@/test-utils/factories';
 
 describe('withLoopVariables', () => {
