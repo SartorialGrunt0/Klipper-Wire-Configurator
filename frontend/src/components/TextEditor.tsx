@@ -78,6 +78,7 @@ import { useDialogMotion } from '../hooks/useDialogMotion';
 import { useViewportClamp } from '../hooks/useViewportClamp';
 import { MOTION } from '../utils/motion';
 import { exportConfigTextWithFallback } from '../utils/exportConfig';
+import { errorMessage } from '../utils/errorMessage';
 
 interface SearchResult {
   file: string;
@@ -411,7 +412,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       } catch (err) {
         if (requestId !== liveValidateRequestRef.current) return;
         // Parse failed — don't keep stale validation on screen, hold last-good model
-        setTextParseError(activeFile, err instanceof Error ? err.message : 'Unable to parse configuration text.');
+        setTextParseError(activeFile, errorMessage(err, 'Unable to parse configuration text.'));
       }
     }, 800);
     return () => {

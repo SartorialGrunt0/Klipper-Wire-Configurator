@@ -10,6 +10,7 @@ import { discardReview } from '../../services/changeSetReview';
 import type { ConfigFile, ValidationResult } from '../../types/config';
 import Modal from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
+import { errorMessage } from '../../utils/errorMessage';
 
 interface RevertDialogProps {
   /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
@@ -97,7 +98,7 @@ export default function RevertDialog({ onClose, motion }: RevertDialogProps) {
       setTimeout(onClose, 800);
     } catch (err) {
       setStatus('error');
-      setMessage(err instanceof Error ? err.message : 'Revert failed');
+      setMessage(errorMessage(err, 'Revert failed'));
     }
   }, [clearMacroDesignerState, configPath, onClose, persistClearedMacroDesignerState]);
 

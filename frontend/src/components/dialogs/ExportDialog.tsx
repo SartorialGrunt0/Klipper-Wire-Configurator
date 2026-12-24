@@ -11,6 +11,7 @@ import type { ConfigFile } from '../../types/config';
 import Modal from '../Modal';
 import { StatusPill, FindingsPill } from '../FileStatusPill';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
+import { errorMessage } from '../../utils/errorMessage';
 
 interface ExportDialogProps {
   /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
@@ -304,7 +305,7 @@ export default function ExportDialog({ onClose, motion, onShowTextView }: Export
       onClose();
     } catch (err) {
       setExportStatus('error');
-      setExportMessage(err instanceof Error ? err.message : 'Export failed');
+      setExportMessage(errorMessage(err, 'Export failed'));
     }
   }, [selectedFiles, configFiles, currentTexts, exportFormat, onClose]);
 

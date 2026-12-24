@@ -34,6 +34,7 @@ import {
   resolveFlashMethod,
 } from '../utils/flashPanel';
 import { findProfileForDevice } from '../utils/flashWizard';
+import { errorMessage } from '../utils/errorMessage';
 
 export type DialogStatus = 'idle' | 'loading' | 'previewing' | 'saving' | 'building' | 'flashing';
 export type MessageTone = 'info' | 'success' | 'error';
@@ -377,7 +378,7 @@ export const useWizardStore = create<WizardState>((set) => ({
           [target]: {
             payload: null,
             loading: false,
-            error: exc instanceof Error ? exc.message : String(exc),
+            error: errorMessage(exc, String(exc)),
             stale: false,
           },
         },

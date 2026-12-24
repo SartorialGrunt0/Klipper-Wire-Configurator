@@ -4,6 +4,8 @@
  * Extracted from chatUtils.ts (Phase 3 cleanup) — pure functions.
  */
 
+import { errorMessage } from './errorMessage';
+
 // ── Printer Memory Code Block Extraction ───────────────────────────
 
 const PRINTER_MEMORY_LANGUAGE = 'printer-memory';
@@ -216,7 +218,7 @@ export function validatePrinterMemoryContent(
     try {
       parsed = JSON.parse(jsonStr);
     } catch (err: unknown) {
-      const detail = err instanceof Error ? err.message : 'unknown error';
+      const detail = errorMessage(err, 'unknown error');
       return {
         issues: [{ type: 'parse_error', message: `The printer-memory block contains invalid JSON: ${detail}` }],
         parsed: null,

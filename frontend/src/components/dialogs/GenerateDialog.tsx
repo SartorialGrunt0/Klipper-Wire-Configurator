@@ -7,6 +7,7 @@ import { buildGraphFromConfig } from '../../utils/graphBuilder';
 import { discardReview } from '../../services/changeSetReview';
 import Modal from '../Modal';
 import { CategoryChip } from '../CategoryChip';
+import { errorMessage } from '../../utils/errorMessage';
 
 interface GenerateDialogProps {
   onClose: () => void;
@@ -89,7 +90,7 @@ export default function GenerateDialog({ onClose }: GenerateDialogProps) {
       onClose();
     } catch (err) {
       setStatus('error');
-      setMessage(err instanceof Error ? err.message : 'Generation failed');
+      setMessage(errorMessage(err, 'Generation failed'));
     }
   }, [mode, kinematics, selectedExample, clearAll, clearGraph, setConfigFile, setValidation, onClose]);
 

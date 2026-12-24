@@ -17,6 +17,7 @@ import type { FlashTargetKey, NativeFlashJobStatus } from '../services/api';
 import { builtArtifactName, scanErrorToMessage } from '../utils/flashWizard';
 import { firmwareCandidateValues, pollKlipperAfterFlash } from '../utils/flashFirmware';
 import { useWizardStore } from '../stores/wizardStore';
+import { errorMessage } from '../utils/errorMessage';
 
 const JOB_POLL_MS = 1500;
 
@@ -247,7 +248,7 @@ export function useFlashJob() {
           return after ? { started: true, jobId: after.jobId, kind: after.kind } : { started: false, error: 'A flash job is already running.' };
         }
       }
-      const message = error instanceof Error ? error.message : 'Failed to build the selected target.';
+      const message = errorMessage(error, 'Failed to build the selected target.');
       store.updatePanel(target, (current) => ({ ...current, status: 'idle', message, messageTone: 'error' }));
       return { started: false, error: message };
     }
@@ -281,7 +282,7 @@ export function useFlashJob() {
           return after ? { started: true, jobId: after.jobId, kind: after.kind } : { started: false, error: 'A flash job is already running.' };
         }
       }
-      const message = error instanceof Error ? error.message : 'Failed to flash the selected target.';
+      const message = errorMessage(error, 'Failed to flash the selected target.');
       store.updatePanel(target, (current) => ({ ...current, status: 'idle', message, messageTone: 'error' }));
       return { started: false, error: message };
     }
@@ -304,7 +305,7 @@ export function useFlashJob() {
     } catch (error) {
       // 409 here means the main command sequence already ended — the
       // CANCEL LAW (cleanup always completes). Surface it, never pretend.
-      const message = error instanceof Error ? error.message : 'Failed to cancel the running job.';
+      const message = errorMessage(error, 'Failed to cancel the running job.');
       store.updatePanel(job.target, (current) => ({ ...current, message, messageTone: 'error' }));
       return { ok: false, error: message };
     }

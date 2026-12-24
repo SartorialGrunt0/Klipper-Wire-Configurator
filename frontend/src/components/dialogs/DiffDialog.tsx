@@ -4,6 +4,7 @@ import { countChangedLines, createConfigPatch, parsePatch } from '../../utils/co
 import { exportConfigText } from '../../utils/exportConfig';
 import Modal from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
+import { errorMessage } from '../../utils/errorMessage';
 
 interface DiffDialogProps {
   /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
@@ -38,7 +39,7 @@ export default function DiffDialog({ onClose, motion }: DiffDialogProps) {
         }
         setCurrentTexts(texts);
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to export configs');
+        if (!cancelled) setError(errorMessage(err, 'Failed to export configs'));
       } finally {
         if (!cancelled) setLoading(false);
       }

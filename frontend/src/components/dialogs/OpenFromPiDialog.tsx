@@ -11,6 +11,7 @@ import { discardReview } from '../../services/changeSetReview';
 import type { ConfigFile, ValidationResult } from '../../types/config';
 import Modal from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
+import { errorMessage } from '../../utils/errorMessage';
 
 interface OpenFromPiDialogProps {
   /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
@@ -68,7 +69,7 @@ export default function OpenFromPiDialog({ onClose, motion }: OpenFromPiDialogPr
       }
     } catch (err) {
       setStatus('error');
-      setMessage(err instanceof Error ? err.message : 'Failed to list files');
+      setMessage(errorMessage(err, 'Failed to list files'));
     }
   }, []);
 
@@ -159,7 +160,7 @@ export default function OpenFromPiDialog({ onClose, motion }: OpenFromPiDialogPr
       );
     } catch (err) {
       setStatus('error');
-      setMessage(err instanceof Error ? err.message : 'Import failed');
+      setMessage(errorMessage(err, 'Import failed'));
     }
   }, [selected, pathInput, clearExisting, clearMacroDesignerState, persistClearedMacroDesignerState, setConfigFile, setValidation]);
 

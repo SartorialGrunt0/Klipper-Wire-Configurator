@@ -5,6 +5,7 @@ import { useConfigStore } from '../../stores/configStore';
 import Modal from '../Modal';
 import { TrashIcon } from '../icons';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
+import { errorMessage } from '../../utils/errorMessage';
 
 interface AcknowledgementsDialogProps {
   /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
@@ -67,7 +68,7 @@ export default function AcknowledgementsDialog({ onClose, motion }: Acknowledgem
         ...list.sections.map((key) => describeRow('section', key)),
       ]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load acknowledgements');
+      setError(errorMessage(err, 'Could not load acknowledgements'));
     } finally {
       setLoading(false);
     }
@@ -104,7 +105,7 @@ export default function AcknowledgementsDialog({ onClose, motion }: Acknowledgem
       setRows((state) => state.filter((r) => !(r.kind === row.kind && r.key === row.key)));
       revalidateAfterChange();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not remove acknowledgement');
+      setError(errorMessage(err, 'Could not remove acknowledgement'));
       void refresh();
     }
   }, [disarm, refresh, revalidateAfterChange]);
@@ -124,7 +125,7 @@ export default function AcknowledgementsDialog({ onClose, motion }: Acknowledgem
       setRows([]);
       revalidateAfterChange();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not clear acknowledgements');
+      setError(errorMessage(err, 'Could not clear acknowledgements'));
     }
   }, [confirmClear, disarm, revalidateAfterChange]);
 

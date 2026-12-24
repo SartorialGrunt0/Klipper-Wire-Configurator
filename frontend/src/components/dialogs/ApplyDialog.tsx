@@ -15,6 +15,7 @@ import type { ConfigFile } from '../../types/config';
 import Modal from '../Modal';
 import { StatusPill, FindingsPill } from '../FileStatusPill';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
+import { errorMessage } from '../../utils/errorMessage';
 
 interface ApplyDialogProps {
   /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
@@ -270,7 +271,7 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       if (firstFile) void useConfigStore.getState().revalidateFile(firstFile);
       return true;
     } catch (err) {
-      setAckError(err instanceof Error ? err.message : 'Could not acknowledge warnings');
+      setAckError(errorMessage(err, 'Could not acknowledge warnings'));
       return false;
     }
   };
@@ -571,7 +572,7 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       }
     } catch (err) {
       setStatus('error');
-      setMessage(err instanceof Error ? err.message : 'Save failed');
+      setMessage(errorMessage(err, 'Save failed'));
     }
   }, [selectedFiles, configFiles, configPath, currentTexts, isNoteworthy]);
 
@@ -603,7 +604,7 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
           };
         }
       } catch (err) {
-        lastErrorMessage = err instanceof Error ? err.message : 'Unable to query Klipper status';
+        lastErrorMessage = errorMessage(err, 'Unable to query Klipper status');
       }
 
       await new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -631,11 +632,11 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       }
 
       setRestartStatus('error');
-      const errorMessage = polled.statusResult.state_message || 'Klipper reported an error state after restart';
-      setRestartMessage(`Restart failed: ${errorMessage}`);
+      const restartDetail = polled.statusResult.state_message || 'Klipper reported an error state after restart';
+      setRestartMessage(`Restart failed: ${restartDetail}`);
     } catch (err) {
       setRestartStatus('error');
-      setRestartMessage(err instanceof Error ? err.message : 'Firmware restart failed');
+      setRestartMessage(errorMessage(err, 'Firmware restart failed'));
     }
   }, [pollKlipperStatusAfterRestart]);
 

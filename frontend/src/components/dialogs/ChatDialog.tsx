@@ -84,6 +84,7 @@ import type { PendingAiChatRequest } from '../../types/ai';
 import type { AiChatRole } from '../../services/api';
 import type { SavedConversation } from '../../stores/chatHistoryStore';
 import { useDialogMotion } from '../../hooks/useDialogMotion';
+import { errorMessage } from '../../utils/errorMessage';
 
 /**
  * Heuristic for failures worth auto-recovering from: network drops and
@@ -92,7 +93,7 @@ import { useDialogMotion } from '../../hooks/useDialogMotion';
  */
 function looksLikeTransientFailure(err: unknown): boolean {
   if (err instanceof api.ChatStoppedError) return false;
-  const message = err instanceof Error ? err.message : String(err);
+  const message = errorMessage(err, String(err));
   return /failed to fetch|networkerror|network error|timed out|timeout|econnreset|aborted/i.test(message);
 }
 
@@ -749,7 +750,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
             useAiStore.getState().setChatStatus('error');
           }
         } else {
-          const message = err instanceof Error ? err.message : 'Failed to get response.';
+          const message = errorMessage(err, 'Failed to get response.');
           setError(message);
           // Keep the user message in history (no rollback) so a follow-up or
           // retry sends the full conversation — including the failed question —
@@ -1243,7 +1244,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
         setProposedMemory(null);
         setShowPrinterMemory(false);
       } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Failed to save printer memory');
+        setError(errorMessage(err, 'Failed to save printer memory'));
       }
     },
     [],

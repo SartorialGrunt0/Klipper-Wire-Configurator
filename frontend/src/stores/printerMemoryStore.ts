@@ -9,6 +9,7 @@
  */
 
 import { create } from 'zustand';
+import { errorMessage } from '../utils/errorMessage';
 // ── Types ───────────────────────────────────────────────────────────
 
 export interface PrinterMemory {
@@ -83,7 +84,7 @@ export const usePrinterMemoryStore = create<PrinterMemoryStore>((set, get) => ({
       };
       set({ memory, loading: false });
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to load printer memory';
+      const message = errorMessage(err, 'Failed to load printer memory');
       set({ error: message, loading: false });
     }
   },
@@ -99,7 +100,7 @@ export const usePrinterMemoryStore = create<PrinterMemoryStore>((set, get) => ({
       if (!res.ok) throw new Error(`API error ${res.status}`);
       set({ memory, loading: false });
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to save printer memory';
+      const message = errorMessage(err, 'Failed to save printer memory');
       set({ error: message, loading: false });
     }
   },

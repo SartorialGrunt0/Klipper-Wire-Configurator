@@ -12,6 +12,7 @@ import { countChangedLines, createConfigPatch } from '../../utils/configDiff';
 import type { ConfigFile } from '../../types/config';
 import Modal from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
+import { errorMessage } from '../../utils/errorMessage';
 
 interface ImportDialogProps {
   /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
@@ -195,7 +196,7 @@ export default function ImportDialog({ onClose, motion }: ImportDialogProps) {
       );
     } catch (err) {
       setStatus('error');
-      setMessage(err instanceof Error ? err.message : 'Import failed');
+      setMessage(errorMessage(err, 'Import failed'));
     }
   }, [setConfigFile, setValidation]);
 

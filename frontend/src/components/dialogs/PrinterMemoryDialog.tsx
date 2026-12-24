@@ -10,6 +10,7 @@ import { usePrinterMemoryStore, type PrinterMemory, isPrinterMemoryBlank } from 
 import { getSaveButtonClass } from '../../utils/saveButtonClass';
 import Modal from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
+import { errorMessage } from '../../utils/errorMessage';
 
 // ── Props ───────────────────────────────────────────────────────────
 
@@ -149,7 +150,7 @@ const PrinterMemoryDialog: React.FC<PrinterMemoryDialogProps> = ({
       await save(editValues);
       setSaveSuccess(true);
     } catch (err: unknown) {
-      setSaveError(err instanceof Error ? err.message : 'Failed to save');
+      setSaveError(errorMessage(err, 'Failed to save'));
     } finally {
       setSaving(false);
     }
