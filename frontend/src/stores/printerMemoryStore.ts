@@ -9,6 +9,7 @@
  */
 
 import { create } from 'zustand';
+import * as api from '../services/api';
 import { errorMessage } from '../utils/errorMessage';
 // ── Types ───────────────────────────────────────────────────────────
 
@@ -68,9 +69,7 @@ export const usePrinterMemoryStore = create<PrinterMemoryStore>((set, get) => ({
   load: async () => {
     set({ loading: true, error: null });
     try {
-      const res = await fetch('/api/printer-memory');
-      if (!res.ok) throw new Error(`API error ${res.status}`);
-      const data = await res.json();
+      const data = await api.getPrinterMemory();
       const memory: PrinterMemory = {
         mainboard: data.mainboard || '',
         toolheadBoard: data.toolheadBoard || '',
@@ -92,12 +91,7 @@ export const usePrinterMemoryStore = create<PrinterMemoryStore>((set, get) => ({
   save: async (memory: PrinterMemory) => {
     set({ loading: true, error: null });
     try {
-      const res = await fetch('/api/printer-memory', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(memory),
-      });
-      if (!res.ok) throw new Error(`API error ${res.status}`);
+      await api.savePrinterMemory(memory);
       set({ memory, loading: false });
     } catch (err: unknown) {
       const message = errorMessage(err, 'Failed to save printer memory');
