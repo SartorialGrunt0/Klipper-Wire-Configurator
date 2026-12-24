@@ -11,8 +11,7 @@ import {
 import type { AppNode, AppEdge, GroupNodeData } from '../types/graph';
 import type { HardwareType, CommunicationType, ConfigFile, ConfigSection } from '../types/config';
 import { useConfigStore } from './configStore';
-import { updateSectionPins, updateAllSectionPins } from '../utils/pinUtils';
-import { buildUniqueSectionDraft } from '../utils/sectionNaming';
+import { updateSectionPins } from '../utils/pinUtils';
 import {
   CONTAINER_WIDTH,
   CONTAINER_HEADER_HEIGHT,
@@ -22,49 +21,29 @@ import {
   CHILD_RIGHT_X,
   COLLAPSED_HEIGHT,
   COLLAPSED_WIDTH,
-  TILE_HEADER_HEIGHT,
-  GROUP_ITEM_HEIGHT,
-  GROUP_BODY_PADDING,
-  TILE_GAP,
   HARDWARE_Z_INDEX,
   SELECTED_PARENT_Z_INDEX,
   CHILD_NODE_Z_INDEX,
   ACTIVE_CHILD_Z_INDEX,
-  GRID_SIZE,
 } from '../constants/graphLayout';
 import { getHardwareHexColor } from '../constants/graphColors';
-
-const STEPPER_SECTION_RE = /^stepper_[a-z]+(\d+)?$/;
-const EXTRUDER_SECTION_RE = /^extruder(\d+)?$/;
-
-// Map section types to component groups for coloring
-const COMPONENT_GROUP_MAP: Record<string, string> = {
-  stepper_a: 'stepper', stepper_b: 'stepper', stepper_c: 'stepper',
-  manual_stepper: 'stepper', extruder_stepper: 'stepper', dual_carriage: 'stepper',
-  tmc2209: 'stepper_driver', tmc2208: 'stepper_driver', tmc2130: 'stepper_driver',
-  tmc2240: 'stepper_driver', tmc5160: 'stepper_driver', tmc2660: 'stepper_driver',
-  heater_bed: 'heater', heater_generic: 'heater',
-  fan: 'fan', heater_fan: 'fan', controller_fan: 'fan', temperature_fan: 'fan', fan_generic: 'fan',
-  temperature_sensor: 'temperature',
-  probe: 'probe', bltouch: 'probe', smart_effector: 'probe', probe_eddy_current: 'probe',
-  neopixel: 'led', dotstar: 'led', led: 'led', pca9533: 'led', pca9632: 'led',
-  display: 'display', servo: 'servo',
-  output_pin: 'pin', gcode_button: 'pin', pwm_tool: 'pin',
-  filament_switch_sensor: 'filament_sensor', filament_motion_sensor: 'filament_sensor',
-  adxl345: 'accelerometer', lis2dw: 'accelerometer', lis3dh: 'accelerometer',
-  bmi160: 'accelerometer', mpu9250: 'accelerometer', icm20948: 'accelerometer',
-  mcu: 'mcu', printer: 'printer',
-};
-
-function isDynamicSubComponentType(sectionType: string): boolean {
-  return STEPPER_SECTION_RE.test(sectionType) || EXTRUDER_SECTION_RE.test(sectionType);
-}
-
-function getComponentGroup(sectionType: string, isFeature = false): string {
-  if (STEPPER_SECTION_RE.test(sectionType)) return 'stepper';
-  if (EXTRUDER_SECTION_RE.test(sectionType)) return 'extruder';
-  return COMPONENT_GROUP_MAP[sectionType] || (isFeature ? sectionType : 'other');
-}
+import { getComponentGroup } from '../constants/sectionGroups';
+import { cloneSnapshot } from '../utils/cloneSnapshot';
+import { arrangeGraphLayout } from '../utils/graphAutoArrange';
+import {
+  buildClonedNode,
+  buildHardwareChildClone,
+  cloneGroupChildrenData,
+  cloneSectionNodeData,
+  planHardwareClone,
+  type CloneConfigDeps,
+} from '../utils/graphClone';
+import { syncGraphWithConfigFile } from '../utils/graphConfigSync';
+import { nextEdgeId, nextNodeId } from '../utils/graphIdFactory';
+import { computeHardwareSize, getNodeSlotHeight } from '../utils/graphLayoutMath';
+import { removeNodesFromGraph, sortNodesParentsFirst } from '../utils/graphNodeTree';
+import { MAX_HISTORY, redoStack, undoStack } from '../utils/graphHistory';
+import { matchesSectionRef, type SectionRef } from '../utils/graphSectionIdentity';
 
 /**
  * Detect the communication type for a hardware node by inspecting its MCU section
@@ -91,59 +70,6 @@ function detectNodeCommType(nodeData: Record<string, unknown>): CommunicationTyp
     }
   }
   return 'usb';
-}
-
-function snapToGrid(value: number): number {
-  return Math.round(value / GRID_SIZE) * GRID_SIZE;
-}
-
-function normalizeAxisComponent(value: number): number {
-  if (Math.abs(value) < 1e-9) return 0;
-  if (Math.abs(value - 1) < 1e-9) return 1;
-  if (Math.abs(value + 1) < 1e-9) return -1;
-  return value;
-}
-
-function getNodeSlotHeight(node: AppNode, selectedId: string | null): number {
-  if (node.type === 'group' && node.id === selectedId) {
-    const ch = (node.data as Record<string, unknown>).children as unknown[];
-    const cnt = Array.isArray(ch) ? ch.length : 0;
-    const bodyH = cnt * GROUP_ITEM_HEIGHT + GROUP_BODY_PADDING;
-    return TILE_HEADER_HEIGHT + bodyH + TILE_GAP;
-  }
-  return CHILD_SLOT_HEIGHT;
-}
-
-function computeHardwareSize(leftCount: number, rightCount: number) {
-  const rows = Math.max(leftCount, rightCount, 0);
-  const height = CONTAINER_HEADER_HEIGHT + rows * CHILD_SLOT_HEIGHT + CONTAINER_PADDING_BOTTOM;
-  return { width: CONTAINER_WIDTH, height: Math.max(height, 160) };
-}
-
-type SectionRef = {
-  sectionHeader: string;
-  sectionLineNumber?: number;
-};
-
-function matchesSectionRef(section: { full_header: string; line_number: number }, ref: SectionRef): boolean {
-  if (section.full_header !== ref.sectionHeader) return false;
-  if (ref.sectionLineNumber == null || ref.sectionLineNumber === 0) return true;
-  return section.line_number === ref.sectionLineNumber;
-}
-
-export function sectionIdentity(sectionHeader: string, sectionLineNumber?: number): string {
-  return `${sectionHeader}#${sectionLineNumber ?? 0}`;
-}
-
-function sectionIdentityForSection(section: { full_header: string; line_number: number }): string {
-  return sectionIdentity(section.full_header, section.line_number);
-}
-
-function cloneSnapshot<T>(value: T): T {
-  if (typeof structuredClone === 'function') {
-    return structuredClone(value);
-  }
-  return JSON.parse(JSON.stringify(value)) as T;
 }
 
 function revalidateConfigFiles(configFiles: Record<string, ConfigFile>): void {
@@ -176,27 +102,6 @@ function getSectionSnapshot(
   };
 }
 
-function removeNodesFromGraph(nodes: AppNode[], edges: AppEdge[], id: string) {
-  const removedIds = new Set<string>();
-  const queue = [id];
-
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
-    if (removedIds.has(currentId)) continue;
-    removedIds.add(currentId);
-    for (const node of nodes) {
-      if (node.parentId === currentId && !removedIds.has(node.id)) {
-        queue.push(node.id);
-      }
-    }
-  }
-
-  return {
-    nodes: nodes.filter((node) => !removedIds.has(node.id)),
-    edges: edges.filter((edge) => !removedIds.has(edge.source) && !removedIds.has(edge.target)),
-  };
-}
-
 interface GraphState {
   nodes: AppNode[];
   edges: AppEdge[];
@@ -209,6 +114,9 @@ interface GraphState {
   onConnect: (connection: Connection) => void;
 
   /* Node operations */
+  /** Test scaffolding (DC-13): no production caller — exercised by
+   *  graphStore.test.ts / graphSync.test.ts only. Grouped with addEdge and
+   *  addCustomGroupNode (LF-F4). */
   addNode: (node: AppNode) => void;
   removeNode: (id: string) => void;
   removeNodeFromGraph: (id: string) => void;
@@ -218,6 +126,8 @@ interface GraphState {
   setDragHoverHardwareId: (id: string | null) => void;
 
   /* Edge operations */
+  /** Test scaffolding (DC-13): no production caller — exercised by
+   *  graphStore.test.ts only. */
   addEdge: (edge: AppEdge) => void;
   removeEdge: (id: string) => void;
   updateEdgeData: (id: string, data: Partial<AppEdge['data']>) => void;
@@ -236,6 +146,8 @@ interface GraphState {
 
   toggleHardwareCollapse: (id: string) => void;
 
+  /** Test scaffolding (DC-13): no production caller — exercised by
+   *  graphStore.test.ts only. */
   addCustomGroupNode: (
     label: string,
     color: string,
@@ -315,57 +227,6 @@ interface GraphState {
   canUndo: boolean;
   canRedo: boolean;
   pushHistory: () => void;
-}
-
-let nodeIdCounter = 0;
-let edgeIdCounter = 0;
-
-function nextNodeId(): string {
-  return `node_${++nodeIdCounter}`;
-}
-function nextEdgeId(): string {
-  return `edge_${++edgeIdCounter}`;
-}
-
-// ── History for undo/redo ─────────────────────────────────────────
-interface HistoryEntry {
-  nodes: AppNode[];
-  edges: AppEdge[];
-  configFiles: Record<string, ConfigFile>;
-  activeFile: string;
-}
-const MAX_HISTORY = 50;
-const undoStack: HistoryEntry[] = [];
-const redoStack: HistoryEntry[] = [];
-
-/**
- * Sort nodes so that parent nodes always appear before their children.
- * ReactFlow requires this ordering to avoid "Parent node not found" errors.
- */
-function sortNodesParentsFirst(nodes: AppNode[]): AppNode[] {
-  const parentless: AppNode[] = [];
-  const childrenByParent = new Map<string, AppNode[]>();
-  for (const n of nodes) {
-    if (!n.parentId) {
-      parentless.push(n);
-    } else {
-      const list = childrenByParent.get(n.parentId) || [];
-      list.push(n);
-      childrenByParent.set(n.parentId, list);
-    }
-  }
-  const result: AppNode[] = [];
-  for (const n of parentless) {
-    result.push(n);
-    const children = childrenByParent.get(n.id);
-    if (children) result.push(...children);
-  }
-  // Include orphans (parent not in current array) at the end
-  const inResult = new Set(result.map((n) => n.id));
-  for (const n of nodes) {
-    if (!inResult.has(n.id)) result.push(n);
-  }
-  return result;
 }
 
 /**
@@ -651,233 +512,63 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     if (!node) return;
     const newId = nextNodeId();
 
-    // For sub-components, features, and groups: duplicate config sections too
     const configStore = useConfigStore.getState();
     const d = node.data as Record<string, unknown>;
-    let cloneData = { ...node.data };
+    const cloneData: Record<string, unknown> = { ...node.data };
 
-    // Helper: build set of all existing section headers across all config files
-    const buildAllHeaders = () => {
-      const allHeaders = new Set<string>();
-      for (const cfx of Object.values(configStore.configFiles)) {
-        for (const s of cfx.sections) allHeaders.add(s.full_header);
-      }
-      return allHeaders;
-    };
-
-    // Helper: generate a unique section name by incrementing a counter suffix
-    const incrementSectionName = (originalSection: { section_type: string; section_name: string; full_header: string }, allHeaders: Set<string>) => {
-      if (isDynamicSubComponentType(originalSection.section_type)) {
-        const allSections = Object.values(configStore.configFiles).flatMap((configFile) => configFile.sections);
-        const draft = buildUniqueSectionDraft(
-          originalSection.section_type,
-          originalSection.full_header,
-          undefined,
-          allSections,
-        );
-        allHeaders.add(draft.fullHeader);
-        return {
-          newSectionType: draft.sectionType,
-          newName: draft.sectionName,
-          newHeader: draft.fullHeader,
-        };
-      }
-
-      const baseName = originalSection.section_name || originalSection.section_type;
-      let counter = 2;
-      let newName = `${baseName}_${counter}`;
-      let newHeader = `${originalSection.section_type} ${newName}`;
-      while (allHeaders.has(newHeader)) {
-        counter++;
-        newName = `${baseName}_${counter}`;
-        newHeader = `${originalSection.section_type} ${newName}`;
-      }
-      // Add to set so subsequent calls within same batch don't collide
-      allHeaders.add(newHeader);
-      return { newSectionType: originalSection.section_type, newName, newHeader };
+    // Config seam for the pure clone helpers (utils/graphClone.ts): the
+    // snapshot + bound actions captured once, exactly as the pre-split
+    // action did — uniqueness scans see the snapshot, reads/writes run live.
+    const cloneDeps: CloneConfigDeps = {
+      configFiles: configStore.configFiles,
+      schemas: configStore.schemas,
+      getSection: configStore.getSection,
+      addSection: configStore.addSection,
     };
 
     if (node.type === 'hardware') {
-      // Duplicate hardware node: create a new config file, copy all sections with incremented names
-      const srcConfigFile = d.configFile as string | undefined;
-      const srcLabel = (d.label as string) || '';
-      const srcMcuName = (d.mcuName as string) || '';
       const hwType = (d.hardwareType as string) || 'other';
+      const plan = planHardwareClone(d, cloneDeps);
+      if (plan) {
+        // Create the new config file FIRST so every later read (including
+        // detectNodeCommType) sees the clone's sections.
+        configStore.updateConfigFile(plan.newFilename, plan.newFile);
+        Object.assign(cloneData, plan.cloneDataUpdates);
 
-      if (srcConfigFile) {
-        // Generate a unique MCU name
-        const allMcuNames = new Set<string>();
-        for (const cfx of Object.values(configStore.configFiles)) {
-          for (const s of cfx.sections) {
-            if (s.section_type === 'mcu') allMcuNames.add(s.section_name);
-          }
-        }
-        const baseMcuName = srcMcuName || srcLabel.toLowerCase().replace(/\s+/g, '_') || 'mcu';
-        let mcuCounter = 2;
-        let newMcuName = `${baseMcuName}_${mcuCounter}`;
-        while (allMcuNames.has(newMcuName)) {
-          mcuCounter++;
-          newMcuName = `${baseMcuName}_${mcuCounter}`;
-        }
+        // Clone the hardware node first
+        set((s) => ({ nodes: sortNodesParentsFirst([...s.nodes, buildClonedNode(node, newId, cloneData)]) }));
 
-        // Generate a unique config filename
-        const existingFiles = new Set(Object.keys(configStore.configFiles));
-        const baseFilename = newMcuName.toLowerCase().replace(/\s+/g, '_');
-        let newConfigFile = `${baseFilename}.cfg`;
-        let fileCounter = 2;
-        while (existingFiles.has(newConfigFile)) {
-          newConfigFile = `${baseFilename}_${fileCounter}.cfg`;
-          fileCounter++;
+        // Copy child nodes (sub-components, features, groups) from the original hardware node
+        const childNodes = state.nodes.filter((n) => n.parentId === id);
+        for (const child of childNodes) {
+          const childId = nextNodeId();
+          set((s) => ({
+            nodes: sortNodesParentsFirst([...s.nodes, buildHardwareChildClone(child, childId, newId, plan.newFilename)]),
+          }));
         }
 
-        // Copy sections from source config, renaming MCU section. Drop
-        // [include] (a clone shouldn't re-include the source's children) and
-        // [printer] (unique to the primary board — duplicating it into a
-        // non-primary file is invalid).
-        const srcCf = configStore.configFiles[srcConfigFile];
-        if (srcCf) {
-          const newSections = srcCf.sections
-            .filter((s) => s.section_type !== 'include' && s.section_type !== 'printer')
-            .map((s) => {
-              if (s.section_type === 'mcu') {
-                return {
-                  ...s,
-                  section_name: newMcuName,
-                  full_header: `mcu ${newMcuName}`,
-                  params: s.params.map((p) => ({ ...p })),
-                };
-              }
-              return {
-                ...s,
-                params: s.params.map((p) => ({ ...p })),
-              };
-            });
-
-          // Rewrite pin prefixes (step_pin: mainboard:PA0 → mainboard_2:PA0)
-          // so the clone references the NEW mcu, not a stale pointer to the
-          // source board. Mirrors reparentNode's MCU-context change.
-          const finalSections = updateAllSectionPins(newSections, srcMcuName, newMcuName, configStore.schemas);
-
-          // Create the new config file
-          configStore.updateConfigFile(newConfigFile, {
-            filename: newConfigFile,
-            sections: finalSections,
-            includes: [],
-            header_comments: [...srcCf.header_comments],
-          });
-
-          // Update clone data
-          (cloneData as Record<string, unknown>).configFile = newConfigFile;
-          (cloneData as Record<string, unknown>).mcuName = newMcuName;
-          (cloneData as Record<string, unknown>).label = newMcuName;
-          (cloneData as Record<string, unknown>).isPrimary = false;
-
-          // Clone the hardware node first
-          const clone: AppNode = {
-            ...node,
-            id: newId,
-            position: { x: node.position.x + 40, y: node.position.y + 40 },
-            data: cloneData,
-            selected: false,
-          } as AppNode;
-          set((s) => ({ nodes: sortNodesParentsFirst([...s.nodes, clone]) }));
-
-          // Copy child nodes (sub-components, features, groups) from the original hardware node
-          const childNodes = state.nodes.filter((n) => n.parentId === id);
-          for (const child of childNodes) {
-            const childId = nextNodeId();
-            const childData = { ...child.data } as Record<string, unknown>;
-            childData.configFile = newConfigFile;
-            if (child.type === 'subComponent' || child.type === 'feature') {
-              childData.parentHardwareId = newId;
-            } else if (child.type === 'group') {
-              childData.parentHardwareId = newId;
-            }
-            const childClone: AppNode = {
-              ...child,
-              id: childId,
-              parentId: newId,
-              position: { ...child.position },
-              data: childData,
-              selected: false,
-            } as AppNode;
-            set((s) => ({ nodes: sortNodesParentsFirst([...s.nodes, childClone]) }));
-          }
-
-          // Add communication edge from SBC if one exists for the original
-          const sbcNode = state.nodes.find(
-            (n) => n.type === 'hardware' && (n.data as Record<string, unknown>).hardwareType === 'sbc',
-          );
-          if (sbcNode && hwType !== 'sbc') {
-            const commType = detectNodeCommType(cloneData as Record<string, unknown>);
-            get().addCommunicationEdge(sbcNode.id, newId, commType);
-          }
-
-          return;
+        // Add communication edge from SBC if one exists for the original
+        const sbcNode = state.nodes.find(
+          (n) => n.type === 'hardware' && (n.data as Record<string, unknown>).hardwareType === 'sbc',
+        );
+        if (sbcNode && hwType !== 'sbc') {
+          const commType = detectNodeCommType(cloneData);
+          get().addCommunicationEdge(sbcNode.id, newId, commType);
         }
+
+        return;
       }
     } else if (node.type === 'subComponent' || node.type === 'feature') {
-      const configFile = d.configFile as string | undefined;
-      const sectionHeader = d.sectionHeader as string | undefined;
-      const sectionLineNumber = d.sectionLineNumber as number | undefined;
-      if (configFile && sectionHeader) {
-        const originalSection = configStore.getSection(configFile, sectionHeader, sectionLineNumber);
-        if (originalSection) {
-          const allHeaders = buildAllHeaders();
-          const { newSectionType, newName, newHeader } = incrementSectionName(originalSection, allHeaders);
-          // Add the duplicated section to the config store
-          configStore.addSection(configFile, {
-            ...originalSection,
-            section_type: newSectionType,
-            section_name: newName,
-            full_header: newHeader,
-            line_number: 0,
-            params: originalSection.params.map((p) => ({ ...p })),
-          });
-          (cloneData as Record<string, unknown>).sectionType = newSectionType;
-          (cloneData as Record<string, unknown>).sectionHeader = newHeader;
-          (cloneData as Record<string, unknown>).sectionLineNumber = 0;
-          (cloneData as Record<string, unknown>).label = newName ? `${d.label || originalSection.section_type}: ${newName}` : newHeader;
-        }
-      }
+      // Duplicate the config section too; a null result (no file/header or
+      // unresolvable section) leaves cloneData untouched, as before.
+      const updates = cloneSectionNodeData(d, cloneDeps);
+      if (updates) Object.assign(cloneData, updates);
     } else if (node.type === 'group') {
-      const children = d.children as Array<{ sectionType: string; label: string; sectionHeader: string; sectionLineNumber?: number; configFile?: string }> | undefined;
-      if (children) {
-        const allHeaders = buildAllHeaders();
-        const newChildren = children.map((child) => {
-          const childFile = child.configFile || (d.configFile as string);
-          const originalSection = configStore.getSection(childFile, child.sectionHeader, child.sectionLineNumber);
-          if (originalSection) {
-            const { newSectionType, newName, newHeader } = incrementSectionName(originalSection, allHeaders);
-            configStore.addSection(childFile, {
-              ...originalSection,
-              section_type: newSectionType,
-              section_name: newName,
-              full_header: newHeader,
-              line_number: 0,
-              params: originalSection.params.map((p) => ({ ...p })),
-            });
-            return {
-              ...child,
-              sectionType: newSectionType,
-              sectionHeader: newHeader,
-              sectionLineNumber: 0,
-              label: newName ? `${child.sectionType}: ${newName}` : newHeader,
-            };
-          }
-          return child;
-        });
-        (cloneData as Record<string, unknown>).children = newChildren;
-      }
+      const updates = cloneGroupChildrenData(d, cloneDeps);
+      if (updates) Object.assign(cloneData, updates);
     }
 
-    const clone: AppNode = {
-      ...node,
-      id: newId,
-      position: { x: node.position.x + 40, y: node.position.y + 40 },
-      data: cloneData,
-      selected: false,
-    } as AppNode;
+    const clone: AppNode = buildClonedNode(node, newId, cloneData);
     set((s) => ({ nodes: sortNodesParentsFirst([...s.nodes, clone]) }));
   },
 
@@ -1833,511 +1524,12 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     const cf = configStore.configFiles[filename];
     if (!cf) return;
 
-    const state = get();
-    let updatedNodes = [...state.nodes] as AppNode[];
-    let changed = false;
-
-    // Build a set of all section headers in this config file
-    const configSectionHeaders = new Set(cf.sections.map((s) => sectionIdentityForSection(s)));
-
-    // Find all nodes that belong to this config file
-    const fileNodes = updatedNodes.filter((n) => {
-      const d = n.data as Record<string, unknown>;
-      return d.configFile === filename && (n.type === 'subComponent' || n.type === 'feature');
-    });
-    const fileGroups = updatedNodes.filter((n) => {
-      const d = n.data as Record<string, unknown>;
-      return d.configFile === filename && n.type === 'group';
-    });
-
-    // Track which section headers have graph nodes
-    const graphSectionHeaders = new Set<string>();
-    for (const n of fileNodes) {
-      const d = n.data as Record<string, unknown>;
-      graphSectionHeaders.add(sectionIdentity(d.sectionHeader as string, d.sectionLineNumber as number | undefined));
-    }
-    for (const n of fileGroups) {
-      const d = n.data as Record<string, unknown>;
-      const children = d.children as Array<{ sectionHeader: string; sectionLineNumber?: number }> | undefined;
-      if (children) {
-        for (const c of children) {
-          graphSectionHeaders.add(sectionIdentity(c.sectionHeader, c.sectionLineNumber));
-        }
-      }
-    }
-
-    // 1. Remove nodes for sections that no longer exist in config
-    const removedIds = new Set<string>();
-    for (const n of fileNodes) {
-      const d = n.data as Record<string, unknown>;
-      const sectionHeader = d.sectionHeader as string;
-      const sectionLineNumber = d.sectionLineNumber as number | undefined;
-      if (!configSectionHeaders.has(sectionIdentity(sectionHeader, sectionLineNumber))) {
-        removedIds.add(n.id);
-        changed = true;
-      }
-    }
-    // Update groups: remove children whose sections no longer exist
-    for (const n of fileGroups) {
-      const d = n.data as Record<string, unknown>;
-      const children = d.children as Array<{ sectionHeader: string; sectionLineNumber?: number; configFile?: string }> | undefined;
-      if (children) {
-        const filtered = children.filter((c) => {
-          const childFile = c.configFile || filename;
-          if (childFile !== filename) return true;
-          return configSectionHeaders.has(sectionIdentity(c.sectionHeader, c.sectionLineNumber));
-        });
-        if (filtered.length !== children.length) {
-          changed = true;
-          if (filtered.length === 0) {
-            removedIds.add(n.id);
-          } else {
-            updatedNodes = updatedNodes.map((un) =>
-              un.id === n.id ? { ...un, data: { ...un.data, children: filtered } } as AppNode : un,
-            );
-          }
-        }
-      }
-    }
-
-    if (removedIds.size > 0) {
-      updatedNodes = updatedNodes.filter((n) => !removedIds.has(n.id));
-    }
-
-    // 2. Update suppressed state: check if all non-comment params are commented out
-    for (let i = 0; i < updatedNodes.length; i++) {
-      const n = updatedNodes[i];
-      const d = n.data as Record<string, unknown>;
-      if (d.configFile !== filename) continue;
-
-      if (n.type === 'subComponent' || n.type === 'feature') {
-        const sectionHeader = d.sectionHeader as string;
-        const section = cf.sections.find((s) => matchesSectionRef(s, { sectionHeader, sectionLineNumber: d.sectionLineNumber as number | undefined }));
-        if (section) {
-          const realParams = section.params.filter((p) => p.key !== '_comment_');
-          const allCommented = realParams.length > 0 && realParams.every((p) => p.is_commented_out);
-          const wasSuppressed = !!d.isSuppressed;
-          if (allCommented !== wasSuppressed) {
-            updatedNodes[i] = { ...n, data: { ...n.data, isSuppressed: allCommented } } as AppNode;
-            changed = true;
-          }
-        }
-      } else if (n.type === 'group') {
-        const children = d.children as Array<{ sectionHeader: string; sectionLineNumber?: number; configFile?: string; isSuppressed?: boolean }> | undefined;
-        if (children) {
-          const updatedChildren = children.map((c) => {
-            const childFile = c.configFile || filename;
-            if (childFile !== filename) return c;
-            const section = cf.sections.find((s) => matchesSectionRef(s, c));
-            if (section) {
-              const realParams = section.params.filter((p) => p.key !== '_comment_');
-              const allCommented = realParams.length > 0 && realParams.every((p) => p.is_commented_out);
-              if (allCommented !== !!c.isSuppressed) {
-                changed = true;
-                return { ...c, isSuppressed: allCommented };
-              }
-            }
-            return c;
-          });
-          if (changed) {
-            updatedNodes[i] = { ...n, data: { ...n.data, children: updatedChildren } } as AppNode;
-          }
-        }
-      }
-    }
-
-    // 3. Add nodes for new sections that don't have graph nodes
-    // Find the parent hardware node for this file. printer.cfg can host BOTH
-    // the SBC node and the primary mainboard node, and graphBuilder inserts
-    // the SBC FIRST — a bare find() parented every sync-added section to the
-    // SBC card. Mirror the include-edge resolution in step 4: among the
-    // file's hardware nodes prefer isPrimary.
-    const parentCandidates = updatedNodes.filter(
-      (n) => n.type === 'hardware' && (n.data as Record<string, unknown>).configFile === filename,
-    );
-    let parentNode = parentCandidates.find(
-      (n) => Boolean((n.data as Record<string, unknown>).isPrimary),
-    ) ?? parentCandidates[0];
-    // Fallback: match by basename in case the path format differs
-    if (!parentNode) {
-      const bn = filename.replace(/^.*[\\/]/, '');
-      const byBasename = updatedNodes.filter(
-        (n) => n.type === 'hardware' && ((n.data as Record<string, unknown>).configFile as string || '').replace(/^.*[\\/]/, '') === bn,
-      );
-      parentNode = byBasename.find(
-        (n) => Boolean((n.data as Record<string, unknown>).isPrimary),
-      ) ?? byBasename[0];
-    }
-    const parentId = parentNode?.id;
-
-    if (parentId) {
-      // Rebuild set of current graph headers after removals
-      const currentGraphHeaders = new Set<string>();
-      for (const n of updatedNodes) {
-        const nd = n.data as Record<string, unknown>;
-        if (n.type === 'subComponent' || n.type === 'feature') {
-          currentGraphHeaders.add(sectionIdentity(nd.sectionHeader as string, nd.sectionLineNumber as number | undefined));
-        } else if (n.type === 'group') {
-          const ch = nd.children as Array<{ sectionHeader: string; sectionLineNumber?: number }> | undefined;
-          if (ch) for (const c of ch) currentGraphHeaders.add(sectionIdentity(c.sectionHeader, c.sectionLineNumber));
-        }
-      }
-
-      const SUB_TYPES = new Set([
-        'stepper_a', 'stepper_b', 'stepper_c', 'manual_stepper', 'extruder_stepper',
-        'dual_carriage',
-        'tmc2209', 'tmc2208', 'tmc2130', 'tmc2240', 'tmc5160', 'tmc2660',
-        'heater_bed', 'heater_generic',
-        'fan', 'heater_fan', 'controller_fan', 'temperature_fan', 'fan_generic',
-        'temperature_sensor',
-        'probe', 'bltouch', 'smart_effector', 'probe_eddy_current',
-        'neopixel', 'dotstar', 'led', 'pca9533', 'pca9632',
-        'display', 'servo', 'output_pin', 'gcode_button', 'pwm_tool',
-        'filament_switch_sensor', 'filament_motion_sensor',
-        'adxl345', 'lis2dw', 'lis3dh', 'bmi160', 'mpu9250', 'icm20948',
-        'printer', 'mcu',
-      ]);
-      const FEAT_TYPES = new Set([
-        'bed_mesh', 'z_tilt', 'quad_gantry_level', 'screws_tilt_adjust',
-        'bed_screws', 'bed_tilt', 'skew_correction', 'axis_twist_compensation',
-        'safe_z_home', 'homing_override', 'endstop_phase',
-        'input_shaper', 'resonance_tester',
-        'virtual_sdcard', 'pause_resume', 'firmware_retraction', 'force_move',
-        'idle_timeout', 'gcode_macro', 'delayed_gcode', 'gcode_arcs',
-        'respond', 'exclude_object', 'save_variables', 'display_status',
-      ]);
-
-      for (const sec of cf.sections) {
-        if (sec.section_type === 'include') continue;
-        if (currentGraphHeaders.has(sectionIdentityForSection(sec))) continue;
-
-        const isFeature = FEAT_TYPES.has(sec.section_type);
-        const isSub = SUB_TYPES.has(sec.section_type) || isDynamicSubComponentType(sec.section_type);
-        if (!isFeature && !isSub) continue;
-
-        const label = sec.section_name
-          ? `${sec.section_type}: ${sec.section_name}`
-          : sec.section_type;
-
-        const componentGroup = getComponentGroup(sec.section_type, isFeature);
-
-        const suppressed = sec.params.filter((p) => p.key !== '_comment_').every((p) => p.is_commented_out) &&
-          sec.params.filter((p) => p.key !== '_comment_').length > 0;
-
-        const newNode: AppNode = {
-          id: nextNodeId(),
-          type: isFeature ? 'feature' : 'subComponent',
-          position: { x: isFeature ? 12 : 208, y: 0 },
-          parentId,
-          zIndex: CHILD_NODE_Z_INDEX,
-          data: {
-            sectionType: sec.section_type,
-            sectionHeader: sec.full_header,
-            sectionLineNumber: sec.line_number,
-            label,
-            componentGroup,
-            section: sec,
-            configFile: filename,
-            hasErrors: false,
-            isSuppressed: suppressed,
-            ...(isFeature
-              ? { parentId }
-              : { parentHardwareId: parentId }),
-          },
-        } as unknown as AppNode;
-
-        updatedNodes.push(newNode);
-        changed = true;
-      }
-    }
-
-    if (changed) {
-      set({ nodes: sortNodesParentsFirst(updatedNodes) });
-      // Reflow parent's children to fix positions
-      if (parentId) {
-        // Expand the parent hardware node if it's collapsed so new children are visible
-        const parentNow = get().nodes.find((n) => n.id === parentId);
-        if (parentNow && (parentNow.data as Record<string, unknown>).collapsed) {
-          get().toggleHardwareCollapse(parentId);
-        }
-        get().reflowParentChildren(parentId);
-      }
-    }
-
-    // 4. Sync include directives → configuration edges
-    // Find the hardware node for this config file. printer.cfg can host BOTH the
-    // primary mainboard [mcu] and the SBC host_mcu — when multiple hardware
-    // nodes share the file, the include edge must attach to the PRIMARY node
-    // (isPrimary), not whichever node happens to appear first (graphBuilder
-    // inserts the SBC first, which caused phantom edges to the SBC).
-    const matchingHwNodes = get().nodes.filter((n) => {
-      if (n.type !== 'hardware') return false;
-      const nodeFile = (n.data as Record<string, unknown>).configFile as string || '';
-      const nodeBasename = nodeFile.replace(/^.*[\\/]/, '');
-      const filenameBasename = filename.replace(/^.*[\\/]/, '');
-      return nodeFile === filename || nodeBasename === filenameBasename;
-    });
-    const thisHwNode = matchingHwNodes.find(
-      (n) => Boolean((n.data as Record<string, unknown>).isPrimary),
-    )
-    // SBC-never-wins law: graphBuilder flags isPrimary only for an UNNAMED
-    // [mcu], so a named primary in printer.cfg has no flag — fall to the
-    // first NON-SBC candidate, never to array position 0 (the SBC).
-    ?? matchingHwNodes.find((n) => (n.data as Record<string, unknown>).hardwareType !== 'sbc')
-    ?? matchingHwNodes[0];
-
-    if (thisHwNode) {
-      const includes = cf.includes || [];
-
-      // Helper: is this edge a config edge connecting the same two hardware nodes
-      // (either direction)? Mirrors onConnect's pair normalization — direction
-      // never matters, the include always lives in the primary file.
-      const isPairEdge = (e: AppEdge, aId: string, bId: string) =>
-        (e.data as Record<string, unknown>)?.edgeType === 'configuration' &&
-        ((e.source === aId && e.target === bId) || (e.source === bId && e.target === aId));
-
-      // Remove configuration edges no longer backed by an include directive
-      const existingIncomingEdges = get().edges.filter(
-        (e) =>
-          (e.data as Record<string, unknown>)?.edgeType === 'configuration' &&
-          e.target === thisHwNode.id,
-      );
-      for (const edge of existingIncomingEdges) {
-        const srcNode = get().nodes.find((n) => n.id === edge.source);
-        if (!srcNode) continue;
-        const srcFile = (srcNode.data as Record<string, unknown>).configFile as string || '';
-        const srcBasename = srcFile.replace(/^.*[\\/]/, '');
-        const stillIncluded = includes.some((inc) => {
-          const incBasename = inc.replace(/^.*[\\/]/, '');
-          return incBasename === srcBasename || inc === srcFile;
-        });
-        if (!stillIncluded) {
-          set((s) => ({ edges: s.edges.filter((e2) => e2.id !== edge.id) }));
-        }
-      }
-
-      // Add configuration edges for newly-added include directives.
-      // The include belongs to THIS hardware node's file, but the edge that
-      // represents it must connect the two hardware nodes of the involved
-      // files — resolved by filename, never by assuming thisHwNode is the
-      // primary. When the include lives in printer.cfg (owned by the SBC
-      // node), the edge must still land on the PRIMARY node so a redraw
-      // doesn't spawn a duplicate phantom edge to the SBC.
-      for (const inc of includes) {
-        const incBasename = inc.replace(/^.*[\\/]/, '');
-        const includedHwNode = get().nodes.find((n) => {
-          if (n.type !== 'hardware') return false;
-          const nodeFile = (n.data as Record<string, unknown>).configFile as string || '';
-          const nodeBasename = nodeFile.replace(/^.*[\\/]/, '');
-          return nodeBasename === incBasename || nodeFile === inc;
-        });
-        if (!includedHwNode || includedHwNode.id === thisHwNode.id) continue;
-        // Resolve the include target: the primary (printer.cfg) node if one of
-        // the pair is primary, otherwise thisHwNode (the file declaring it).
-        const includedData = includedHwNode.data as Record<string, unknown>;
-        const thisData = thisHwNode.data as Record<string, unknown>;
-        const includedFile = includedData.configFile as string || '';
-        const thisFile = thisData.configFile as string || '';
-        const includedIsPrimary = Boolean(includedData.isPrimary) || includedFile === 'printer.cfg';
-        const thisIsPrimary = Boolean(thisData.isPrimary) || thisFile === 'printer.cfg';
-        const edgeSource = thisIsPrimary && !includedIsPrimary ? includedHwNode.id : thisHwNode.id;
-        const edgeTarget = thisIsPrimary && !includedIsPrimary ? thisHwNode.id : includedHwNode.id;
-        const edgeExists = get().edges.some((e) => isPairEdge(e, edgeSource, edgeTarget));
-        if (!edgeExists) {
-          const hwType = (includedHwNode.data as Record<string, unknown>).hardwareType as HardwareType;
-          get().addConfigurationEdge(edgeSource, edgeTarget, hwType);
-        }
-      }
-
-      // 5. Update isNotIncluded on all communication edges based on current graph state
-      const sbcNode = get().nodes.find(
-        (n) => n.type === 'hardware' && (n.data as Record<string, unknown>).hardwareType === 'sbc',
-      );
-      // SBC-shadowing fix: printer.cfg hosts BOTH the primary mainboard
-      // [mcu] and the SBC host_mcu, and graphBuilder inserts the SBC
-      // FIRST — the old find(configFile === 'printer.cfg') identity
-      // lookup lost that tie to the SBC, so the include-edge check below
-      // (edges step 4 correctly attaches to the PRIMARY node) could
-      // never match, and genuinely included off-file boards were
-      // mis-flagged isNotIncluded=true for the whole editing session.
-      // Same filter-then-prefer-isPrimary idiom as step 4 above.
-      const printerCfgHwNodes = get().nodes.filter((n) => {
-        if (n.type !== 'hardware') return false;
-        const nodeFile = (n.data as Record<string, unknown>).configFile as string || '';
-        return nodeFile.replace(/^.*[\\/]/, '') === 'printer.cfg';
-      });
-      const printerHwNode =
-        printerCfgHwNodes.find((n) => Boolean((n.data as Record<string, unknown>).isPrimary))
-        ?? printerCfgHwNodes.find((n) => (n.data as Record<string, unknown>).hardwareType !== 'sbc')
-        ?? printerCfgHwNodes[0];
-      if (sbcNode) {
-        const allCommEdges = get().edges.filter(
-          (e) => (e.data as Record<string, unknown>)?.edgeType === 'communication',
-        );
-        for (const commEdge of allCommEdges) {
-          const nonSbcId = commEdge.source === sbcNode.id ? commEdge.target : commEdge.source;
-          const hwNode = get().nodes.find((n) => n.id === nonSbcId);
-          if (!hwNode) continue;
-          // Basename-normalized (graphSync.ts: webkitdirectory imports carry
-          // path prefixes in configFile) — the raw compare here was the same
-          // shadowing pattern step 5 just had, one line deeper.
-          const hwConfigFile = ((hwNode.data as Record<string, unknown>).configFile as string || '').replace(/^.*[\\/]/, '');
-          let isNotIncluded = true;
-          if (hwConfigFile === 'printer.cfg' || hwNode.id === sbcNode.id) {
-            isNotIncluded = false;
-          } else if (printerHwNode) {
-            isNotIncluded = !get().edges.some(
-              (e) =>
-                (e.data as Record<string, unknown>)?.edgeType === 'configuration' &&
-                e.source === hwNode.id &&
-                e.target === printerHwNode.id,
-            );
-          }
-          const prevData = commEdge.data as Record<string, unknown>;
-          if (!!prevData.isNotIncluded !== isNotIncluded) {
-            get().updateEdgeData(commEdge.id, { isNotIncluded });
-          }
-        }
-
-        // Update commType for this file's communication edge if MCU params changed
-        if ((thisHwNode.data as Record<string, unknown>).hardwareType !== 'sbc') {
-          const commEdge = get().edges.find(
-            (e) =>
-              (e.data as Record<string, unknown>)?.edgeType === 'communication' &&
-              ((e.source === sbcNode.id && e.target === thisHwNode.id) ||
-                (e.source === thisHwNode.id && e.target === sbcNode.id)),
-          );
-          if (commEdge) {
-            const newCommType = detectNodeCommType(thisHwNode.data as Record<string, unknown>);
-            const prevCommType = (commEdge.data as Record<string, unknown>).commType as string;
-            if (prevCommType !== newCommType) {
-              get().updateEdgeData(commEdge.id, { commType: newCommType });
-            }
-          }
-        }
-      }
-    }
+    syncGraphWithConfigFile(filename, cf, { get, set, detectNodeCommType });
   },
 
   autoArrange: () => {
     get().pushHistory();
-    set((s) => {
-      const newNodes = [...s.nodes] as AppNode[];
-      const newEdges = [...s.edges];
-
-      // Find all top-level hardware nodes
-      const hwNodes = newNodes.filter((n) => n.type === 'hardware' && !n.parentId);
-      if (hwNodes.length === 0) return { nodes: newNodes, edges: newEdges };
-
-      // Identify the central node: SBC if present, otherwise primary MCU
-      const sbcNodes = hwNodes.filter((n) => (n.data as Record<string, unknown>).hardwareType === 'sbc');
-      const nonSbcNodes = hwNodes.filter((n) => (n.data as Record<string, unknown>).hardwareType !== 'sbc');
-      const primaryNode = hwNodes.find((n) => (n.data as Record<string, unknown>).isPrimary);
-
-      // Central node is SBC, or primary MCU, or first node
-      const centerNode = sbcNodes[0] || primaryNode || hwNodes[0];
-      const satellites = hwNodes.filter((n) => n.id !== centerNode.id);
-
-      // Get node dimensions helper
-      const nodeW = (n: AppNode) => (n.style?.width as number) || COLLAPSED_WIDTH;
-      const nodeH = (n: AppNode) => (n.style?.height as number) || COLLAPSED_HEIGHT;
-
-      if (satellites.length === 0) {
-        // Single node — just center it
-        const idx = newNodes.findIndex((n) => n.id === centerNode.id);
-        if (idx >= 0) {
-          newNodes[idx] = { ...newNodes[idx], position: { x: 200, y: 200 } };
-        }
-        return { nodes: sortNodesParentsFirst(newNodes), edges: newEdges };
-      }
-
-      // Calculate radius based on the number and size of satellites
-      const maxNodeDim = Math.max(...satellites.map((n) => Math.max(nodeW(n), nodeH(n))));
-      const minRadius = maxNodeDim * 1.2 + Math.max(nodeW(centerNode), nodeH(centerNode)) / 2;
-      // Ensure enough space between satellites along the arc
-      const circumNeeded = satellites.length * (maxNodeDim + 60);
-      const radiusFromCircum = circumNeeded / (2 * Math.PI);
-      const radius = Math.max(minRadius, radiusFromCircum, 300);
-
-      // Place center node
-      const cx = snapToGrid(radius + maxNodeDim);
-      const cy = snapToGrid(radius + maxNodeDim);
-      const centerIdx = newNodes.findIndex((n) => n.id === centerNode.id);
-      if (centerIdx >= 0) {
-        newNodes[centerIdx] = {
-          ...newNodes[centerIdx],
-          position: { x: cx - nodeW(centerNode) / 2, y: cy - nodeH(centerNode) / 2 },
-        };
-      }
-
-      // Distribute satellites radially — start from top (-π/2) going clockwise
-      const startAngle = -Math.PI / 2;
-      const angleStep = (2 * Math.PI) / satellites.length;
-
-      for (let i = 0; i < satellites.length; i++) {
-        const sat = satellites[i];
-        const angle = startAngle + i * angleStep;
-        const cos = normalizeAxisComponent(Math.cos(angle));
-        const sin = normalizeAxisComponent(Math.sin(angle));
-        const sx = cx + radius * cos - nodeW(sat) / 2;
-        const sy = cy + radius * sin - nodeH(sat) / 2;
-
-        const idx = newNodes.findIndex((n) => n.id === sat.id);
-        if (idx >= 0) {
-          newNodes[idx] = { ...newNodes[idx], position: { x: sx, y: sy } };
-        }
-      }
-
-      // Assign handles on edges based on relative positions of connected nodes
-      const nodeById = new Map(newNodes.map((n) => [n.id, n]));
-
-      const pickHandles = (srcNode: AppNode, tgtNode: AppNode) => {
-        const srcCx = srcNode.position.x + nodeW(srcNode) / 2;
-        const srcCy = srcNode.position.y + nodeH(srcNode) / 2;
-        const tgtCx = tgtNode.position.x + nodeW(tgtNode) / 2;
-        const tgtCy = tgtNode.position.y + nodeH(tgtNode) / 2;
-        const dx = tgtCx - srcCx;
-        const dy = tgtCy - srcCy;
-
-        let srcHandle: string;
-        let tgtHandle: string;
-
-        if (Math.abs(dx) > Math.abs(dy)) {
-          // Predominantly horizontal
-          if (dx > 0) {
-            srcHandle = 'right';
-            tgtHandle = 'left';
-          } else {
-            srcHandle = 'left';
-            tgtHandle = 'right';
-          }
-        } else {
-          // Predominantly vertical
-          if (dy > 0) {
-            srcHandle = 'bottom';
-            tgtHandle = 'top';
-          } else {
-            srcHandle = 'top';
-            tgtHandle = 'bottom';
-          }
-        }
-        return { srcHandle, tgtHandle };
-      };
-
-      for (let i = 0; i < newEdges.length; i++) {
-        const edge = newEdges[i];
-        const srcNode = nodeById.get(edge.source);
-        const tgtNode = nodeById.get(edge.target);
-        if (!srcNode || !tgtNode) continue;
-        // Only update handles for hardware-to-hardware edges
-        if (srcNode.type !== 'hardware' || tgtNode.type !== 'hardware') continue;
-
-        const { srcHandle, tgtHandle } = pickHandles(srcNode, tgtNode);
-        newEdges[i] = { ...edge, sourceHandle: srcHandle, targetHandle: tgtHandle };
-      }
-
-      return { nodes: sortNodesParentsFirst(newNodes), edges: newEdges };
-    });
+    set((s) => arrangeGraphLayout(s.nodes, s.edges));
     // Increment to signal that a fitView should be triggered
     set((s) => ({ fitViewTrigger: s.fitViewTrigger + 1 }));
   },

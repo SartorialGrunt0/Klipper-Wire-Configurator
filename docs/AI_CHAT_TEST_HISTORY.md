@@ -310,7 +310,7 @@ causation, per-fire. The direction is right (bulk families 2/5→4/5,
 zero ping-pong, cost neutral) — this is the evidence to flip the product
 default per plan 2.4's gate, but only after the next bank round or a
 repeat confirms it. Judge model = worker model here (gemma grading
-gemma); `KWC_JUDGE_MODEL` targeting a stronger auditor is untested.
+gemma); targeting a stronger auditor model is untested.
 
 ## Judge payload A/B: labels vs dump (2026-10-19, gemma-4-12b)
 
@@ -348,7 +348,7 @@ is content, and content is exactly what the dump made gradeable.
 Single runs; the net-1 stays noise-adjacent — but the verdict-mix shift
 (done↑ continue↓ flagged 17→8, no ping-pong) is mechanism evidence in
 the same direction as the guard A/B. Dump mode is the sharper, calmer
-auditor. Next lever unchanged: `KWC_JUDGE_MODEL` on a stronger auditor.
+auditor. Next lever unchanged: a stronger auditor model.
 
 ## Judge outbound contract: assertive actions list (2026-10-19)
 

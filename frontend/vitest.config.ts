@@ -23,6 +23,9 @@ export default defineConfig({
         'src/services/graphSync.ts',
         'src/services/reviewEngine.ts',
       ],
+      // Test-only shared factories: never counted toward product coverage
+      // (and they live outside the include globs above).
+      exclude: ['src/test-utils/**'],
       thresholds: {
         statements: 88,
         branches: 80,

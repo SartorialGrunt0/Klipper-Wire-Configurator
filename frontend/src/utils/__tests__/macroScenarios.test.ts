@@ -7,6 +7,7 @@ import {
 } from '@/utils/gcodeSimulator';
 import type { ConfigFile, ConfigParam, ConfigSection } from '@/types/config';
 import type { MachineProfile, MacroSourceItem, SimulationStep } from '@/types/macroDesigner';
+import { configFile as makeConfigFile, configParam as makeParam, configSection, machineProfile, macroSource } from '@/test-utils/factories';
 
 /**
  * Scenario-level integration tests for the Macro Designer simulator.
@@ -18,50 +19,20 @@ import type { MachineProfile, MacroSourceItem, SimulationStep } from '@/types/ma
  */
 
 function makeProfile(overrides: Partial<MachineProfile> = {}): MachineProfile {
-  return {
-    shape: 'rect',
-    kinematics: 'corexy',
-    minX: 0, maxX: 300, minY: 0, maxY: 300, minZ: 0, maxZ: 250,
-    moveMinX: -5, moveMaxX: 305, moveMinY: -5, moveMaxY: 305,
-    centerX: 150, centerY: 150, radius: null,
-    homeX: 0, homeY: 0, homeZ: 0,
-    hasProbe: true, probeOffsetX: 0, probeOffsetY: 0,
-    probeSamples: 3, probeSpeed: 5, probeLiftSpeed: 10, probeSampleRetractDist: 2,
-    horizontalMoveZ: 5, nozzleMaxTemp: 260, bedMaxTemp: 120,
-    maxExtrudeCrossSection: 1.0, maxVelocity: 500, maxAccel: 3000,
-    noGoZones: [], dockPosition: null, homingOverride: null, featurePoints: {},
-    ...overrides,
-  };
+  return machineProfile({ maxExtrudeCrossSection: 1.0, ...overrides });
 }
 
 function makeMacro(gcode: string, title: string, key: string): MacroSourceItem {
-  return {
-    key, source: 'draft', title, renameExisting: '', description: '', variables: '', gcode,
-  };
-}
-
-function makeParam(key: string, value: string): ConfigParam {
-  return {
-    key, value, is_commented_out: false, comment: '', separator: ':',
-  };
+  return macroSource(gcode, { key, title });
 }
 
 function makeSection(overrides: Partial<ConfigSection> = {}): ConfigSection {
-  return {
+  return configSection({
     section_type: 'printer',
     section_name: 'printer',
     full_header: 'printer',
-    line_number: 1,
-    params: [],
-    header_comments: [],
-    trailing_comments: [],
-    is_commented_out: false,
     ...overrides,
-  };
-}
-
-function makeConfigFile(sections: ConfigSection[]): ConfigFile {
-  return { filename: 'printer.cfg', sections, includes: [], header_comments: [], raw_text: '' };
+  });
 }
 
 function runSimulation(

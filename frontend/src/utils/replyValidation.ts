@@ -17,6 +17,7 @@ import {
   validatePrinterMemoryContent,
   type PrinterMemoryValidationIssue,
 } from './printerMemory';
+import { errorMessage } from './errorMessage';
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -259,8 +260,8 @@ export function createPrinterMemoryReplyValidator(): ReplyValidator {
 
     handleRequestError: (error) => {
       const issueMessages = lastIssues.map((issue) => `- ${issue.message}`).join('\n');
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      return `Failed to retry after invalid printer memory block (${errorMessage}):\n${issueMessages}`;
+      const message = errorMessage(error, 'Unknown error');
+      return `Failed to retry after invalid printer memory block (${message}):\n${issueMessages}`;
     },
   };
 }

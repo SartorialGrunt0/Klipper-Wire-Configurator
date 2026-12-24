@@ -1,5 +1,5 @@
 import type { AppEdge, AppNode } from '../types/graph';
-import { sectionIdentity } from '../stores/graphStore';
+import { sectionIdentity } from './graphSectionIdentity';
 import * as api from '../services/api';
 
 /**
@@ -112,7 +112,7 @@ export function computeLogicalKey(node: { type: string; data: Record<string, unk
  * Map logical key → current node id (first node wins). Used to remap saved
  * edge endpoints (save-moment ids) onto rebuilt node ids.
  */
-export function nodeKeyToId(nodes: readonly AppNode[]): Map<string, string> {
+function nodeKeyToId(nodes: readonly AppNode[]): Map<string, string> {
   const map = new Map<string, string>();
   for (const n of nodes) {
     const key = computeLogicalKey(n);
@@ -131,7 +131,7 @@ export function nodeKeyToId(nodes: readonly AppNode[]): Map<string, string> {
  * Legacy saves (no logicalKey anywhere): id identity is only safe when
  * the saved id set is a bijection of the current id set (no shift);
  * otherwise old ids can't be trusted and are left unmapped. */
-export function buildIdRemap(
+function buildIdRemap(
   savedNodes: readonly SavedLayoutNode[],
   currentNodes: readonly AppNode[],
 ): Map<string, string> {

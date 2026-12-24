@@ -7,7 +7,7 @@ import { extractHeadings, findSectionHeading, slugifyHeading } from '../../utils
 import { loadReferenceDoc } from '../../utils/referenceDocCache';
 import { anchorJumpBehavior } from '../../utils/referenceJump';
 import { buildReferenceIndex, searchReference, hitHeadings } from '../../utils/referenceSearch';
-import Modal from '../Modal';
+import Modal, { DialogCloseButton } from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 const LOCAL_REFERENCE_URL = '/reference/docs/Config_Reference.md';
@@ -254,7 +254,6 @@ export default function ConfigReferenceDialog({ onClose, motion, initialSection 
       motion={motion}
       onClose={onClose}
       label="Configuration Reference"
-      backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
       panelClassName="flex h-[85vh] w-[92vw] max-w-[1400px] flex-col overflow-hidden rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] shadow-2xl"
     >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--color-bg-tertiary)] px-4 py-3">
@@ -301,11 +300,7 @@ export default function ConfigReferenceDialog({ onClose, motion, initialSection 
                 </button>
               )}
             </div>
-            <button aria-label="Close" onClick={onClose} className="shrink-0 p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-            </button>
+            <DialogCloseButton onClick={onClose} className="shrink-0 p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]" />
           </div>
         </div>
 

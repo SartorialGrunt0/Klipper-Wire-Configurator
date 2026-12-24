@@ -6,6 +6,7 @@ import {
   executeStandaloneCommand,
 } from '@/utils/gcodeSimulator';
 import type { MachineProfile, MacroSourceItem } from '@/types/macroDesigner';
+import { machineProfile, macroSource } from '@/test-utils/factories';
 
 /**
  * Verifies the seeded-machine-state flow: user seeds commands (G28, M104)
@@ -13,23 +14,11 @@ import type { MachineProfile, MacroSourceItem } from '@/types/macroDesigner';
  * state — without needing its own homing/heating lines.
  */
 function makeProfile(): MachineProfile {
-  return {
-    shape: 'rect',
-    kinematics: 'corexy',
-    minX: 0, maxX: 300, minY: 0, maxY: 300, minZ: 0, maxZ: 250,
-    moveMinX: -5, moveMaxX: 305, moveMinY: -5, moveMaxY: 305,
-    centerX: 150, centerY: 150, radius: null,
-    homeX: 0, homeY: 0, homeZ: 0,
-    hasProbe: true, probeOffsetX: 0, probeOffsetY: 0,
-    probeSamples: 3, probeSpeed: 5, probeLiftSpeed: 10, probeSampleRetractDist: 2,
-    horizontalMoveZ: 5, nozzleMaxTemp: 260, bedMaxTemp: 120,
-    maxExtrudeCrossSection: 1.0, maxVelocity: 500, maxAccel: 3000,
-    noGoZones: [], dockPosition: null, homingOverride: null, featurePoints: {},
-  };
+  return machineProfile({ maxExtrudeCrossSection: 1.0 });
 }
 
 function makeMacro(gcode: string, title: string, key: string): MacroSourceItem {
-  return { key, source: 'draft', title, renameExisting: '', description: '', variables: '', gcode };
+  return macroSource(gcode, { key, title });
 }
 
 describe('seeded machine state flow', () => {

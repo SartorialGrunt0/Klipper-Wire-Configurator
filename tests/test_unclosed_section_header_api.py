@@ -19,20 +19,10 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from main import app  # noqa: E402
 from parser.config_parser import parse_config  # noqa: E402
+from conftest import make_config_dict as _config_dict, make_project_body as _project_body  # noqa: E402
 
 CODE = "unclosed_section_header"
 client = TestClient(app)
-
-
-def _config_dict(text: str, filename: str = "printer.cfg") -> dict:
-    """Exactly what the frontend store sends: to_dict() + raw_text."""
-    d = parse_config(text, filename).to_dict()
-    d["raw_text"] = text
-    return d
-
-
-def _project_body(files: dict[str, str]) -> dict:
-    return {"config_files": [_config_dict(t, fn) for fn, t in files.items()]}
 
 
 def test_validate_project_flags_unclosed_header():

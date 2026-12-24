@@ -1,7 +1,7 @@
 """Tests for the main config editor API routes (api/routes.py).
 
 Covers import/parse, validate, export, generate, examples, reference docs,
-schema lookup, project persistence, and warning
+schema lookup, project validation/export, and warning
 acknowledgements — the core workflow endpoints the frontend uses.
 """
 import re
@@ -12,9 +12,10 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
-import api.routes as routes  # noqa: E402
 import api.ai_routes as ai_routes  # noqa: E402
 from main import app  # noqa: E402
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_tool_parsing as ai_tool_parsing  # noqa: E402 (LF-B1 seam repoint)
 
 
 client = TestClient(app)
@@ -251,6 +252,35 @@ def test_export_config_returns_cfg_text():
     assert '[mcu]' in response.text
 
 
+def test_export_rejects_escaping_filenames(tmp_path):
+    # ConfigUpdate.filename containment lives at the model edge: every
+    # consumer inherits the 422 before the route body runs. Pinned here via
+    # the live /api/export entrance after the server-projects surface was
+    # retired.
+    for bad in ('../escaped.cfg',
+                str(tmp_path / 'abs.cfg'),      # absolute join replaces base
+                'sub/../../escaped2.cfg',
+                'a\x00b.cfg',                   # NUL crashes the join
+                '',
+                'sub/',                         # trailing slash: pathlib drops
+                                                # the empty segment
+                'a//b.cfg'):                    # empty interior segment
+        resp = client.post('/api/export', json=_config_update(filename=bad))
+        assert resp.status_code == 422, bad
+
+
+def test_export_allows_plain_and_nested_filenames():
+    # Containment, not basename-maximalism: real Klipper installs include
+    # '[include calibrations/shell.cfg]', so inner separators are legal as
+    # long as the join cannot leave its directory.
+    for legal in ('printer.cfg', 'calib/shell.cfg', 'a..b.cfg', './nested/x.cfg'):
+        resp = client.post(
+            '/api/export',
+            json=_config_update(filename=legal, raw_text=SIMPLE_CFG),
+        )
+        assert resp.status_code == 200, legal
+
+
 def test_export_project_returns_files():
     response = client.post('/api/export-project', json={
         'project': {
@@ -422,128 +452,6 @@ def test_get_section_schema_unknown():
     assert response.status_code == 404
 
 
-# ── Projects ────────────────────────────────────────────────────────────
-
-
-def test_save_and_list_and_load_project(monkeypatch, tmp_path):
-    monkeypatch.setattr(routes, 'PROJECTS_DIR', tmp_path)
-
-    save_resp = client.post('/api/projects/save', json={
-        'name': 'My Test Project',
-        'config_files': [_config_update()],
-        'graph_layout': {
-            'nodes': [{
-                'id': 'n1',
-                'type': 'hardware',
-                'component_type': 'mainboard',
-                'section_header': 'mcu',
-                'label': 'Spider',
-            }],
-            'edges': [],
-        },
-    })
-
-    assert save_resp.status_code == 200
-    assert save_resp.json() == {'status': 'saved', 'name': 'My Test Project'}
-
-    list_resp = client.get('/api/projects')
-    assert list_resp.status_code == 200
-    assert list_resp.json()['projects'] == [{
-        'name': 'My Test Project',
-        'files': ['printer.cfg'],
-        'has_layout': True,
-    }]
-
-    load_resp = client.get('/api/projects/My%20Test%20Project')
-    assert load_resp.status_code == 200
-    body = load_resp.json()
-    assert body['name'] == 'My Test Project'
-    assert 'printer.cfg' in body['configs']
-    assert body['layout'] is not None
-    assert body['layout']['nodes'][0]['id'] == 'n1'
-
-
-def _project_save_payload(filename):
-    return {
-        'name': 'p',
-        'config_files': [_config_update(filename=filename)],
-        'graph_layout': {'nodes': [], 'edges': []},
-    }
-
-
-def test_project_save_rejects_escaping_filenames(monkeypatch, tmp_path):
-    # (project_dir / filename).write_text used to join '..' segments and
-    # absolute paths straight OUT of the projects sandbox — an
-    # arbitrary-path write reachable from any LAN peer or drive-by page
-    # (CORS *, host guard admits direct LAN-IP POSTs). Rejection lives at
-    # the model edge (ConfigUpdate.filename), so the whole body 422s
-    # before the route runs: the projects dir stays completely empty.
-    monkeypatch.setattr(routes, 'PROJECTS_DIR', tmp_path)
-    for bad in ('../escaped.cfg',
-                str(tmp_path / 'abs.cfg'),      # absolute join replaces base
-                'sub/../../escaped2.cfg',
-                'a\x00b.cfg',                   # was a 500 via write_text
-                '',
-                'sub/',                         # trailing slash: writes file
-                                                # named 'sub', or 500s via
-                                                # IsADirectoryError when a
-                                                # crafted save made it a dir
-                'a//b.cfg'):                    # empty interior segment
-        resp = client.post('/api/projects/save',
-                           json=_project_save_payload(bad))
-        assert resp.status_code == 422, bad
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_project_save_allows_plain_and_nested_filenames(monkeypatch, tmp_path):
-    # Containment, not basename-maximalism: real Klipper installs include
-    # '[include calibrations/shell.cfg]', so inner separators are legal as
-    # long as the join cannot leave project_dir.
-    monkeypatch.setattr(routes, 'PROJECTS_DIR', tmp_path)
-    payload = {
-        'name': 'p',
-        'config_files': [_config_update(filename='printer.cfg'),
-                         _config_update(filename='calib/shell.cfg'),
-                         _config_update(filename='a..b.cfg'),
-                         _config_update(filename='./nested/x.cfg')],
-        'graph_layout': {'nodes': [], 'edges': []},
-    }
-    resp = client.post('/api/projects/save', json=payload)
-    assert resp.status_code == 200
-    assert (tmp_path / 'p' / 'printer.cfg').is_file()
-    assert (tmp_path / 'p' / 'calib' / 'shell.cfg').is_file()
-    # '..' as a name SUBSTRING stays legal (pathlib only treats it as a
-    # parent ref when it's a whole segment); './' prefix is dot-stripped.
-    assert (tmp_path / 'p' / 'a..b.cfg').is_file()
-    assert (tmp_path / 'p' / 'nested' / 'x.cfg').is_file()
-    # Containment sweep: nothing may land outside project_dir ('..' on a
-    # Path is a lexical parent join, so a literal exists() check on it is
-    # vacuous — assert the sandbox root holds only the project dir).
-    assert [f.name for f in tmp_path.iterdir()] == ['p']
-
-
-def test_save_project_invalid_name(monkeypatch, tmp_path):
-    monkeypatch.setattr(routes, 'PROJECTS_DIR', tmp_path)
-
-    response = client.post('/api/projects/save', json={
-        'name': '!!!',
-        'config_files': [],
-        'graph_layout': {'nodes': [], 'edges': []},
-    })
-
-    assert response.status_code == 400
-    assert response.json()['detail'] == 'Invalid project name'
-
-
-def test_load_project_not_found(monkeypatch, tmp_path):
-    monkeypatch.setattr(routes, 'PROJECTS_DIR', tmp_path)
-
-    response = client.get('/api/projects/Missing')
-
-    assert response.status_code == 404
-    assert response.json()['detail'] == 'Project not found'
-
-
 # ── Config saving / loading ─────────────────────────────────────────────
 
 
@@ -570,7 +478,7 @@ def test_acknowledge_warning(monkeypatch, tmp_path):
 
 
 def test_tool_context_advertises_exposed_tools():
-    ctx = ai_routes._build_mcp_tool_context()
+    ctx = ai_prompts._build_mcp_tool_context()
     for tool in (
         "list_klipper_docs",
         "search_user_configs",
@@ -583,7 +491,7 @@ def test_tool_context_advertises_exposed_tools():
 def test_tool_context_shows_specialized_tools():
     # Niche helpers are always visible (native/text parity), grouped under a
     # "Specialized tools" heading rather than hidden or conditionally added.
-    ctx = ai_routes._build_mcp_tool_context()
+    ctx = ai_prompts._build_mcp_tool_context()
     assert "Specialized tools (use only for specific problems):" in ctx
     assert "- detect_board:" in ctx
     assert "- calculate_rotation_distance:" in ctx
@@ -593,9 +501,9 @@ def test_tool_context_snippets_match_registered_tools():
     # Every advertised snippet (main + specialized) must map to a real
     # registered MCP tool, so a rename/typo can't silently advertise a tool
     # that the executor doesn't know.
-    registered = {t["name"] for t in ai_routes._mcp_server._list_tools()}
-    advertised = set(ai_routes._MCP_TOOL_SNIPPETS) | set(
-        ai_routes._SPECIALIZED_TOOL_SNIPPETS
+    registered = {t["name"] for t in ai_tool_parsing._mcp_server._list_tools()}
+    advertised = set(ai_prompts._MCP_TOOL_SNIPPETS) | set(
+        ai_prompts._SPECIALIZED_TOOL_SNIPPETS
     )
     assert advertised <= registered, (
         f"advertised tools not registered: {advertised - registered}"
@@ -609,7 +517,7 @@ def test_tool_context_snippets_cover_schema_params():
     # safe. This is the lock that keeps text and native protocols in sync:
     # adding a param to a tool schema fails this test until the snippet is
     # updated (or the param is consciously skipped with a reason).
-    schema_by_name = {t["name"]: t for t in ai_routes._mcp_server._list_tools()}
+    schema_by_name = {t["name"]: t for t in ai_tool_parsing._mcp_server._list_tools()}
     # Params intentionally omitted from snippets (safe defaults / niche use).
     skipped: dict[str, set[str]] = {
         "validate_klipper_config": {"filename"},  # default 'printer.cfg'
@@ -626,8 +534,8 @@ def test_tool_context_snippets_cover_schema_params():
             "motor_steps", "microsteps", "steps_per_mm",
         },
     }
-    all_snippets = dict(ai_routes._MCP_TOOL_SNIPPETS)
-    all_snippets.update(ai_routes._SPECIALIZED_TOOL_SNIPPETS)
+    all_snippets = dict(ai_prompts._MCP_TOOL_SNIPPETS)
+    all_snippets.update(ai_prompts._SPECIALIZED_TOOL_SNIPPETS)
     missing: dict[str, list[str]] = {}
     for name, snippet in all_snippets.items():
         params = set(schema_by_name[name]["inputSchema"].get("properties", {}))
@@ -663,3 +571,15 @@ def test_local_storage_endpoints_are_gone():
 
     assert '/api/configs/save' not in paths
     assert '/api/project/load-saved' not in paths
+
+
+def test_retired_surfaces_absent_from_openapi():
+    # Drift guard for the code-quality purge (DC-10..DC-12): retired
+    # surfaces must never be resurrected by a refactor. Assert on the
+    # OpenAPI path map (app.routes is opaque for included routers — see
+    # test_local_storage_endpoints_are_gone).
+    paths = app.openapi().get('paths', {})
+    assert '/api/native/status' in paths  # anti-vacuity guard
+    assert not [p for p in paths if p.startswith('/api/projects')]
+    assert not [p for p in paths if p.startswith('/ai/chat/changes')]
+    assert not [p for p in paths if p.startswith('/api/native/firmware')]

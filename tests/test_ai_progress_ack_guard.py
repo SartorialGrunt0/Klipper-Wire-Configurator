@@ -25,6 +25,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 import api.ai_routes as ai_routes  # noqa: E402
 from main import app  # noqa: E402
 from api.printer_memory_routes import PrinterMemory  # noqa: E402
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_provider_payload as ai_provider_payload  # noqa: E402 (LF-B1 seam repoint)
+import services.ai_edit_tools as ai_edit_tools  # noqa: E402 (LF-B1 seam repoint)
 
 client = TestClient(app)
 
@@ -71,8 +74,8 @@ class ScriptedClient:
 
 @pytest.fixture()
 def blank_memory(monkeypatch):
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
-    monkeypatch.setattr(ai_routes, '_execute_tool_call', lambda call: f"result for {call['name']}")
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call', lambda call: f"result for {call['name']}")
 
 
 def _chat(payload_over, replies, monkeypatch):
@@ -152,6 +155,115 @@ def test_continue_intent_complete_answer_not_matched():
     assert not ai_routes._ends_with_continue_intent(
         'max_accel is already 4000 in your config, no change needed.'
     )
+
+
+def test_ack_guard_history_feed_strips_full_tool_markup(blank_memory, monkeypatch):
+    """D-01 review witness: the ack-guard assistant-history feed runs the
+    full _strip_tool_markup chain, not just MCP_TOOL_BLOCK_RE — orphan tool
+    residue (a trailing </tool_call>) left on a promised reply must not be
+    fed back as assistant history (pre-fix this assertion fails)."""
+    markup_reply = (
+        "I'll now apply that change to your printer.cfg.\n\n"
+        "</tool_call>"
+    )
+    body, scripted = _chat(
+        {'requestId': 'ack-clean-prior-1'},
+        [
+            {'choices': [{'message': {'content': markup_reply}}]},
+            {'choices': [{'message': {'content': 'The change has been staged.'}}]},
+        ],
+        monkeypatch,
+    )
+    assert body['usage']['ackReprompts'] == 1
+    fed = [m for m in scripted.payloads[1]['messages'] if m['role'] == 'assistant']
+    assert fed
+    assert all('tool_call' not in str(m.get('content', '')) for m in fed)
+    assert all('<invoke' not in str(m.get('content', '')) for m in fed)
+    assert any('apply that change' in str(m.get('content', '')) for m in fed)
+
+
+SIM_FAIL_OUTPUT = """# simulate_macro gcode_macro GLOW
+Source: working state (printer.cfg). Body renders per scenario; line numbers are gcode-body lines.
+
+## scenario-1
+Declared: params: {}
+Rendered (1 path(s)):
+  L1: SET_LED LED=Chamber_LEDs RED=1.8 GREEN=1.8 BLUE=1.8
+Findings:
+  - ERROR: SET_LED BLUE=1.8 is outside the range Klipper accepts — the call errors at run time (BLUE must have maximum of 1.0). (L1)
+  - ERROR: SET_LED RED=1.8 is outside the range Klipper accepts — the call errors at run time (RED must have maximum of 1.0). (L1)
+
+---
+Limits: this renders the TEMPLATE only.
+"""
+
+FAIL_ANSWER = ("Staged the fix in printer.cfg: the GLOW macro's SET_LED line now "
+               "reads RED=1.0 GREEN=1.0 BLUE=1.0 (full-brightness white on the "
+               "0.0-1.0 scale Klipper requires).")
+
+VERDICT_ANSWER = ("No — as written it fails: the simulation showed "
+                  "SET_LED LED=Chamber_LEDs RED=1.8 GREEN=1.8 BLUE=1.8 is "
+                  "outside the 0.0-1.0 range. The staged fix moves it to 1.0.")
+
+
+def test_verdict_guard_history_feed_strips_full_tool_markup(blank_memory, monkeypatch):
+    """D-01 review witness (verdict-guard site): the verdict re-prompt's
+    assistant-history feed runs the full _strip_tool_markup chain — orphan
+    </tool_call> residue on the final answer must not be fed back (pre-fix
+    MCP-only leaves it and this assertion fails)."""
+    monkeypatch.setattr(
+        ai_provider_payload, '_execute_tool_call',
+        lambda call: SIM_FAIL_OUTPUT if call['name'] == 'simulate_macro'
+        else '{"status": "applied"}',
+    )
+    macro_cfg = PRINTER_CFG + (
+        "\n[gcode_macro GLOW]\ngcode:\n"
+        "  SET_LED LED=Chamber_LEDs RED=1.8 GREEN=1.8 BLUE=1.8\n"
+    )
+    sim_call = {'choices': [{'message': {
+        'content': None,
+        'tool_calls': [{
+            'type': 'function', 'id': 's1',
+            'function': {'name': 'simulate_macro',
+                         'arguments': json.dumps({'macro': 'GLOW'})},
+        }],
+    }}]}
+    load_skill_call = {'choices': [{'message': {
+        'content': None,
+        'tool_calls': [{
+            'type': 'function', 'id': 'l1',
+            'function': {'name': 'load_skill',
+                         'arguments': json.dumps({'name': 'macro-authoring'})},
+        }],
+    }}]}
+    edit_call = {'choices': [{'message': {
+        'content': None,
+        'tool_calls': [{
+            'type': 'function', 'id': 'e1',
+            'function': {'name': 'config_edit', 'arguments': json.dumps({
+                'file': 'printer.cfg', 'op': 'set_param',
+                'section': 'gcode_macro GLOW', 'key': 'gcode',
+                'value': '  SET_LED LED=Chamber_LEDs RED=1.0 GREEN=1.0 BLUE=1.0',
+            })},
+        }],
+    }}]}
+    body, scripted = _chat(
+        {'requestId': 'verdict-clean-prior-1',
+         'contextFiles': {'printer.cfg': {'content': macro_cfg}}},
+        [
+            load_skill_call,
+            sim_call,
+            edit_call,
+            {'choices': [{'message': {'content': FAIL_ANSWER + "\n\n</tool_call>"}}]},
+            {'choices': [{'message': {'content': VERDICT_ANSWER}}]},
+        ],
+        monkeypatch,
+    )
+    assert len(scripted.payloads) == 5
+    fed = [m for m in scripted.payloads[4]['messages'] if m['role'] == 'assistant']
+    assert fed
+    assert all('tool_call' not in str(m.get('content', '')) for m in fed)
+    assert any('Staged the fix' in str(m.get('content', '')) for m in fed)
 
 
 # ── Ack guard: fires once, both protocols ──────────────────────────────
@@ -304,7 +416,7 @@ def test_ack_guard_edit_prose_nudge_owns_inert_draft(blank_memory, monkeypatch):
     # ack guard silent (edit-prose nudge consumed the turn instead)
     assert body['usage']['ackReprompts'] == 0
     injected = scripted.payloads[1]['messages'][-1]
-    assert injected['content'] == ai_routes.EDIT_NUDGE_TEXT_NATIVE
+    assert injected['content'] == ai_edit_tools.EDIT_NUDGE_TEXT_NATIVE
 
 
 # ── Progress registry + endpoint (6.5.1 / 6.5.3) ───────────────────────
@@ -313,7 +425,7 @@ def test_ack_guard_edit_prose_nudge_owns_inert_draft(blank_memory, monkeypatch):
 def test_progress_emitted_before_execution_and_cleared(blank_memory, monkeypatch):
     seen = {}
 
-    real_async = ai_routes._execute_tool_call_async
+    real_async = ai_provider_payload._execute_tool_call_async
 
     async def spy(call):
         # Mid-execution, the poll must already see THIS batch (emit point
@@ -322,7 +434,7 @@ def test_progress_emitted_before_execution_and_cleared(blank_memory, monkeypatch
         seen['entry'] = dict(entry) if entry else None
         return await real_async(call)
 
-    monkeypatch.setattr(ai_routes, '_execute_tool_call_async', spy)
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call_async', spy)
 
     body, _ = _chat(
         {'requestId': 'prog-1',
@@ -385,7 +497,7 @@ def test_progress_narration_text_protocol_stripped(blank_memory, monkeypatch):
         seen['narration'] = entry['narration'] if entry else None
         return f"result for {call['name']}"
 
-    monkeypatch.setattr(ai_routes, '_execute_tool_call_async', spy)
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call_async', spy)
 
     _chat(
         {'requestId': 'prog-text-1',
@@ -416,7 +528,7 @@ def test_progress_dedupe_identical_consecutive_narration(blank_memory, monkeypat
             seen['turns'] = list(entry['turns'])
         return f"result for {call['name']}"
 
-    monkeypatch.setattr(ai_routes, '_execute_tool_call_async', spy)
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call_async', spy)
     _chat(
         {'requestId': 'prog-dup-2',
          'messages': [{'role': 'user', 'content': 'What does [bed_mesh] horizontal_move_z do?'}]},

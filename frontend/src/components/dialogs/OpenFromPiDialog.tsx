@@ -8,9 +8,10 @@ import { buildProjectGraph } from '../../utils/graphBuilder';
 import { buildLayoutPayload, restoreLayoutAfterRebuild } from '../../utils/layoutPersistence';
 import { isBackupConfigFilename } from '../../utils/backupFiles';
 import { discardReview } from '../../services/changeSetReview';
-import type { ConfigFile, ValidationResult } from '../../types/config';
-import Modal from '../Modal';
+import { loadProjectIntoStores } from '../../services/graphSync';
+import Modal, { DialogHeader } from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
+import { errorMessage } from '../../utils/errorMessage';
 
 interface OpenFromPiDialogProps {
   /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
@@ -28,7 +29,6 @@ export default function OpenFromPiDialog({ onClose, motion }: OpenFromPiDialogPr
   const [clearExisting, setClearExisting] = useState(true);
   const [clearMacroDesignerState, setClearMacroDesignerState] = useState(true);
 
-  const { setConfigFile, setValidation } = useConfigStore();
 
   const persistClearedMacroDesignerState = useCallback(async () => {
     const macroDesignerStore = useMacroDesignerStore.getState();
@@ -68,7 +68,7 @@ export default function OpenFromPiDialog({ onClose, motion }: OpenFromPiDialogPr
       }
     } catch (err) {
       setStatus('error');
-      setMessage(err instanceof Error ? err.message : 'Failed to list files');
+      setMessage(errorMessage(err, 'Failed to list files'));
     }
   }, []);
 
@@ -125,19 +125,7 @@ export default function OpenFromPiDialog({ onClose, motion }: OpenFromPiDialogPr
 
       const result = await api.readNativeConfigFiles(filenames, pathInput);
 
-      const allConfigs: Record<string, ConfigFile> = {};
-      const allValidations: Record<string, ValidationResult> = {};
-
-      for (const [filename, fileResult] of Object.entries(result.files)) {
-        setConfigFile(filename, fileResult.config);
-        setValidation(filename, fileResult.validation);
-        allConfigs[filename] = fileResult.config;
-        allValidations[filename] = fileResult.validation;
-
-        if (fileResult.raw_text) {
-          useConfigStore.getState().setOriginalText(filename, fileResult.raw_text);
-        }
-      }
+      const { allConfigs, allValidations } = loadProjectIntoStores(result);
 
       // Build graph
       const graphStore = useGraphStore.getState();
@@ -159,9 +147,9 @@ export default function OpenFromPiDialog({ onClose, motion }: OpenFromPiDialogPr
       );
     } catch (err) {
       setStatus('error');
-      setMessage(err instanceof Error ? err.message : 'Import failed');
+      setMessage(errorMessage(err, 'Import failed'));
     }
-  }, [selected, pathInput, clearExisting, clearMacroDesignerState, persistClearedMacroDesignerState, setConfigFile, setValidation]);
+  }, [selected, pathInput, clearExisting, clearMacroDesignerState, persistClearedMacroDesignerState]);
 
   const toggleFile = (name: string) => {
     setSelected((prev) => ({ ...prev, [name]: !prev[name] }));
@@ -186,23 +174,15 @@ export default function OpenFromPiDialog({ onClose, motion }: OpenFromPiDialogPr
       motion={motion}
       onClose={onClose}
       label="Open from Host"
-      backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl shadow-2xl w-[520px] max-h-[80vh] flex flex-col border border-[var(--color-bg-tertiary)]"
     >
         {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
-          <div>
-            <h2 className="text-base font-semibold text-[var(--color-text-primary)]">Open from Host</h2>
-            <p className="text-xs text-[var(--color-text-secondary)] mt-0.5">
-              Read Klipper config files directly from the host
-            </p>
-          </div>
-          <button aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
+        <DialogHeader
+          title="Open from Host"
+          subtitle="Read Klipper config files directly from the host"
+          onClose={onClose}
+          titleClassName="text-base font-semibold text-[var(--color-text-primary)]"
+        />
 
         {/* Config path */}
         <div className="p-4 border-b border-[var(--color-bg-tertiary)]">

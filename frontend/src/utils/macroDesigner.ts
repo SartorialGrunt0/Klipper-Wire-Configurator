@@ -8,11 +8,12 @@ import type {
   SimulationPoint,
 } from '../types/macroDesigner';
 import { logMacroDesignerEvent } from './macroDesignerLog';
+import { DELTA_KINEMATICS, PROBE_SECTION_TYPES } from '../constants/sectionGroups';
+import { interpolateMeshPoints } from './bedMeshPoints';
 
-const DELTA_KINEMATICS = new Set(['delta', 'rotary_delta']);
 const SPECIAL_MACRO_PARAM_KEYS = new Set(['gcode', 'rename_existing', 'description']);
 
-export const BUILT_IN_MACROS: BuiltInMacroDefinition[] = [
+const BUILT_IN_MACROS: BuiltInMacroDefinition[] = [
   {
     id: 'quad_gantry_level',
     title: 'QGL',
@@ -255,27 +256,6 @@ function parseScrewPoints(section: ConfigSection | undefined): SimulationPoint[]
   return points;
 }
 
-function interpolateMeshPoints(meshMin: [number, number], meshMax: [number, number], probeCount: [number, number]): SimulationPoint[] {
-  const xCount = Math.max(1, Math.round(probeCount[0]));
-  const yCount = Math.max(1, Math.round(probeCount[1]));
-  const points: SimulationPoint[] = [];
-  for (let yIndex = 0; yIndex < yCount; yIndex += 1) {
-    const y = yCount === 1
-      ? meshMin[1]
-      : meshMin[1] + ((meshMax[1] - meshMin[1]) * yIndex) / (yCount - 1);
-    // Klipper probes in boustrophedon (serpentine) order: odd rows are reversed
-    const reversed = yIndex % 2 !== 0;
-    for (let i = 0; i < xCount; i += 1) {
-      const xIndex = reversed ? (xCount - 1 - i) : i;
-      const x = xCount === 1
-        ? meshMin[0]
-        : meshMin[0] + ((meshMax[0] - meshMin[0]) * xIndex) / (xCount - 1);
-      points.push({ x, y, label: `${xIndex + 1},${yIndex + 1}` });
-    }
-  }
-  return points;
-}
-
 export function deriveCurrentMacroItems(configFiles: Record<string, ConfigFile>): MacroSourceItem[] {
   return Object.entries(configFiles).flatMap(([filename, config]) => (
     config.sections
@@ -297,7 +277,7 @@ export function deriveCurrentMacroItems(configFiles: Record<string, ConfigFile>)
 
 export function deriveAvailableBuiltInMacros(configFiles: Record<string, ConfigFile>): MacroSourceItem[] {
   const sectionTypes = new Set(getSections(configFiles).map((section) => section.section_type));
-  const hasAnyProbe = ['probe', 'bltouch', 'smart_effector', 'probe_eddy_current'].some((type) => sectionTypes.has(type));
+  const hasAnyProbe = PROBE_SECTION_TYPES.some((type) => sectionTypes.has(type));
   return BUILT_IN_MACROS.filter((definition) => (
     definition.requiredSections.every((required) => (
       required === 'probe' ? hasAnyProbe : sectionTypes.has(required)
@@ -392,7 +372,7 @@ export function createMachineProfile(
   const homeY = isRound ? 0 : asNumber(getParamValue(stepperY, 'position_endstop'), moveMinY);
   const homeZ = asNumber(getParamValue(stepperZ, 'position_endstop'), minZ);
 
-  const probeSection = sections.find((section) => ['probe', 'bltouch', 'smart_effector', 'probe_eddy_current'].includes(section.section_type));
+  const probeSection = sections.find((section) => PROBE_SECTION_TYPES.includes(section.section_type));
   const probeSpeed = Math.max(0.1, asNumber(getParamValue(probeSection, 'speed'), 5));
   const configuredProbeLiftSpeed = asOptionalNumber(getParamValue(probeSection, 'lift_speed'));
   const probeLiftSpeed = configuredProbeLiftSpeed !== null && configuredProbeLiftSpeed > 0

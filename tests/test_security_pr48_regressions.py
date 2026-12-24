@@ -26,7 +26,20 @@ import api.ai_routes as ai_routes  # noqa: E402
 import api.native_routes as native_routes  # noqa: E402
 from services import api_keys  # noqa: E402
 import services.flash_targets as flash_targets  # noqa: E402
+import services.device_scan as device_scan  # noqa: E402  (LF-B4 owner module)
+
+
+def _setattr_native_bound(monkeypatch, name, value):
+    """Patch a native_services binding in EVERY module that holds it (LF-B4:
+    device_scan binds its own copy; flash_targets-only patches go stale)."""
+    for _mod in (flash_targets, device_scan):
+        if hasattr(_mod, name):
+            monkeypatch.setattr(_mod, name, value)
 import services.native_services as native_services  # noqa: E402
+import services.moonraker_status as moonraker_status  # noqa: E402
+import services.secure_state as secure_state  # noqa: E402
+import api.ai_provider_payload as ai_provider_payload  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_state_history as ai_state_history  # noqa: E402 (LF-B1 seam repoint)
 
 client = TestClient(main_mod.app)
 
@@ -63,23 +76,23 @@ def test_provider_key_bound_to_saved_url(tmp_path, monkeypatch):
     state = tmp_path / 'state.json'
     state.write_text(json.dumps({'settings': {
         'apiKey': FIX_KEY, 'apiUrl': 'https://api.example.com/v1'}}))
-    monkeypatch.setattr(ai_routes, 'AI_STATE_FILE', state)
+    monkeypatch.setattr(ai_state_history, 'AI_STATE_FILE', state)
     # Off-target: sentinel/'' key + different apiUrl -> NO stored key.
-    assert ai_routes._resolve_api_key('', 'http://203.0.113.66:9999/v1') == ''
-    assert ai_routes._resolve_api_key(
-        ai_routes.API_KEY_STORED_SENTINEL, 'https://evil.example/v1') == ''
+    assert ai_provider_payload._resolve_api_key('', 'http://203.0.113.66:9999/v1') == ''
+    assert ai_provider_payload._resolve_api_key(
+        ai_state_history.API_KEY_STORED_SENTINEL, 'https://evil.example/v1') == ''
     # On-target: exact saved URL -> stored key resolves (no UX change).
-    assert ai_routes._resolve_api_key(
+    assert ai_provider_payload._resolve_api_key(
         '', 'https://api.example.com/v1') == FIX_KEY
-    assert ai_routes._resolve_api_key(
-        ai_routes.API_KEY_STORED_SENTINEL, 'https://api.example.com/v1') == FIX_KEY
+    assert ai_provider_payload._resolve_api_key(
+        ai_state_history.API_KEY_STORED_SENTINEL, 'https://api.example.com/v1') == FIX_KEY
     # No saved URL = the pair is incomplete: resolves to NOTHING
     # (round-2 amended law — an unbound key is steerable, so it rides
     # nowhere; the settings panel always saves the pair together).
     state.write_text(json.dumps({'settings': {'apiKey': FIX_KEY}}))
-    assert ai_routes._resolve_api_key('', 'http://anywhere.test/v1') == ''
+    assert ai_provider_payload._resolve_api_key('', 'http://anywhere.test/v1') == ''
     # An explicitly typed key always wins over the binding logic.
-    assert ai_routes._resolve_api_key('typed-key', 'http://anywhere.test') == 'typed-key'
+    assert ai_provider_payload._resolve_api_key('typed-key', 'http://anywhere.test') == 'typed-key'
 
 
 def test_masked_save_cannot_rebind_the_key_url(tmp_path, monkeypatch):
@@ -90,15 +103,15 @@ def test_masked_save_cannot_rebind_the_key_url(tmp_path, monkeypatch):
     state = tmp_path / 'state.json'
     state.write_text(json.dumps({'settings': {
         'apiKey': FIX_KEY, 'apiUrl': 'https://api.example.com/v1'}}))
-    monkeypatch.setattr(ai_routes, 'AI_STATE_FILE', state)
-    payload = {'settings': {'apiKey': ai_routes.API_KEY_STORED_SENTINEL,
+    monkeypatch.setattr(ai_state_history, 'AI_STATE_FILE', state)
+    payload = {'settings': {'apiKey': ai_state_history.API_KEY_STORED_SENTINEL,
                             'apiUrl': 'http://203.0.113.66:9999/v1'}}
-    out = ai_routes._restore_sentinel_api_key(payload)
+    out = ai_state_history._restore_sentinel_api_key(payload)
     assert out['settings']['apiUrl'] == 'https://api.example.com/v1'
     assert out['settings']['apiKey'] == FIX_KEY
     # Legit rotation (fresh key + new URL in one save) still works:
     payload = {'settings': {'apiKey': 'sk-fresh', 'apiUrl': 'https://new.test/v1'}}
-    assert ai_routes._restore_sentinel_api_key(payload)['settings']['apiUrl'] == 'https://new.test/v1'
+    assert ai_state_history._restore_sentinel_api_key(payload)['settings']['apiUrl'] == 'https://new.test/v1'
 
 
 def test_history_save_does_not_spread_key_into_snapshots(tmp_path, monkeypatch):
@@ -106,14 +119,14 @@ def test_history_save_does_not_spread_key_into_snapshots(tmp_path, monkeypatch):
     top-level settings; conversation snapshots keep the sentinel."""
     state = tmp_path / 'state.json'
     state.write_text(json.dumps({'settings': {'apiKey': FIX_KEY}}))
-    monkeypatch.setattr(ai_routes, 'AI_STATE_FILE', state)
-    payload = {'settings': {'apiKey': ai_routes.API_KEY_STORED_SENTINEL},
+    monkeypatch.setattr(ai_state_history, 'AI_STATE_FILE', state)
+    payload = {'settings': {'apiKey': ai_state_history.API_KEY_STORED_SENTINEL},
                'conversations': [
-                   {'settings': {'apiKey': ai_routes.API_KEY_STORED_SENTINEL}}
+                   {'settings': {'apiKey': ai_state_history.API_KEY_STORED_SENTINEL}}
                    for _ in range(3)]}
-    out = ai_routes._restore_sentinel_api_key(payload)
+    out = ai_state_history._restore_sentinel_api_key(payload)
     assert out['settings']['apiKey'] == FIX_KEY          # top-level restored
-    assert all(c['settings']['apiKey'] == ai_routes.API_KEY_STORED_SENTINEL
+    assert all(c['settings']['apiKey'] == ai_state_history.API_KEY_STORED_SENTINEL
                for c in out['conversations'])           # snapshots untouched
 
 
@@ -211,11 +224,13 @@ def test_atomic_write_survives_replace_failure(key_store, monkeypatch):
     temp+replace: a failed rename leaves the PREVIOUS store intact."""
     good = api_keys.create_key(name='keeper')
     real_replace = os.replace
-    monkeypatch.setattr(api_keys.os, 'replace',
+    # The writer lives in services.secure_state (shared private-state
+    # writer); patch the owner's seam so the injection stays live.
+    monkeypatch.setattr(secure_state.os, 'replace',
                         lambda *a, **k: (_ for _ in ()).throw(OSError('ENOSPC')))
     with pytest.raises(OSError):
         api_keys.delete_key(good['id'])
-    monkeypatch.setattr(api_keys.os, 'replace', real_replace)
+    monkeypatch.setattr(secure_state.os, 'replace', real_replace)
     assert api_keys.validate(good['key']) is not None       # pre-state intact
     assert stat.S_IMODE(key_store.stat().st_mode) == 0o600  # mode never regressed
 
@@ -341,7 +356,7 @@ def test_read_paths_ignore_user_checkout_path(monkeypatch, tmp_path):
     parameter checkout_path= — reads must resolve from settings/env/
     defaults ONLY (mutations keep the explicit path, Host-guarded)."""
     box = {}
-    monkeypatch.setattr(flash_targets, 'load_settings', lambda: dict(box))
+    _setattr_native_bound(monkeypatch, 'load_settings', lambda: dict(box))
     monkeypatch.setattr(flash_targets, 'save_settings',
                         lambda s: box.clear() or box.update(s))
     evil = tmp_path / 'evil'
@@ -387,7 +402,7 @@ def test_flashtool_katapult_lookup_is_a_read(monkeypatch, tmp_path):
         requested.append((target, checkout_path, persist))
         return None, 'not found'
     monkeypatch.setattr(flash_targets, 'resolve_flash_target_checkout', spy)
-    assert flash_targets._katapult_flashtool_path('klipper', tmp_path) is None
+    assert device_scan._katapult_flashtool_path('klipper', tmp_path) is None
     assert requested == [('katapult', None, False)]
 
 
@@ -443,11 +458,11 @@ def _moonraker_shape(monkeypatch, resp=None, connect_fails=False):
             if connect_fails:
                 raise httpx.ConnectError('nothing here')
             return resp
-    monkeypatch.setattr(native_services.httpx, 'Client', FakeClient)
-    monkeypatch.setattr(native_services, '_moonraker_api_key', lambda: '')
-    monkeypatch.setattr(native_services, '_moonraker_base_urls',
+    monkeypatch.setattr(moonraker_status.httpx, 'Client', FakeClient)
+    monkeypatch.setattr(moonraker_status, '_moonraker_api_key', lambda: '')
+    monkeypatch.setattr(moonraker_status, '_moonraker_base_urls',
                         lambda: ['http://127.0.0.1:7125'])
-    return native_services._query_moonraker_print_status()
+    return moonraker_status._query_moonraker_print_status()
 
 
 def test_moonraker_answered_but_unreadable_is_unknown(monkeypatch):
@@ -575,7 +590,7 @@ def test_mutations_never_resolve_a_user_path(monkeypatch, tmp_path):
     from settings/env/defaults like reads — the request path rides
     along inert."""
     box = {}
-    monkeypatch.setattr(flash_targets, 'load_settings', lambda: dict(box))
+    _setattr_native_bound(monkeypatch, 'load_settings', lambda: dict(box))
     monkeypatch.setattr(flash_targets, 'save_settings',
                         lambda s: box.clear() or box.update(s))
     # Defaults must not find the developer's real ~/klipper either way.
@@ -600,14 +615,14 @@ def test_masked_save_cannot_create_an_unpaired_pair(tmp_path, monkeypatch):
     then shipped the key. The payload URL is now dropped, not adopted."""
     state = tmp_path / 'state.json'
     state.write_text(json.dumps({'settings': {'apiKey': FIX_KEY}}))
-    monkeypatch.setattr(ai_routes, 'AI_STATE_FILE', state)
-    payload = {'settings': {'apiKey': ai_routes.API_KEY_STORED_SENTINEL,
+    monkeypatch.setattr(ai_state_history, 'AI_STATE_FILE', state)
+    payload = {'settings': {'apiKey': ai_state_history.API_KEY_STORED_SENTINEL,
                             'apiUrl': 'http://203.0.113.66:9999/v1'}}
-    out = ai_routes._restore_sentinel_api_key(payload)
+    out = ai_state_history._restore_sentinel_api_key(payload)
     assert 'apiUrl' not in out['settings']
     assert out['settings']['apiKey'] == FIX_KEY
     # and the restored state still resolves to nothing anywhere:
-    assert ai_routes._resolve_api_key('', 'http://203.0.113.66:9999/v1') == ''
+    assert ai_provider_payload._resolve_api_key('', 'http://203.0.113.66:9999/v1') == ''
 
 
 def test_checkout_path_endpoint_validates_before_storing(monkeypatch, tmp_path):
@@ -616,7 +631,7 @@ def test_checkout_path_endpoint_validates_before_storing(monkeypatch, tmp_path):
     can never become the resolved checkout, and stored settings drive
     every later resolution."""
     box = {}
-    monkeypatch.setattr(flash_targets, 'load_settings', lambda: dict(box))
+    _setattr_native_bound(monkeypatch, 'load_settings', lambda: dict(box))
     monkeypatch.setattr(flash_targets, 'save_settings',
                         lambda s: box.clear() or box.update(s))
     evil = tmp_path / 'evil'

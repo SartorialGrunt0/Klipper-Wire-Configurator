@@ -18,30 +18,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 import pytest  # noqa: E402
 
 import mcp_server  # noqa: E402
+from conftest import call_mcp_tool as _call, isolate_mcp_dirs  # noqa: E402
 
 
 # ── Helpers ─────────────────────────────────────────────────────────────
 
 
-def _call(server, name, arguments):
-    """Invoke a tool via the JSON-RPC surface and return its text result."""
-    response = server.handle_jsonrpc({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {"name": name, "arguments": arguments},
-    })
-    assert response is not None
-    assert "result" in response, response
-    content = response["result"].get("content", [])
-    return "\n".join(item.get("text", "") for item in content)
-
-
 def _server(tmp_path):
     """Server with isolated config dirs (mirrors test_mcp_server_tools fixture)."""
     server = mcp_server.McpServer()
-    mcp_server.LOCAL_CONFIGS_DIR = tmp_path / "user_configs"
-    mcp_server._system_config_path = lambda: tmp_path / "system_config"
+    isolate_mcp_dirs(tmp_path)
     return server, tmp_path / "system_config"
 
 

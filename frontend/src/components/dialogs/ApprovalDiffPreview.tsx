@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { ApprovalCard } from '../../services/api';
 import { createConfigPatch, parsePatch } from '../../utils/configDiff';
-import Modal from '../Modal';
+import Modal, { DialogHeader } from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface Props {
@@ -47,11 +47,12 @@ export default function ApprovalDiffPreview({ card, onClose, motion }: Props) {
       motion={motion}
       onClose={onClose}
       label="Proposed change"
-      backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[900px] max-h-[80vh] flex flex-col overflow-hidden"
     >
         {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
+        <DialogHeader
+          onClose={onClose}
+          leading={(
           <div className="flex items-center gap-2 min-w-0">
             <h2 className="text-sm font-semibold truncate">
               Proposed change — {card.file}
@@ -71,12 +72,8 @@ export default function ApprovalDiffPreview({ card, onClose, motion }: Props) {
               </span>
             )}
           </div>
-          <button aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
+          )}
+        />
 
         {/* Body */}
         <div className="flex-1 overflow-auto p-4">

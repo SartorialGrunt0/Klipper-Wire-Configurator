@@ -157,7 +157,6 @@ def _interface_addresses() -> set:
     # interface, correct on 32- and 64-bit (the SIOCGIFADDR ioctl recipe
     # silently drops secondary interfaces; dogfooded 2026-11-23).
     try:
-        import array
         import ctypes
         import ctypes.util
 
@@ -329,9 +328,6 @@ app.include_router(native_router, prefix="/api/native")
 app.include_router(ai_router)
 app.include_router(printer_memory_router, prefix="/api")
 app.include_router(macro_log_router, prefix="/api")
-
-PROJECTS_DIR = Path(os.environ.get("KWC_PROJECTS_DIR", "./projects"))
-PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 
 REFERENCE_DIR = Path(__file__).parent.parent / "reference"
 

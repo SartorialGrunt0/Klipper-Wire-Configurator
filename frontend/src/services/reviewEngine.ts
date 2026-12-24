@@ -254,11 +254,6 @@ export function reviewStops(): ReviewStop[] {
   return stopsFrom(reviewFiles());
 }
 
-/** The chat bar's rows, read live from the stores. */
-export function reviewSections(): LedgerSectionFile[] {
-  return groupLedgerSections(reviewFiles());
-}
-
 // ── The active-file applier ──────────────────────────────────────────
 // A splice into the ACTIVE file must move the textarea's own state, not the
 // model (the editor is the source of truth there, and its debounced parse will
@@ -410,64 +405,89 @@ function recordLedgerDecisions(
   }
 }
 
-/** KEEP one run: the frame takes the live version of it. Text does not move. */
-export function keepRun(file: string, key: string): void {
+/**
+ * Shared preamble for the keep/undo verbs: read the file's review frame,
+ * derive its live text and runs, bail when the file is not under review or
+ * the predicate rejects the run set, then hand the resolved state to
+ * `apply`. Keeps the load-bearing resolve path in one place.
+ */
+function withResolvedRun(
+  file: string,
+  predicate: (runs: ReviewRun[]) => boolean,
+  apply: (resolved: {
+    store: ReturnType<typeof useChangeSetStore.getState>;
+    frame: string | null;
+    live: string;
+    runs: ReviewRun[];
+  }) => void | Promise<void>,
+): void | Promise<void> {
   const store = useChangeSetStore.getState();
   const frame = store.reviewFrames[file];
   if (frame === undefined) return;              // no review for this file
   const live = liveTextFor(snapshot(), file);
   const runs = reviewRuns(frame, live);
-  if (!runs.some((run) => run.key === key)) return;   // no matching run: no-op
-  store.setReviewFrame(file, keepRunsInFrame(frame, live, runs, new Set([key])));
-  recordLedgerDecisions(file, runs, (run) => run.key === key, frame, live, 'kept');
+  if (!predicate(runs)) return;
+  return apply({ store, frame, live, runs });
+}
+
+/** KEEP one run: the frame takes the live version of it. Text does not move. */
+export function keepRun(file: string, key: string): void {
+  withResolvedRun(
+    file,
+    (runs) => runs.some((run) => run.key === key),
+    ({ store, frame, live, runs }) => {
+      store.setReviewFrame(file, keepRunsInFrame(frame, live, runs, new Set([key])));
+      recordLedgerDecisions(file, runs, (run) => run.key === key, frame, live, 'kept');
+    },
+  );
 }
 
 /** KEEP every run of one file. */
 export function keepAllIn(file: string): void {
-  const store = useChangeSetStore.getState();
-  const frame = store.reviewFrames[file];
-  if (frame === undefined) return;
-  const live = liveTextFor(snapshot(), file);
-  const runs = reviewRuns(frame, live);
-  if (runs.length === 0) return;
-  store.setReviewFrame(file, keepRunsInFrame(frame, live, runs, new Set(runs.map((run) => run.key))));
-  recordLedgerDecisions(file, runs, () => true, frame, live, 'kept');
+  withResolvedRun(
+    file,
+    (runs) => runs.length > 0,
+    ({ store, frame, live, runs }) => {
+      store.setReviewFrame(file, keepRunsInFrame(frame, live, runs, new Set(runs.map((run) => run.key))));
+      recordLedgerDecisions(file, runs, () => true, frame, live, 'kept');
+    },
+  );
 }
 
 /** UNDO one run: live takes the frame version of it. */
 export async function undoRun(file: string, key: string): Promise<void> {
-  const store = useChangeSetStore.getState();
-  const frame = store.reviewFrames[file];
-  if (frame === undefined) return;
-  const live = liveTextFor(snapshot(), file);
-  const runs = reviewRuns(frame, live);
-  if (!runs.some((run) => run.key === key)) return;   // no matching run: no-op
-  if (frame === null) {
-    // Undoing a created file DELETES it: the event is file-level (the
-    // trace's config_write row is file-level too — they key-match).
-    removeCreatedFile(file);
-    useWorkLedgerStore.getState().recordDecision(file, '', 'undone');
-    return;
-  }
-  await applyLive(file, undoRunsInLive(frame, live, runs, new Set([key])));
-  recordLedgerDecisions(file, runs, (run) => run.key === key, frame, live, 'undone');
+  await withResolvedRun(
+    file,
+    (runs) => runs.some((run) => run.key === key),
+    async ({ frame, live, runs }) => {
+      if (frame === null) {
+        // Undoing a created file DELETES it: the event is file-level (the
+        // trace's config_write row is file-level too — they key-match).
+        removeCreatedFile(file);
+        useWorkLedgerStore.getState().recordDecision(file, '', 'undone');
+        return;
+      }
+      await applyLive(file, undoRunsInLive(frame, live, runs, new Set([key])));
+      recordLedgerDecisions(file, runs, (run) => run.key === key, frame, live, 'undone');
+    },
+  );
 }
 
 /** UNDO every run of one file. */
 export async function undoAllIn(file: string): Promise<void> {
-  const store = useChangeSetStore.getState();
-  const frame = store.reviewFrames[file];
-  if (frame === undefined) return;
-  const live = liveTextFor(snapshot(), file);
-  const runs = reviewRuns(frame, live);
-  if (runs.length === 0) return;
-  if (frame === null) {
-    removeCreatedFile(file);
-    useWorkLedgerStore.getState().recordDecision(file, '', 'undone');
-    return;
-  }
-  await applyLive(file, undoRunsInLive(frame, live, runs, new Set(runs.map((run) => run.key))));
-  recordLedgerDecisions(file, runs, () => true, frame, live, 'undone');
+  await withResolvedRun(
+    file,
+    (runs) => runs.length > 0,
+    async ({ frame, live, runs }) => {
+      if (frame === null) {
+        removeCreatedFile(file);
+        useWorkLedgerStore.getState().recordDecision(file, '', 'undone');
+        return;
+      }
+      await applyLive(file, undoRunsInLive(frame, live, runs, new Set(runs.map((run) => run.key))));
+      recordLedgerDecisions(file, runs, () => true, frame, live, 'undone');
+    },
+  );
 }
 
 /** KEEP every run everywhere. */

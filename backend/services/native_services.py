@@ -7,16 +7,15 @@ import logging
 import os
 import json
 import re
-import stat
 import platform
-import socket
 import subprocess
 import time
-import httpx
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, Iterator, TypedDict
 
-from services import stop_klipper_port_holder
+from services import klipper_rpc
+from services import moonraker_status
+from services.secure_state import write_private_json
 from urllib.parse import quote, unquote
 
 # Regex for extracting CAN bus UUIDs from canbus_query.py output
@@ -261,6 +260,74 @@ def is_backup_config_file(name: str) -> bool:
     return bool(_BACKUP_CONFIG_RE.match(Path(name).name))
 
 
+def iter_user_config_files(
+    *,
+    scan_dir: Path | None,
+    system_path: Path | None = None,
+    label: str = "imported",
+) -> Iterator[tuple[Path, str, str]]:
+    """Yield ``(cfg_file, rel_path, label)`` for every user-config .cfg file.
+
+    THE single user-config inventory iterator — one place owns:
+
+    * **root precedence**: ``scan_dir`` (the imported/local dir, labelled
+      ``label``) FIRST, then ``system_path`` (always labelled ``"pi-native"``).
+      Local-first is the order ``mcp_server._resolve_user_config_file`` serves
+      reads in, so listing, search, mirror and resolution agree on which file
+      owns a duplicated name.
+    * the Klipper SAVE_CONFIG backup filter (``is_backup_config_file``);
+    * OSError skipping for missing/unreadable roots;
+    * deterministic sorted order within each root.
+
+    Pure over its injected paths: callers resolve their own module constants
+    (``LOCAL_CONFIGS_DIR`` / ``_system_config_path()``) at call time so tests
+    that patch those stay live. ``None`` for a root skips it.
+    """
+    roots: list[tuple[Path | None, str]] = [
+        (scan_dir, label),
+        (system_path, "pi-native"),
+    ]
+    for root, root_label in roots:
+        if root is None:
+            continue
+        try:
+            if not root.is_dir():
+                continue
+        except OSError:
+            logging.getLogger(__name__).warning(
+                "iter_user_config_files: skipping unreadable root %s",
+                root, exc_info=True,
+            )
+            continue
+        # os.walk (not Path.rglob) because pathlib's rglob SWALLOWS
+        # PermissionError and returns [], so an unreadable root/subdir
+        # would silently yield nothing with no diagnostics; os.walk's
+        # onerror surfaces it. Same deterministic sorted-path order as
+        # the old sorted(root.rglob("*.cfg")).
+        candidates: list[Path] = []
+
+        def _on_walk_error(exc: OSError, _root: Path = root) -> None:
+            logging.getLogger(__name__).warning(
+                "iter_user_config_files: skipping unreadable path %s under %s: %s",
+                getattr(exc, "filename", None) or _root, _root, exc,
+            )
+
+        for dirpath, _dirnames, filenames in os.walk(root, onerror=_on_walk_error):
+            base = Path(dirpath)
+            for name in filenames:
+                if name.endswith(".cfg"):
+                    candidates.append(base / name)
+        candidates.sort()
+        for cfg_file in candidates:
+            if is_backup_config_file(cfg_file.name):
+                continue
+            try:
+                rel = cfg_file.relative_to(root).as_posix()
+            except ValueError:
+                continue
+            yield cfg_file, rel, root_label
+
+
 def load_native_project(base: Path, seed_files: list[str]) -> tuple[dict, dict, list[str]]:
     """Read seed config files from ``base`` and expand to the ON-DISK include
     closure, mirroring Klipper's configfile.py _resolve_include.
@@ -348,14 +415,11 @@ def list_config_files(config_dir: str) -> list[dict]:
         return []
     resolved_base = path.resolve()
     files = []
-    for f in sorted(path.rglob("*.cfg")):
+    for f, rel_posix, _label in iter_user_config_files(scan_dir=path):
         if not f.is_file():
             continue
-        rel = f.relative_to(path)
-        # Klipper SAVE_CONFIG backups (printer-YYYYMMDD_HHMMSS.cfg) are noise —
-        # exclude them from listings so no UI or AI surface ever offers them.
-        if is_backup_config_file(rel.as_posix()):
-            continue
+        # Klipper SAVE_CONFIG backups are excluded by the inventory iterator
+        # so no UI or AI surface ever offers them.
         # Guard against symlinks inside the config dir pointing outside it.
         # Resolve once and reuse for both the containment check and stat calls.
         resolved_f = f.resolve()
@@ -365,7 +429,7 @@ def list_config_files(config_dir: str) -> list[dict]:
             continue
         stat = resolved_f.stat()
         files.append({
-            "name": rel.as_posix(),
+            "name": rel_posix,
             "path": str(f),
             "size": stat.st_size,
             "modified": stat.st_mtime,
@@ -451,38 +515,13 @@ def save_settings(data: dict) -> None:
     """Save native settings.
 
     settings.json can carry the Moonraker token, so it gets the same
-    owner-only mode api_keys.json promises (PR #48 B-08). Written
-    temp+os.replace at 0600 like the key store — write_text-then-chmod
-    left a world-readable create window (round-2), which is the exact
-    pattern A-05 retired for api_keys.json."""
-    path = _settings_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
-                 stat.S_IRUSR | stat.S_IWUSR)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=2)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        raise
-    mode = stat.S_IMODE(path.stat().st_mode)
-    if mode & 0o077:
-        try:
-            os.chmod(path, 0o600)
-            mode = stat.S_IMODE(path.stat().st_mode)
-        except OSError:
-            pass
-    if mode & 0o077:
-        logging.getLogger(__name__).warning(
-            "settings.json is group/world-readable (mode %s) on a "
-            "filesystem that ignores file modes — a stored Moonraker "
-            "token in it may be readable by other local users.",
-            oct(mode))
+    owner-only mode api_keys.json promises (PR #48 B-08). Written through
+    the shared secure_state writer — temp file created 0600 + os.replace,
+    mode verified — the pattern A-05 retired for api_keys.json.
+    """
+    write_private_json(
+        _settings_file(), data,
+        logger=logging.getLogger(__name__), label="settings.json")
 
 
 # ── Flash profile persistence ─────────────────────────────────
@@ -627,191 +666,6 @@ def delete_flash_profile(target: str, name: str) -> bool:
     return True
 
 
-# ── Klipper API helpers ───────────────────────────────────────
-
-
-def _klipper_socket_candidates() -> list[Path]:
-    """Return possible Klipper API socket paths (first existing path is used)."""
-    env_socket = os.environ.get("KWC_KLIPPER_SOCKET")
-    candidates = [
-        env_socket,
-        "/tmp/klippy_uds",
-        "/home/pi/printer_data/comms/klippy.sock",
-        f"/home/{getpass.getuser()}/printer_data/comms/klippy.sock",
-    ]
-    paths: list[Path] = []
-    seen: set[str] = set()
-    for value in candidates:
-        if not value:
-            continue
-        if value in seen:
-            continue
-        seen.add(value)
-        paths.append(Path(value))
-    return paths
-
-
-def _send_klipper_request(method: str, params: dict[str, Any] | None = None, timeout: float = 10.0) -> dict:
-    """Send a single request to Klipper's Unix socket API and return its result."""
-    payload = {"id": 1, "method": method, "params": params or {}}
-    frame = (json.dumps(payload, separators=(",", ":")) + "\x03").encode("utf-8")
-
-    existing_paths = [p for p in _klipper_socket_candidates() if p.exists()]
-    if not existing_paths:
-        raise FileNotFoundError("Klipper API socket not found. Set KWC_KLIPPER_SOCKET if your socket path is custom.")
-
-    last_error: Exception | None = None
-    for socket_path in existing_paths:
-        try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-                client.settimeout(timeout)
-                client.connect(str(socket_path))
-                client.sendall(frame)
-
-                buffer = b""
-                while True:
-                    chunk = client.recv(4096)
-                    if not chunk:
-                        break
-                    buffer += chunk
-                    while b"\x03" in buffer:
-                        raw, buffer = buffer.split(b"\x03", 1)
-                        if not raw:
-                            continue
-                        response = json.loads(raw.decode("utf-8", errors="replace"))
-                        if response.get("id") != payload["id"]:
-                            continue
-                        if "error" in response:
-                            error = response["error"]
-                            if isinstance(error, dict):
-                                message = error.get("message", str(error))
-                            else:
-                                message = str(error)
-                            raise RuntimeError(f"Klipper API error: {message}")
-                        return {
-                            "socket_path": str(socket_path),
-                            "result": response.get("result", {}),
-                        }
-        except (OSError, TimeoutError, ValueError, RuntimeError) as exc:
-            last_error = exc
-            continue
-
-    raise RuntimeError(f"Unable to communicate with Klipper API: {last_error}")
-
-
-def firmware_restart_klipper() -> dict:
-    """Request FIRMWARE_RESTART from Klipper via the API socket."""
-    response = _send_klipper_request("gcode/firmware_restart")
-    return {
-        "status": "ok",
-        "method": "gcode/firmware_restart",
-        "socket_path": response["socket_path"],
-    }
-
-
-# ── Klipper service control (systemctl) ────────────────────────
-
-_KLIPPER_SERVICE_NAME = os.environ.get("KWC_KLIPPER_SERVICE", "klipper")
-
-
-def _klipper_service_command(action: str) -> list[str]:
-    """Build a systemctl command for the Klipper service."""
-    if os.geteuid() == 0:
-        return ["systemctl", action, _KLIPPER_SERVICE_NAME]
-    # `sudo -n` fails fast instead of hanging on a password prompt; the flash
-    # job surfaces the error if the user lacks passwordless sudo.
-    return ["sudo", "-n", "systemctl", action, _KLIPPER_SERVICE_NAME]
-
-
-def klipper_service_state() -> str:
-    """Return 'active', 'inactive', 'failed', or '' (no such service)."""
-    try:
-        completed = subprocess.run(
-            ["systemctl", "is-active", _KLIPPER_SERVICE_NAME],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return ""
-    state = (completed.stdout or completed.stderr or "").strip()
-    return state if state in {"active", "inactive", "failed"} else ""
-
-
-def klipper_service_can_control() -> bool:
-    """True when the backend can stop/start the Klipper service itself.
-
-    Root can always control it; a non-root backend needs passwordless sudo
-    (`sudo -n true`), otherwise the orchestrated stop/start would fail mid-job
-    with ``sudo: a password is required``.
-    """
-    if os.geteuid() == 0:
-        return True
-    try:
-        completed = subprocess.run(
-            ["sudo", "-n", "true"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return False
-    return completed.returncode == 0
-
-
-def klipper_service_stop_command() -> list[str] | None:
-    """Return the stop command when the service is active, else None.
-
-    Returns None on hosts without a running Klipper service so flash jobs
-    there (e.g. the dev Pi) skip orchestration entirely.
-    """
-    if klipper_service_state() != "active":
-        return None
-    return _klipper_service_command("stop")
-
-
-def klipper_service_start_command() -> list[str] | None:
-    """Return the start command; callers only invoke it after a stop ran."""
-    return _klipper_service_command("start")
-
-
-# ── User-level Klipper (process holding a serial device) ─────────
-#
-# Hosts where Klipper is NOT a systemd service (manual klippy.py launches,
-# user-scoped units, dev boxes) still run a klippy that holds the serial
-# port flashtool needs. These plan-time helpers detect exactly that holder;
-# the kill/wait loop itself lives in stop_klipper_port_holder.py, which the
-# job runner executes as the plan's stop step (fresh discovery at run time,
-# never a planned PID).
-
-_STOP_PORT_HOLDER_SCRIPT = Path(__file__).resolve().parent / "stop_klipper_port_holder.py"
-
-
-def klipper_port_holder_report(device: str) -> dict[str, list[dict]] | None:
-    """Plan-time scan of a serial flash device's process holders.
-
-    None when `device` is not an existing /dev/tty path (CAN id, USB
-    VID:PID, absent device) — callers keep the service-only behavior for
-    those shapes. Otherwise {"klipper": [row...], "other": [row...]}.
-    Same-user holders only; a service-managed (other-user) klippy is the
-    systemctl path's job and shows here as no holder at all.
-    """
-    if not stop_klipper_port_holder.is_serial_device_path(device):
-        return None
-    holders = stop_klipper_port_holder.scan_port_holders(device)
-    return {
-        "klipper": [row for row in holders if row["is_klipper"]],
-        "other": [row for row in holders if not row["is_klipper"]],
-    }
-
-
-def klipper_port_stop_command(device: str) -> list[str]:
-    """The job-runner step that frees `device` from a user-level Klipper."""
-    return ["python3", str(_STOP_PORT_HOLDER_SCRIPT), device]
-
-
 def _klippy_log_candidates() -> list[Path]:
     """Return likely klippy.log file locations."""
     env_log = os.environ.get("KWC_KLIPPY_LOG")
@@ -882,156 +736,6 @@ def _get_recent_klippy_errors(max_entries: int = 12) -> tuple[list[str], str | N
         except OSError:
             continue
     return [], None
-
-
-def _moonraker_base_urls() -> list[str]:
-    env_url = os.environ.get("KWC_MOONRAKER_URL")
-    candidates = [
-        env_url,
-        "http://127.0.0.1:7125",
-        "http://localhost:7125",
-    ]
-    urls: list[str] = []
-    seen: set[str] = set()
-    for candidate in candidates:
-        if not candidate:
-            continue
-        normalized = candidate.rstrip("/")
-        if normalized in seen:
-            continue
-        seen.add(normalized)
-        urls.append(normalized)
-    return urls
-
-
-def _moonraker_api_key() -> str:
-    """The Moonraker auth token: env override first, settings second."""
-    env_key = os.environ.get("KWC_MOONRAKER_API_KEY", "").strip()
-    if env_key:
-        return env_key
-    key = load_settings().get("moonraker_api_key")
-    return key.strip() if isinstance(key, str) else ""
-
-
-def _query_moonraker_print_status(timeout: float = 2.0) -> dict[str, Any]:
-    """Query Moonraker for the active print state.
-
-    Honesty rules (security-work 2.0/2.1), all measured failure modes:
-    - 401 (locked-down Moonraker, [authorization] with trusted_clients
-      not covering us) → print_state 'unknown' + moonraker_auth_required;
-      attaching the configured X-Api-Key avoids this on healthy setups.
-    - EMPTY status dict, an empty print_stats, a non-401 HTTP error
-      (403/5xx from a fronting proxy), or a non-JSON body → 'unknown':
-      Moonraker ANSWERED and the state is unreadable, which is never a
-      fake not-printing (PR #48).
-    - Unreachable BY NETWORK (no Moonraker at all — standalone installs)
-      → the not-printing FALLBACK stays at THIS layer (is_printing False,
-      print_state None): a missing Moonraker is never faked as printing.
-      Downstream, the flash guard classifies print_state None as
-      'unreadable' — an explicit Proceed/Cancel confirmation, never a
-      silent proceed (PR #55 F2). SECURITY.md "Print state honesty"
-      describes both layers.
-    """
-    fallback = {
-        "is_printing": False,
-        "print_state": None,
-        "print_filename": None,
-    }
-    auth_required = False
-    misconfigured = False
-
-    api_key = _moonraker_api_key()
-    headers = {"X-Api-Key": api_key} if api_key else None
-
-    for base_url in _moonraker_base_urls():
-        try:
-            with httpx.Client(timeout=timeout) as client:
-                response = client.get(
-                    f"{base_url}/printer/objects/query?print_stats",
-                    headers=headers,
-                )
-                response.raise_for_status()
-            try:
-                payload = response.json()
-            except ValueError:
-                # Answered with a non-JSON body (WAF/proxy HTML): an
-                # ANSWERED call whose shape we can't read must never land
-                # in the not-printing fallback (PR #48: only 401 got the
-                # honesty fix; 403/5xx/malformed still lied 'not
-                # printing'). Unreachable-by-network stays the fallback.
-                misconfigured = True
-                continue
-            result = payload.get("result", {}) if isinstance(payload, dict) else {}
-            status = result.get("status", {}) if isinstance(result, dict) else {}
-            if not status:
-                # Moonraker answered but klippy gave it nothing.
-                misconfigured = True
-                continue
-            print_stats = status.get("print_stats")
-            if not isinstance(print_stats, dict) or not print_stats:
-                # An EMPTY print_stats object is klippy saying nothing,
-                # not klippy saying "idle" (round-2: the docstring
-                # claimed unknown; the code said not-printing).
-                misconfigured = True
-                continue
-
-            raw_state = print_stats.get("state")
-            print_state = str(raw_state).strip().lower() if raw_state is not None else None
-            filename = print_stats.get("filename")
-            return {
-                "is_printing": print_state in {"printing", "paused"},
-                "print_state": print_state or None,
-                "print_filename": str(filename).strip() or None if filename is not None else None,
-            }
-        except httpx.HTTPStatusError as exc:
-            if exc.response is not None and exc.response.status_code == 401:
-                auth_required = True
-            else:
-                # 403/5xx: Moonraker (or something in front of it)
-                # answered — an unreadable print state is 'unknown', not
-                # a fake 'not printing' (PR #48 L-01).
-                misconfigured = True
-            continue
-        except (httpx.HTTPError, ValueError, TypeError):
-            continue
-
-    if auth_required or misconfigured:
-        unknown: dict[str, Any] = {
-            "is_printing": False,
-            "print_state": "unknown",
-            "print_filename": None,
-        }
-        if auth_required:
-            unknown["moonraker_auth_required"] = True
-        return unknown
-    return fallback
-
-
-def _query_moonraker_klippy_state(timeout: float = 1.0) -> str | None:
-    """klippy's connection state as Moonraker reports it ('ready',
-    'startup', 'disconnected', ...), or None when UNKNOWN.
-
-    Deliberately stricter than _query_moonraker_print_status's
-    unreachable-fallback: an unreachable Moonraker stays UNKNOWN here. The
-    only current caller (the CAN scan leg) treats unknown as "klippy might
-    own the bus", because what it prevents — a CLEAR_NODE_ID broadcast on a
-    live bus — is disruptive, while the cost of being conservative is only
-    a thinner candidate list.
-    """
-    api_key = _moonraker_api_key()
-    headers = {"X-Api-Key": api_key} if api_key else None
-
-    for base_url in _moonraker_base_urls():
-        try:
-            with httpx.Client(timeout=timeout) as client:
-                response = client.get(f"{base_url}/printer/info", headers=headers)
-                response.raise_for_status()
-            state = response.json().get("result", {}).get("state")
-        except (httpx.HTTPError, ValueError, AttributeError):
-            continue
-        if isinstance(state, str) and state.strip():
-            return state.strip().lower()
-    return None
 
 
 def _build_klippy_log_search_terms(section_name: str | None = None, error_text: str | None = None) -> list[str]:
@@ -1159,7 +863,7 @@ def get_klippy_log_excerpt(
 
 def query_klipper_status() -> dict:
     """Query Klipper status via webhooks object and include recent log errors when not ready."""
-    response = _send_klipper_request("objects/query", {"objects": {"webhooks": None}})
+    response = klipper_rpc._send_klipper_request("objects/query", {"objects": {"webhooks": None}})
     result = response.get("result", {})
     status_data = result.get("status", {})
     webhooks = status_data.get("webhooks", {}) if isinstance(status_data, dict) else {}
@@ -1184,7 +888,7 @@ def query_klipper_status() -> dict:
         payload["recent_errors"] = recent_errors
         payload["log_path"] = log_path
 
-    payload.update(_query_moonraker_print_status())
+    payload.update(moonraker_status._query_moonraker_print_status())
 
     return payload
 
@@ -1221,7 +925,7 @@ def _send_klipper_request_safe(
     if timeout <= 0.0:
         return None
     try:
-        return _send_klipper_request(method, params, timeout=timeout)
+        return klipper_rpc._send_klipper_request(method, params, timeout=timeout)
     except (OSError, RuntimeError, ValueError):
         # OSError covers FileNotFoundError/TimeoutError/ConnectionError;
         # RuntimeError keeps today's wrapped-socket failures. Probe must

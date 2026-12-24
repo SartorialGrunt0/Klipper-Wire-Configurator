@@ -5,7 +5,7 @@
  */
 
 /** Pairs that auto-close. Quotes are their own closers (type-over). */
-export const PAIRS: ReadonlyArray<readonly [string, string]> = [
+const PAIRS: ReadonlyArray<readonly [string, string]> = [
   ['[', ']'],
   ['{', '}'],
   ['(', ')'],

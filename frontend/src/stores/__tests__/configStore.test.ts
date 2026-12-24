@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigFile, ConfigParam, ConfigSection, ValidationResult } from '@/types/config';
 import { useConfigStore } from '@/stores/configStore';
 import { planApprovedEditApply } from '@/utils/approvalApply';
+import { configFile as makeConfigFile, configParam as makeParam, configSection as makeSection } from '@/test-utils/factories';
 
 vi.mock('@/services/api', () => ({
   validateConfig: vi.fn(async (cf: ConfigFile) => ({
@@ -17,40 +18,6 @@ const validResult: ValidationResult = {
   has_warnings: false,
   errors: [],
 };
-
-function makeSection(overrides: Partial<ConfigSection> = {}): ConfigSection {
-  return {
-    section_type: 'mcu',
-    section_name: '',
-    full_header: 'mcu',
-    line_number: 1,
-    params: [],
-    header_comments: [],
-    trailing_comments: [],
-    is_commented_out: false,
-    ...overrides,
-  };
-}
-
-function makeParam(key: string, value = 'x'): ConfigParam {
-  return {
-    key,
-    value,
-    is_commented_out: false,
-    comment: '',
-    separator: ':',
-  };
-}
-
-function makeConfigFile(sections: ConfigSection[] = [makeSection()]): ConfigFile {
-  return {
-    filename: 'printer.cfg',
-    sections,
-    includes: [],
-    header_comments: [],
-    raw_text: '',
-  };
-}
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -319,34 +286,71 @@ describe('configStore section operations', () => {
       makeSection({ params: [makeParam('serial', 'old'), makeParam('baud', '250000')] }),
     ]));
 
+    useConfigStore.setState({ isDirty: false });
     useConfigStore.getState().updateSectionParam('printer.cfg', 'mcu', 'serial', 'new');
 
     const params = useConfigStore.getState().configFiles['printer.cfg'].sections[0].params;
     expect(params.find((p) => p.key === 'serial')?.value).toBe('new');
     expect(params.find((p) => p.key === 'baud')?.value).toBe('250000');
+    expect(useConfigStore.getState().isDirty).toBe(true);
+  });
+
+  it('updateSectionParam targets only the section matching full_header + line_number', () => {
+    const store = useConfigStore.getState();
+    store.setConfigFile('printer.cfg', makeConfigFile([
+      makeSection({ full_header: 'mcu', line_number: 10, params: [makeParam('serial', 'first')] }),
+      makeSection({ full_header: 'mcu', line_number: 20, params: [makeParam('serial', 'second')] }),
+    ]));
+    useConfigStore.setState({ isDirty: false });
+
+    useConfigStore.getState().updateSectionParam('printer.cfg', 'mcu', 'serial', 'new', 20);
+
+    const sections = useConfigStore.getState().configFiles['printer.cfg'].sections;
+    expect(sections[0].params[0].value).toBe('first');
+    expect(sections[1].params[0].value).toBe('new');
+    expect(useConfigStore.getState().isDirty).toBe(true);
+  });
+
+  it('updateSectionParam with line_number 0 matches by header only (all duplicates)', () => {
+    const store = useConfigStore.getState();
+    store.setConfigFile('printer.cfg', makeConfigFile([
+      makeSection({ full_header: 'mcu', line_number: 10, params: [makeParam('serial', 'first')] }),
+      makeSection({ full_header: 'mcu', line_number: 20, params: [makeParam('serial', 'second')] }),
+    ]));
+
+    useConfigStore.getState().updateSectionParam('printer.cfg', 'mcu', 'serial', 'new', 0);
+
+    const sections = useConfigStore.getState().configFiles['printer.cfg'].sections;
+    expect(sections.map((sec) => sec.params[0].value)).toEqual(['new', 'new']);
   });
 
   it('addParam appends a parameter', () => {
     const store = useConfigStore.getState();
     store.setConfigFile('printer.cfg', makeConfigFile());
+    useConfigStore.setState({ isDirty: false });
     useConfigStore.getState().addParam('printer.cfg', 'mcu', makeParam('new_key'));
     const params = useConfigStore.getState().configFiles['printer.cfg'].sections[0].params;
     expect(params.some((p) => p.key === 'new_key')).toBe(true);
+    expect(useConfigStore.getState().isDirty).toBe(true);
   });
 
   it('removeParam removes the parameter', () => {
     const store = useConfigStore.getState();
     store.setConfigFile('printer.cfg', makeConfigFile([makeSection({ params: [makeParam('serial')] })]));
+    useConfigStore.setState({ isDirty: false });
     useConfigStore.getState().removeParam('printer.cfg', 'mcu', 'serial');
     expect(useConfigStore.getState().configFiles['printer.cfg'].sections[0].params).toHaveLength(0);
+    expect(useConfigStore.getState().isDirty).toBe(true);
   });
 
   it('toggleParamCommented flips is_commented_out', () => {
     const store = useConfigStore.getState();
     store.setConfigFile('printer.cfg', makeConfigFile([makeSection({ params: [makeParam('serial')] })]));
+    useConfigStore.setState({ isDirty: false });
     useConfigStore.getState().toggleParamCommented('printer.cfg', 'mcu', 'serial');
     let params = useConfigStore.getState().configFiles['printer.cfg'].sections[0].params;
     expect(params[0].is_commented_out).toBe(true);
+    expect(useConfigStore.getState().isDirty).toBe(true);
     useConfigStore.getState().toggleParamCommented('printer.cfg', 'mcu', 'serial');
     params = useConfigStore.getState().configFiles['printer.cfg'].sections[0].params;
     expect(params[0].is_commented_out).toBe(false);

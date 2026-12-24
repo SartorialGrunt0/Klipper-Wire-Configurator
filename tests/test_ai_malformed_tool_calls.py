@@ -18,6 +18,9 @@ import api.ai_routes as ai_routes  # noqa: E402
 from main import app  # noqa: E402
 from api.printer_memory_routes import PrinterMemory  # noqa: E402
 from tests.test_ai_chat_routes import DummyResponse, FakeAsyncClient  # noqa: E402
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_provider_payload as ai_provider_payload  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_tool_parsing as ai_tool_parsing  # noqa: E402 (LF-B1 seam repoint)
 
 client = TestClient(app)
 
@@ -30,10 +33,10 @@ def test_extract_parses_same_line_closing_fence():
     # ```tool\n{"name": ...}``` — the newline-then-backticks requirement made
     # these calls undetectable AND un-strippable (live 2026-09-09 bank).
     text = '```tool\n{"name": "get_klippy_status", "arguments": {}}```'
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert calls == [{"name": "get_klippy_status", "arguments": {}}]
     # And the fence must not leak into cleaned content.
-    assert "```" not in ai_routes.MCP_TOOL_BLOCK_RE.sub("", text).strip()
+    assert "```" not in ai_tool_parsing.MCP_TOOL_BLOCK_RE.sub("", text).strip()
 
 
 def test_extract_recovers_python_call_inside_tool_fence():
@@ -44,7 +47,7 @@ def test_extract_recovers_python_call_inside_tool_fence():
         'call read_user_config(filename="printer.cfg", section="printer")\n'
         '```'
     )
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert calls == [{
         'name': 'read_user_config',
         'arguments': {'filename': 'printer.cfg', 'section': 'printer'},
@@ -53,7 +56,7 @@ def test_extract_recovers_python_call_inside_tool_fence():
 
 def test_extract_recovers_single_quoted_json_fence():
     text = "```tool\n{'name': 'list_user_configs', 'arguments': {}}\n```"
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert calls == [{'name': 'list_user_configs', 'arguments': {}}]
 
 
@@ -64,7 +67,7 @@ def test_extract_recovers_smart_quoted_json_fence():
         '\u201carguments\u201d: {\u201cquery\u201d: \u201cbed mesh\u201d}}\n'
         '```'
     )
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert calls == [{'name': 'search_klipper_docs', 'arguments': {'query': 'bed mesh'}}]
 
 
@@ -79,7 +82,7 @@ def test_extract_recovers_raw_newlines_in_json_string():
         '```tool\n{"name": "config_write", "arguments": {"file": '
         '"macros.cfg", "content": "[gcode_macro X]\ngcode:\n  G90\n"}}\n```'
     )
-    calls = ai_routes._extract_tool_calls(body_fence)
+    calls = ai_tool_parsing._extract_tool_calls(body_fence)
     assert len(calls) == 1, calls
     assert calls[0]["name"] == "config_write"
     assert calls[0]["arguments"]["content"] == "[gcode_macro X]\ngcode:\n  G90\n"
@@ -110,7 +113,7 @@ def test_extract_recovers_unescaped_quotes_in_write_content():
         + Q + "macros.cfg" + Q + ", " + Q + "content" + Q + ": " + Q
         + sent + Q + "}}" + chr(10) + "```"
     )
-    calls = ai_routes._extract_tool_calls(fence)
+    calls = ai_tool_parsing._extract_tool_calls(fence)
     assert len(calls) == 1, calls
     expected = sent.replace(B + "n", chr(10))
     assert calls[0]["arguments"]["content"] == expected
@@ -126,7 +129,7 @@ def test_extract_recovers_unescaped_quotes_in_write_content():
         + Q + "printer.cfg" + Q + ", " + Q + "section" + Q + ": "
         + Q + "probe" + Q + " pin: PB4" + Q + "}}" + chr(10) + "```"
     )
-    assert ai_routes._extract_tool_calls(read_fence) == []
+    assert ai_tool_parsing._extract_tool_calls(read_fence) == []
 
 
 def test_extract_completes_truncated_write_fence():
@@ -145,7 +148,7 @@ def test_extract_completes_truncated_write_fence():
         + Q + "[gcode_macro PARK]" + B + "n  G0 X175" + Q + "}"
         + chr(10) + "```"
     )
-    calls = ai_routes._extract_tool_calls(fence)
+    calls = ai_tool_parsing._extract_tool_calls(fence)
     assert len(calls) == 1, calls
     assert calls[0]["name"] == "config_write"
     assert "G0 X175" in calls[0]["arguments"]["content"]
@@ -162,7 +165,7 @@ def test_extract_completes_truncated_write_fence():
     )
     # string closes + closers appended -> parses with partial content;
     # assert extraction at least does not produce a corrupt call:
-    res = ai_routes._extract_tool_calls(hopeless)
+    res = ai_tool_parsing._extract_tool_calls(hopeless)
     assert len(res) <= 1
     if res:
         assert res[0]["name"] == "config_write"
@@ -176,15 +179,15 @@ def test_malformed_detection_fires_only_on_fence_intent():
         '```tool\n{"name": "read_user_config", "arguments": '
         '{"section": "probe" pin: PB4"}}\n```'
     )
-    assert ai_routes._malformed_tool_call_detected(broken, [])
+    assert ai_tool_parsing._malformed_tool_call_detected(broken, [])
     unterminated = 'Let me look:\n\n```tool\n{"name": "search_klipper'
-    assert ai_routes._malformed_tool_call_detected(unterminated, [])
+    assert ai_tool_parsing._malformed_tool_call_detected(unterminated, [])
     # Prose that merely mentions tools must never trigger the guard.
-    assert not ai_routes._malformed_tool_call_detected(
+    assert not ai_tool_parsing._malformed_tool_call_detected(
         'You can call the BED_MESH_CALIBRATE macro after homing.', []
     )
     # A successfully parsed call also disables it.
-    assert not ai_routes._malformed_tool_call_detected(
+    assert not ai_tool_parsing._malformed_tool_call_detected(
         broken, [{'name': 'x', 'arguments': {}}]
     )
 
@@ -196,8 +199,8 @@ def test_chat_proxy_malformed_tool_call_gets_one_format_reprompt(monkeypatch):
     # Unescaped quotes inside an argument make json.loads fail; without the
     # guard the loop terminates and the raw ```tool markup leaks into the
     # chat bubble.
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
-    monkeypatch.setattr(ai_routes, '_execute_tool_call', lambda call: f"result for {call['name']}")
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_provider_payload, '_execute_tool_call', lambda call: f"result for {call['name']}")
 
     calls = []
 
@@ -254,7 +257,7 @@ def test_chat_proxy_malformed_reprompt_is_bounded(monkeypatch):
     # exactly ONE format correction, then the markup-stripped reply stands
     # (empty after stripping → the existing empty-response backstop takes
     # over, which never leaks markup either).
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     calls = []
 
@@ -311,7 +314,7 @@ def test_extract_recovers_config_edit_python_call_form():
         'config_edit(op="set_param", file="printer.cfg", section="printer", '
         'key="max_accel", value="4000")\n```'
     )
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert calls == [{
         'name': 'config_edit',
         'arguments': {
@@ -331,7 +334,7 @@ def test_extract_recovers_config_edit_in_generic_wrapper():
         '"file": "printer.cfg", "section": "printer", "key": "max_velocity", '
         '"value": "300"}}\n```'
     )
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert calls == [{
         'name': 'config_edit',
         'arguments': {
@@ -353,7 +356,7 @@ def test_extract_recovers_config_edit_wrapper_with_bare_kwargs():
         'file: "printer.cfg", section: "printer", key: "max_z_accel", '
         'value: "400"}}\n```'
     )
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert len(calls) == 1, calls
     assert calls[0]['name'] == 'config_edit'
     assert calls[0]['arguments'] == {
@@ -383,7 +386,7 @@ def test_extract_recovers_raw_quotes_in_config_edit_body():
         + Q + 'new_text' + Q + ': ' + Q + new + Q + '}}'
         + chr(10) + '```'
     )
-    calls = ai_routes._extract_tool_calls(fence)
+    calls = ai_tool_parsing._extract_tool_calls(fence)
     assert len(calls) == 1, calls
     args = calls[0]['arguments']
     assert args['op'] == 'patch_section'
@@ -409,7 +412,7 @@ def test_extract_completes_truncated_config_edit_body():
         + B + 'n  G28' + Q
         + chr(10) + '```'
     )
-    calls = ai_routes._extract_tool_calls(fence)
+    calls = ai_tool_parsing._extract_tool_calls(fence)
     assert len(calls) == 1, calls
     assert calls[0]['name'] == 'config_edit'
     assert 'G28' in calls[0]['arguments']['text']
@@ -425,7 +428,7 @@ def test_extract_recovers_config_edit_same_line_closer():
         + Q + 'macros.cfg' + Q + ', ' + Q + 'section' + Q + ': ' + Q + 'gcode_macro PARK' + Q
         + '}}```'
     )
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert calls == [{
         'name': 'config_edit',
         'arguments': {
@@ -454,9 +457,9 @@ def test_config_edit_short_value_corruption_routes_to_reprompt():
         + ' key: max_accel' + Q + ', ' + Q + 'value' + Q + ': ' + Q + '4000' + Q + '}}'
         + chr(10) + '```'
     )
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert calls == [], calls
-    assert ai_routes._malformed_tool_call_detected(text, calls)
+    assert ai_tool_parsing._malformed_tool_call_detected(text, calls)
 
 
 def test_malformed_detection_catches_json_fenced_tool_call():
@@ -468,21 +471,21 @@ def test_malformed_detection_catches_json_fenced_tool_call():
         '```json\n{\n"name": "load_skill",\n'
         '"arguments": {"name": "config-editing"}\n}\n```'
     )
-    assert ai_routes._extract_tool_calls(text) == []
-    assert ai_routes._malformed_tool_call_detected(text, [])
+    assert ai_tool_parsing._extract_tool_calls(text) == []
+    assert ai_tool_parsing._malformed_tool_call_detected(text, [])
 
 
 def test_malformed_detection_ignores_non_call_json_fences():
     # A json fence that is not a tool call (config content, an example) must
     # never trip the guard; and an unknown tool name fails closed — display
     # JSON is not intent, the guard only asks for one format correction.
-    assert not ai_routes._malformed_tool_call_detected(
+    assert not ai_tool_parsing._malformed_tool_call_detected(
         '```json\n{"max_accel": 3000, "max_velocity": 300}\n```', []
     )
-    assert not ai_routes._malformed_tool_call_detected(
+    assert not ai_tool_parsing._malformed_tool_call_detected(
         '```json\n{"name": "do_something_else", "arguments": {}}\n```', []
     )
-    assert not ai_routes._malformed_tool_call_detected(
+    assert not ai_tool_parsing._malformed_tool_call_detected(
         '```json\n{"name": "config_edit"}\n```', []
     )
 
@@ -493,9 +496,9 @@ def test_chat_proxy_json_fenced_tool_call_gets_one_format_reprompt(monkeypatch):
     extractor AND to the guard, so the loop terminated on "no tool calls"
     and the raw JSON shipped as the assistant's reply. It must now take the
     one format correction and then run the properly fenced call."""
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
     monkeypatch.setattr(
-        ai_routes, '_execute_tool_call',
+        ai_provider_payload, '_execute_tool_call',
         lambda call: f"result for {call['name']}",
     )
 
@@ -550,7 +553,7 @@ def test_chat_proxy_json_fenced_tool_call_gets_one_format_reprompt(monkeypatch):
 def test_unterminated_fence_never_reaches_the_bubble(monkeypatch):
     # A truncated stream (fence opened, never closed) must not leak markup
     # even if every recovery path fails.
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     calls = []
 
@@ -591,7 +594,7 @@ def test_unterminated_fence_preserves_answer_text_after_blank_line(monkeypatch):
     strip is bounded at the first blank line and trailing prose survives.
     Every provider turn stays malformed so the recovery-prose cleanup path
     (not the successful re-prompt path) produces the final bubble."""
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     broken = (
         'Sure:\n\n```tool\n{"name": "search_klipper\n\n'
@@ -621,3 +624,90 @@ def test_unterminated_fence_preserves_answer_text_after_blank_line(monkeypatch):
     assert '```tool' not in body.get('content', '')
     # The recovery prose that followed the fence must NOT be silently eaten.
     assert 'Z hop between probed points' in body.get('content', '')
+
+
+# ── unified cleanup chain (D-01) ─────────────────────────────────────
+
+
+def test_strip_tool_markup_chains_cover_xml_unterminated_and_residue():
+    """The single ordered cleanup chain must cover EVERY markup family the
+    backend can emit: XML ``<tool_calls>`` blocks (predicate-detected but
+    historically never stripped from the visible reply), unterminated
+    ```tool fences, and tail-only native residue."""
+    xml_block = (
+        '<tool_calls>\n<invoke name="search_klipper_docs">\n'
+        '<parameter name="query" string="true">bed mesh</parameter>\n'
+        '</invoke>\n</tool_calls>'
+    )
+    assert ai_tool_parsing._strip_tool_markup(f"Sure! {xml_block}") == "Sure!"
+    assert ai_tool_parsing._strip_tool_markup(
+        'The docs say horizontal_move_z is the Z hop.\n\n```tool\n{"name": "search'
+    ) == 'The docs say horizontal_move_z is the Z hop.'
+    assert ai_tool_parsing._strip_tool_markup(
+        'Staged for review.\n\n<parameter=op>\ndelete_section\n</parameter>\n'
+        '</function>\n</tool_call>'
+    ) == 'Staged for review.'
+
+
+def test_truncated_xml_tool_calls_block_never_reaches_the_bubble(monkeypatch):
+    """A truncated <tool_calls> block (invoke never closed) is not
+    extractable, so the loop terminates on it. The final cleanup predicate
+    detected XML but the chain never stripped it, leaking <invoke>/<parameter>
+    markup into the chat bubble."""
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
+    broken = (
+        'The bed mesh area is 250x250.\n\n'
+        '<tool_calls>\n'
+        '<invoke name="search_klipper_docs">\n'
+        '<parameter name="query" string="true">bed mesh\n'
+        '</tool_calls>'
+    )
+
+    def fake_post(url, headers, payload):
+        return DummyResponse(
+            {'choices': [{'message': {'content': broken}}]}, url=url,
+        )
+
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda *a, **k: FakeAsyncClient(post_handler=fake_post))
+
+    response = client.post(
+        '/ai/chat',
+        json={
+            'messages': [{'role': 'user', 'content': 'bed mesh size?'}],
+            'apiKey': 'openai-token',
+            'model': 'qwen3.5-4b',
+            'apiUrl': 'http://localhost:1234/v1/chat/completions',
+            'apiProvider': 'chatgpt',
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body['content'] == 'The bed mesh area is 250x250.'
+    assert '<tool_calls' not in body['content']
+    assert '<invoke' not in body['content']
+
+
+def test_continue_intent_guard_sees_through_truncated_tool_fence():
+    """Regression pin: the intent guard runs the full ordered chain, so a
+    promise followed by a truncated ```tool fence is still detected. (Pin,
+    not a RED witness for PR #69 — the guard already ran the full chain at
+    PR #69's base; the changed sites were the clean_prior history feeds,
+    pinned in tests/test_ai_progress_ack_guard.py.)"""
+    text = (
+        'I will now update the fan config.\n\n'
+        '```tool\n'
+        '{"name": "config_write", "arguments": {"file": "printer.cfg", "content": "["'
+    )
+    assert ai_routes._ends_with_continue_intent(text) is True
+
+
+def test_continue_intent_guard_still_ignores_answers_with_tool_fence_tail():
+    """Positive twin: a full answer (promise early, answer last) stays
+    non-continue-intent even when a fenced block follows the answer."""
+    text = (
+        'I will check the docs. Here is what it means: horizontal_move_z is the '
+        'Z hop.\n\n```tool\n{"name": "search_klipper_docs", "arguments": {"query": "x"}}'
+    )
+    assert ai_routes._ends_with_continue_intent(text) is False
+

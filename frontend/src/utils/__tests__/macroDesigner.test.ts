@@ -19,43 +19,25 @@ import {
   sanitizeMacroName,
   serializeMacroVariables,
 } from '@/utils/macroDesigner';
+import { configParam as makeParam, configSection, macroSource } from '@/test-utils/factories';
 
 function makeSection(overrides: Partial<ConfigSection> = {}): ConfigSection {
-  return {
+  return configSection({
     section_type: 'gcode_macro',
     section_name: 'TEST',
     full_header: 'gcode_macro TEST',
     line_number: 10,
-    params: [],
-    header_comments: [],
-    trailing_comments: [],
-    is_commented_out: false,
     ...overrides,
-  };
-}
-
-function makeParam(key: string, value: string, overrides: Partial<ConfigParam> = {}): ConfigParam {
-  return {
-    key,
-    value,
-    is_commented_out: false,
-    comment: '',
-    separator: ':',
-    ...overrides,
-  };
+  });
 }
 
 function makeMacro(overrides: Partial<MacroSourceItem> = {}): MacroSourceItem {
-  return {
+  return macroSource('G28\n', {
     key: 'config:printer.cfg:gcode_macro TEST:10',
     source: 'config',
     title: 'TEST',
-    renameExisting: '',
-    description: '',
-    variables: '',
-    gcode: 'G28\n',
     ...overrides,
-  };
+  });
 }
 
 describe('createGcodeMacroSection', () => {

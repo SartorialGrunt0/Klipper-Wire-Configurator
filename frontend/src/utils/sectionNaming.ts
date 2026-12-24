@@ -1,4 +1,9 @@
 import type { ConfigSection, SectionSchema } from '../types/config';
+import {
+  EXTRUDER_SECTION_RE,
+  STEPPER_DRIVER_TYPES,
+  STEPPER_SECTION_RE,
+} from '../constants/sectionGroups';
 
 export interface UniqueSectionDraft {
   sectionType: string;
@@ -9,9 +14,6 @@ export interface UniqueSectionDraft {
 
 type SectionLike = Pick<ConfigSection, 'section_type' | 'section_name' | 'full_header'>;
 
-const EXTRUDER_SECTION_RE = /^extruder(\d+)?$/;
-const STEPPER_SECTION_RE = /^stepper_([a-z]+)(\d+)?$/;
-const STEPPER_DRIVER_TYPES = new Set(['tmc2209', 'tmc2208', 'tmc2130', 'tmc2240', 'tmc5160', 'tmc2660']);
 
 function nextAvailableIndex(used: Set<number>, start = 1): number {
   let candidate = start;
@@ -176,7 +178,7 @@ export function buildUniqueSectionDraft(
     return buildStepperDraft(sectionType, displayName, sections, headers);
   }
 
-  if (schema?.component_group === 'stepper_driver' || STEPPER_DRIVER_TYPES.has(sectionType)) {
+  if (schema?.component_group === 'stepper_driver' || STEPPER_DRIVER_TYPES.includes(sectionType)) {
     return buildDriverDraft(sectionType, displayName, sections, headers);
   }
 

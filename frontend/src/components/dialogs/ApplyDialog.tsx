@@ -8,11 +8,14 @@ import { useVisibility } from '../../stores/validationSettingsStore';
 import { getSaveButtonClass } from '../../utils/saveButtonClass';
 import { selectSaveGateIssues, warningToBulkAck, type SaveGateFinding } from '../../utils/saveGate';
 import { filterValidationMap } from '../../utils/validationVisibility';
+import { parsePatch, type DiffLine } from '../../utils/configDiff';
+import { exportConfigText } from '../../utils/exportConfig';
 import * as api from '../../services/api';
-import type { ConfigFile } from '../../types/config';
-import Modal from '../Modal';
+import Modal, { DialogHeader } from '../Modal';
 import { StatusPill, FindingsPill } from '../FileStatusPill';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
+import { errorMessage } from '../../utils/errorMessage';
+import { buildRestartAnalysisPrompt, extractSectionNameFromRestartFailure, extractSectionSnippet, findPrinterConfigFilename, findSectionLocation } from '../../utils/restartAnalysis';
 
 interface ApplyDialogProps {
   /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
@@ -24,165 +27,6 @@ interface ApplyDialogProps {
    *  the file/line (the text editor consumes the store's pending line jump
    *  once its text is loaded). */
   onShowTextView?: () => void;
-}
-
-interface DiffLine {
-  type: 'added' | 'removed' | 'context' | 'header';
-  content: string;
-}
-
-function parsePatch(patch: string): DiffLine[] {
-  const lines: DiffLine[] = [];
-  for (const line of patch.split('\n')) {
-    if (line.startsWith('@@')) {
-      lines.push({ type: 'header', content: line });
-    } else if (line.startsWith('+') && !line.startsWith('+++')) {
-      lines.push({ type: 'added', content: line.slice(1) });
-    } else if (line.startsWith('-') && !line.startsWith('---')) {
-      lines.push({ type: 'removed', content: line.slice(1) });
-    } else if (line.startsWith(' ')) {
-      lines.push({ type: 'context', content: line.slice(1) });
-    }
-  }
-  return lines;
-}
-
-async function exportConfigText(cf: ConfigFile): Promise<string> {
-  return api.exportConfig(cf);
-}
-
-const ERROR_SECTION_RE = /section ['"]([^'"]+)['"]/i;
-const AI_CONTEXT_CHAR_LIMIT = 40_000;
-
-function truncateAiContext(content: string, limit = AI_CONTEXT_CHAR_LIMIT): string {
-  if (content.length <= limit) {
-    return content;
-  }
-
-  return `${content.slice(0, limit)}\n\n# Context truncated after ${limit} characters.`;
-}
-
-function normalizeSectionHeader(value: string): string {
-  return value
-    .trim()
-    .replace(/^\[/, '')
-    .replace(/\]$/, '')
-    .replace(/\s+/g, ' ')
-    .toLowerCase();
-}
-
-function findPrinterConfigFilename(filenames: string[]): string | null {
-  return filenames.find((filename) => filename.toLowerCase() === 'printer.cfg')
-    ?? filenames.find((filename) => filename.toLowerCase().endsWith('/printer.cfg'))
-    ?? null;
-}
-
-function extractSectionNameFromRestartFailure(restartMessage: string, restartErrors: string[]): string | null {
-  for (const candidate of [restartMessage, ...restartErrors]) {
-    const match = ERROR_SECTION_RE.exec(candidate);
-    if (match?.[1]) {
-      return match[1].trim();
-    }
-  }
-
-  return null;
-}
-
-function findSectionLocation(
-  configFiles: Record<string, ConfigFile>,
-  sectionName: string,
-): { filename: string; sectionIndex: number } | null {
-  const normalizedTarget = normalizeSectionHeader(sectionName);
-
-  for (const [filename, configFile] of Object.entries(configFiles)) {
-    for (let sectionIndex = 0; sectionIndex < configFile.sections.length; sectionIndex += 1) {
-      const section = configFile.sections[sectionIndex];
-      const normalizedCandidates = [
-        section.full_header,
-        `[${section.full_header}]`,
-        section.section_name ? `${section.section_type} ${section.section_name}` : section.section_type,
-      ].map(normalizeSectionHeader);
-
-      if (normalizedCandidates.includes(normalizedTarget)) {
-        return { filename, sectionIndex };
-      }
-    }
-  }
-
-  return null;
-}
-
-function extractSectionSnippet(fileText: string, configFile: ConfigFile, sectionIndex: number): string | null {
-  const section = configFile.sections[sectionIndex];
-  if (!section) {
-    return null;
-  }
-
-  const lines = fileText.split(/\r?\n/);
-  const startLine = Math.max(section.line_number - 1, 0);
-  const nextSection = configFile.sections[sectionIndex + 1];
-  const endLine = nextSection
-    ? Math.max(nextSection.line_number - 1, startLine + 1)
-    : lines.length;
-  const snippet = lines.slice(startLine, endLine).join('\n').trim();
-
-  return snippet || null;
-}
-
-function buildRestartAnalysisPrompt(args: {
-  restartMessage: string;
-  restartErrors: string[];
-  logPath: string | null;
-  logExcerpt: string;
-  printerConfigFilename: string | null;
-  printerConfigText: string | null;
-  sectionName: string | null;
-  sectionFilename: string | null;
-  sectionText: string | null;
-}): string {
-  const sections: string[] = [
-    'A Klipper FIRMWARE_RESTART failed immediately after saving the current config. Diagnose the root cause and provide the minimal config fix.',
-    'Return only the changed Klipper sections inside fenced cfg code blocks. If the fix belongs in a file other than printer.cfg, start that cfg block with a first comment line exactly like "# file: <filename>". After the cfg block, briefly explain the fix.',
-    `Restart result:\n${args.restartMessage}`,
-  ];
-
-  if (args.restartErrors.length > 0) {
-    sections.push([
-      'Recent Klipper error lines:',
-      '```text',
-      args.restartErrors.join('\n'),
-      '```',
-    ].join('\n'));
-  }
-
-  if (args.logExcerpt.trim()) {
-    sections.push([
-      `Relevant klippy.log excerpt${args.logPath ? ` from ${args.logPath}` : ''}:`,
-      '```text',
-      args.logExcerpt,
-      '```',
-    ].join('\n'));
-  }
-
-  if (args.printerConfigFilename && args.printerConfigText) {
-    sections.push([
-      `Current ${args.printerConfigFilename}:`,
-      '```cfg',
-      truncateAiContext(args.printerConfigText),
-      '```',
-    ].join('\n'));
-  }
-
-  if (args.sectionName && args.sectionText) {
-    sections.push([
-      `Config section mentioned by the error${args.sectionFilename ? ` in ${args.sectionFilename}` : ''}:`,
-      '```cfg',
-      args.sectionText,
-      '```',
-    ].join('\n'));
-  }
-
-  return sections.join('\n\n');
 }
 
 export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false, onAnalyzeWithAi, onShowTextView }: ApplyDialogProps) {
@@ -293,7 +137,7 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       if (firstFile) void useConfigStore.getState().revalidateFile(firstFile);
       return true;
     } catch (err) {
-      setAckError(err instanceof Error ? err.message : 'Could not acknowledge warnings');
+      setAckError(errorMessage(err, 'Could not acknowledge warnings'));
       return false;
     }
   };
@@ -594,7 +438,7 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       }
     } catch (err) {
       setStatus('error');
-      setMessage(err instanceof Error ? err.message : 'Save failed');
+      setMessage(errorMessage(err, 'Save failed'));
     }
   }, [selectedFiles, configFiles, configPath, currentTexts, isNoteworthy]);
 
@@ -626,7 +470,7 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
           };
         }
       } catch (err) {
-        lastErrorMessage = err instanceof Error ? err.message : 'Unable to query Klipper status';
+        lastErrorMessage = errorMessage(err, 'Unable to query Klipper status');
       }
 
       await new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -654,11 +498,11 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       }
 
       setRestartStatus('error');
-      const errorMessage = polled.statusResult.state_message || 'Klipper reported an error state after restart';
-      setRestartMessage(`Restart failed: ${errorMessage}`);
+      const restartDetail = polled.statusResult.state_message || 'Klipper reported an error state after restart';
+      setRestartMessage(`Restart failed: ${restartDetail}`);
     } catch (err) {
       setRestartStatus('error');
-      setRestartMessage(err instanceof Error ? err.message : 'Firmware restart failed');
+      setRestartMessage(errorMessage(err, 'Firmware restart failed'));
     }
   }, [pollKlipperStatusAfterRestart]);
 
@@ -734,26 +578,16 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       motion={motion}
       onClose={onClose}
       label="Save to Host"
-      backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl shadow-2xl flex flex-col border border-[var(--color-bg-tertiary)] overflow-hidden"
       panelStyle={{ width: showReviewPanel ? 900 : 480, maxHeight: '85vh' }}
     >
         {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
-          <div>
-            <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
-              Save to Host
-            </h2>
-            <p className="text-xs text-[var(--color-text-secondary)] mt-0.5">
-              Write config files to <span className="font-mono">{configPath}</span>
-            </p>
-          </div>
-          <button aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
+        <DialogHeader
+          title="Save to Host"
+          subtitle={<>Write config files to <span className="font-mono">{configPath}</span></>}
+          onClose={onClose}
+          titleClassName="text-base font-semibold text-[var(--color-text-primary)]"
+        />
 
         {/* Warning */}
         <div className="mx-4 mt-3 px-3 py-2 rounded-lg bg-[var(--color-warning)]/10 border border-[var(--color-warning)]/30">

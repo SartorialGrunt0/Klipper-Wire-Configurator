@@ -77,6 +77,37 @@ function scheduleRevalidation(get: () => ConfigState, set: (partial: Partial<Con
   _revalidateTimer = setTimeout(() => _revalidateAll(get, set), 500);
 }
 
+/** Shared scaffold for the per-section param mutators: locate the file +
+ *  section (exact header/line identity) and replace its params with the
+ *  transform's result, marking the project dirty. Missing file → state
+ *  unchanged (the caller's `s` is returned as-is). */
+function mutateSectionParams(
+  s: ConfigState,
+  filename: string,
+  fullHeader: string,
+  lineNumber: number | undefined,
+  transform: (params: ConfigParam[]) => ConfigParam[],
+): Partial<ConfigState> | ConfigState {
+  const cf = s.configFiles[filename];
+  if (!cf) return s;
+  return {
+    isDirty: true,
+    configFiles: {
+      ...s.configFiles,
+      [filename]: {
+        ...cf,
+        sections: cf.sections.map((sec) => {
+          if (!matchesSectionIdentity(sec, fullHeader, lineNumber)) return sec;
+          return {
+            ...sec,
+            params: transform(sec.params),
+          };
+        }),
+      },
+    },
+  };
+}
+
 interface ConfigState {
   /* ── Data ─────────────────────────────────────────── */
   configFiles: Record<string, ConfigFile>;
@@ -167,6 +198,8 @@ interface ConfigState {
 
   /* Bulk */
   clearAll: () => void;
+  /** Test scaffolding (DC-13): no production caller — exercised by
+   *  configStore.test.ts and layoutPersistence.test.ts only. */
   loadConfigs: (configs: Record<string, ConfigFile>) => void;
 
   /* Original text tracking */
@@ -192,6 +225,8 @@ interface ConfigState {
 
   /* Helpers */
   getSection: (filename: string, fullHeader: string, lineNumber?: number) => ConfigSection | undefined;
+  /** Test scaffolding (DC-13): no production caller — exercised by
+   *  configStore.test.ts only. */
   getSectionErrors: (fullHeader: string) => string[];
   revalidateFile: (filename: string) => Promise<void>;
   /** Full-project revalidation (no-op while the master toggle is off). */
@@ -422,101 +457,28 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
   },
 
   updateSectionParam: (filename, fullHeader, key, value, lineNumber) => {
-    set((s) => {
-      const cf = s.configFiles[filename];
-      if (!cf) return s;
-      return {
-        isDirty: true,
-        configFiles: {
-          ...s.configFiles,
-          [filename]: {
-            ...cf,
-            sections: cf.sections.map((sec) => {
-              if (!matchesSectionIdentity(sec, fullHeader, lineNumber)) return sec;
-              return {
-                ...sec,
-                params: sec.params.map((p) =>
-                  p.key === key && !p.is_commented_out ? { ...p, value } : p,
-                ),
-              };
-            }),
-          },
-        },
-      };
-    });
+    set((s) => mutateSectionParams(s, filename, fullHeader, lineNumber, (params) =>
+      params.map((p) => (p.key === key && !p.is_commented_out ? { ...p, value } : p)),
+    ));
     scheduleRevalidation(get, set);
   },
 
   addParam: (filename, fullHeader, param, lineNumber) => {
-    set((s) => {
-      const cf = s.configFiles[filename];
-      if (!cf) return s;
-      return {
-        isDirty: true,
-        configFiles: {
-          ...s.configFiles,
-          [filename]: {
-            ...cf,
-            sections: cf.sections.map((sec) => {
-              if (!matchesSectionIdentity(sec, fullHeader, lineNumber)) return sec;
-              return { ...sec, params: [...sec.params, param] };
-            }),
-          },
-        },
-      };
-    });
+    set((s) => mutateSectionParams(s, filename, fullHeader, lineNumber, (params) => [...params, param]));
     scheduleRevalidation(get, set);
   },
 
   removeParam: (filename, fullHeader, key, lineNumber) => {
-    set((s) => {
-      const cf = s.configFiles[filename];
-      if (!cf) return s;
-      return {
-        isDirty: true,
-        configFiles: {
-          ...s.configFiles,
-          [filename]: {
-            ...cf,
-            sections: cf.sections.map((sec) => {
-              if (!matchesSectionIdentity(sec, fullHeader, lineNumber)) return sec;
-              return {
-                ...sec,
-                params: sec.params.filter((p) => p.key !== key),
-              };
-            }),
-          },
-        },
-      };
-    });
+    set((s) => mutateSectionParams(s, filename, fullHeader, lineNumber, (params) =>
+      params.filter((p) => p.key !== key),
+    ));
     scheduleRevalidation(get, set);
   },
 
   toggleParamCommented: (filename, fullHeader, key, lineNumber) => {
-    set((s) => {
-      const cf = s.configFiles[filename];
-      if (!cf) return s;
-      return {
-        isDirty: true,
-        configFiles: {
-          ...s.configFiles,
-          [filename]: {
-            ...cf,
-            sections: cf.sections.map((sec) => {
-              if (!matchesSectionIdentity(sec, fullHeader, lineNumber)) return sec;
-              return {
-                ...sec,
-                params: sec.params.map((p) =>
-                  p.key === key
-                    ? { ...p, is_commented_out: !p.is_commented_out }
-                    : p,
-                ),
-              };
-            }),
-          },
-        },
-      };
-    });
+    set((s) => mutateSectionParams(s, filename, fullHeader, lineNumber, (params) =>
+      params.map((p) => (p.key === key ? { ...p, is_commented_out: !p.is_commented_out } : p)),
+    ));
     scheduleRevalidation(get, set);
   },
 
