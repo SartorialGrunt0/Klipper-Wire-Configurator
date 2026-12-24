@@ -1521,6 +1521,27 @@ def test_coerce_args_leaves_real_types(tmp_path):
     assert coerced == {"pitch": 2.5, "starts": 4, "flag": True}
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("bed_mesh, input_shaper", ["bed_mesh", "input_shaper"]),
+        ("bed_mesh\ninput_shaper", ["bed_mesh", "input_shaper"]),
+        ("['bed_mesh', 'input_shaper']", ["bed_mesh", "input_shaper"]),
+        ('["bed_mesh","input_shaper"]', ["bed_mesh", "input_shaper"]),
+        ("  bed_mesh ,, input_shaper \n", ["bed_mesh", "input_shaper"]),
+        (["bed_mesh", " input_shaper "], ["bed_mesh", "input_shaper"]),
+        (["", "  ", "bed_mesh"], ["bed_mesh"]),
+        ((42, "bed_mesh"), ["42", "bed_mesh"]),
+        ([], []),
+    ],
+)
+def test_coerce_name_list_shapes(tmp_path, raw, expected):
+    # Parity pin for the batch name-list normaliser shared by the MCP
+    # handlers' `sections`/`files`/`filenames` args.
+    server, _ = _server(tmp_path)
+    assert server._coerce_name_list(raw) == expected
+
+
 # ── Klipper doc-source resolution (klipper_paths) ───────────────────────
 
 
