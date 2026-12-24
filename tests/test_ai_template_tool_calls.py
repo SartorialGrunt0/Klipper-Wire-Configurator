@@ -18,6 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
 import api.ai_routes as ai_routes  # noqa: E402
+import api.ai_tool_parsing as ai_tool_parsing  # noqa: E402 (LF-B1 seam repoint)
 
 # The literal template sentinel. Built from chr() so this source never
 # embeds the raw quote-token (editors/patch tools corrupt that sequence).
@@ -38,7 +39,7 @@ def test_extract_pythonic_template_config_write_multiline():
         "<|tool_call>call:config_write{content:" + _SENT + _MACRO_BODY
         + _SENT + ",file: 'macros.cfg'}<tool_call|>"
     )
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert len(calls) == 1, calls
     assert calls[0]["name"] == "config_write"
     assert calls[0]["arguments"]["content"] == _MACRO_BODY
@@ -53,7 +54,7 @@ def test_extract_pythonic_template_canonical_multi_arg():
         + "macros.cfg" + _SENT + "," + _SENT + "content:" + _SENT
         + _MACRO_BODY + _SENT + "}"
     )
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert len(calls) == 1
     assert calls[0]["arguments"]["file"] == "macros.cfg"
     assert calls[0]["arguments"]["content"] == _MACRO_BODY
@@ -65,7 +66,7 @@ def test_extract_pythonic_template_json_quoted_values():
         '<|tool_call>call:config_write{"file": <|"|>macros.cfg<|"|>, '
         '"content": <|"|>' + _MACRO_BODY + _SENT + "}"
     )
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert len(calls) == 1
     assert calls[0]["arguments"]["file"] == "macros.cfg"
     assert calls[0]["arguments"]["content"] == _MACRO_BODY
@@ -78,7 +79,7 @@ def test_pythonic_template_region_stripped_from_visible_text():
         "Sure!\n<|tool_call>call:config_write{content:" + _SENT + _MACRO_BODY
         + _SENT + ",file: 'm.cfg'}\nDone."
     )
-    stripped = ai_routes._strip_template_pythonic_calls(text)
+    stripped = ai_tool_parsing._strip_template_pythonic_calls(text)
     assert "gcode_macro" not in stripped
     assert "<|" not in stripped
     assert "Sure!" in stripped and "Done." in stripped
@@ -87,13 +88,13 @@ def test_pythonic_template_region_stripped_from_visible_text():
 def test_pythonic_template_needs_sentinel_and_known_name():
     # No sentinel => path fully inert (Klipper text with braces is safe).
     prose = "[gcode_macro FOO]\ngcode:\n  call:config_write{content: hi}\n"
-    assert ai_routes._template_call_regions(prose) == []
+    assert ai_tool_parsing._template_call_regions(prose) == []
     # Sentinel but unknown tool name => not extracted through the main
     # extractor (name-gated like the bracket-call format). The strip is
     # still sentinel+head gated, so unknown-name regions are consumed,
     # not executed — leaking template tokens is never useful output.
     unknown = "<|tool_call>call:not_a_tool{a:" + _SENT + "v" + _SENT + "}"
-    assert ai_routes._extract_tool_calls(unknown) == []
+    assert ai_tool_parsing._extract_tool_calls(unknown) == []
 
 
 def test_pythonic_template_no_duplicate_extraction():
@@ -103,7 +104,7 @@ def test_pythonic_template_no_duplicate_extraction():
         "<|tool_call>call:config_write{content:" + _SENT + _MACRO_BODY
         + _SENT + ",file: 'm.cfg'}"
     )
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert len(calls) == 1
     assert calls[0]["arguments"]["content"] == _MACRO_BODY
 
@@ -115,7 +116,7 @@ def test_pythonic_template_gcode_key_inside_value_not_reread_as_arg():
         "<|tool_call>call:config_write{content:" + _SENT + _MACRO_BODY
         + _SENT + "}"
     )
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert len(calls) == 1
     assert calls[0]["arguments"] == {"content": _MACRO_BODY}
 
@@ -128,10 +129,10 @@ def test_nonsentinel_template_head_still_extracts_and_strips():
         '<|tool_call>call:tool_call:get_config_reference_section'
         '{section_name: "bed_mesh"}<tool_call|>'
     )
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert calls == [{"name": "get_config_reference_section",
                       "arguments": {"section_name": "bed_mesh"}}]
-    assert ai_routes._strip_template_pythonic_calls(text).strip() == ""
+    assert ai_tool_parsing._strip_template_pythonic_calls(text).strip() == ""
 
 
 def test_extract_unwraps_generic_call_tool_wrapper():
@@ -144,7 +145,7 @@ def test_extract_unwraps_generic_call_tool_wrapper():
         '<|tool_call>call:tool{name: "search_klipper_docs",'
         ' arguments: {"query": "neopixel command", "limit": 3}}<tool_call|>'
     )
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert calls == [{
         "name": "search_klipper_docs",
         "arguments": {"query": "neopixel command", "limit": 3},
@@ -155,7 +156,7 @@ def test_extract_wrapper_with_unknown_inner_name_stays_wrapped():
     # Unwrap requires the INNER name to be a known tool; an unknown inner
     # name must keep failing closed to the hallucination guard.
     text = '<|tool_call>call:tool{name: "not_a_tool", arguments: {}}<tool_call|>'
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert all(c["name"] != "not_a_tool" for c in calls)
 
 
@@ -167,7 +168,7 @@ def test_extract_wrapper_edit_tool_inner_name():
         ' arguments: {"file": "printer.cfg", "op": "set_param",'
         ' "section": "printer", "key": "max_accel", "value": "3200"}}'
     )
-    calls = ai_routes._extract_tool_calls(text)
+    calls = ai_tool_parsing._extract_tool_calls(text)
     assert calls == [{
         "name": "config_edit",
         "arguments": {"file": "printer.cfg", "op": "set_param",

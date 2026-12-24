@@ -42,6 +42,9 @@ from services.approval import (  # noqa: E402
     create_approval,
     format_approval_result,
 )
+import api.ai_chat_proxy as ai_chat_proxy  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_provider_payload as ai_provider_payload  # noqa: E402 (LF-B1 seam repoint)
 
 client = TestClient(app)
 
@@ -109,7 +112,7 @@ class _ScriptedClient:
 def _install(monkeypatch, replies):
     from api.printer_memory_routes import PrinterMemory
     scripted = _ScriptedClient(replies)
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
     monkeypatch.setattr(ai_routes.httpx, 'AsyncClient', lambda *a, **k: scripted)
     return scripted
 
@@ -174,7 +177,7 @@ def _gate_bg(tool_call, request_id, ctx=None):
     session = box['session']
 
     async def run_gate():
-        box['out'] = await ai_routes._run_approval_gate(
+        box['out'] = await ai_provider_payload._run_approval_gate(
             session, tool_call, None, request_id, ai_routes.logger)
 
     def thread_main():
@@ -336,11 +339,11 @@ def test_dormant_gate_one_card_at_a_time(edit_flag):
     box = {}
 
     async def run_two():
-        first = await ai_routes._run_approval_gate(
+        first = await ai_provider_payload._run_approval_gate(
             session, _call(SET_ACCEL), None, 'dormant-serial-1',
             ai_routes.logger)
         box['first'] = first
-        box['second'] = await ai_routes._run_approval_gate(
+        box['second'] = await ai_provider_payload._run_approval_gate(
             session, _call(second), None, 'dormant-serial-1',
             ai_routes.logger)
 
@@ -376,9 +379,9 @@ def test_dormant_gate_has_no_env_default_within_it():
     was the harness request field, which is inert now that the edit path
     does not call the gate at all."""
     import inspect
-    gate_src = inspect.getsource(ai_routes._run_approval_gate)
+    gate_src = inspect.getsource(ai_provider_payload._run_approval_gate)
     assert 'environ' not in gate_src
-    edit_path = inspect.getsource(ai_routes.chat_proxy)
+    edit_path = inspect.getsource(ai_chat_proxy.chat_proxy)
     assert 'autoApproveEdits' not in edit_path
     assert '_run_approval_gate' not in edit_path
 
@@ -676,7 +679,7 @@ def test_staged_edits_are_published_live_on_the_progress_rail(
         # FINAL query, while the request is still open.
         _final_reply('Staged.'),
     ])
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
     monkeypatch.setattr(ai_routes.httpx, 'AsyncClient', lambda *a, **k: slow)
 
     resp = client.post('/ai/chat', json=_chat_payload('post-hoc-live-1'))

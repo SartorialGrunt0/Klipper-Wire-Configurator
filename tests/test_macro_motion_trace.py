@@ -23,6 +23,7 @@ import mcp_server  # noqa: E402
 from mcp_server import McpServer  # noqa: E402
 from parser.macro_trace import (  # noqa: E402
     derive_motion_profile, seed_state, trace_motion)
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
 
 
 # ── machine profile derivation (frontend createMachineProfile parity) ──
@@ -492,6 +493,6 @@ def test_runs_threads_targets_between_calls(monkeypatch):
 
 
 def test_skill_body_and_chat_description_pin_the_trace_law():
-    from api.ai_routes import _MCP_TOOL_SNIPPETS, _macro_skill_body
+    from api.ai_prompts import _MCP_TOOL_SNIPPETS, _macro_skill_body
     assert "Execution trace" in _MCP_TOOL_SNIPPETS["simulate_macro"]
     assert "Final state" in _macro_skill_body()

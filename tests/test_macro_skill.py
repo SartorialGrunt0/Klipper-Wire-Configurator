@@ -33,6 +33,7 @@ import mcp_server  # noqa: E402
 from main import app  # noqa: E402
 from mcp_server import McpServer  # noqa: E402
 from services.ai_edit_tools import EDIT_TOOL_NAMES  # noqa: E402
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
 
 client = TestClient(app)
 
@@ -115,7 +116,7 @@ def install(monkeypatch):
     from api.printer_memory_routes import PrinterMemory
     monkeypatch.delenv('KWC_MINIMAL_PROMPT', raising=False)
     monkeypatch.delenv('KWC_NO_SYSTEM', raising=False)
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     def _install(replies):
         scripted = _ScriptedClient(replies)
@@ -137,12 +138,12 @@ def _text(payload):
 # ── Registry ─────────────────────────────────────────────────────────────
 
 def test_spec_enum_lists_all_three_skills():
-    enum = ai_routes.LOAD_SKILL_SPEC['inputSchema']['properties']['name']['enum']
+    enum = ai_prompts.LOAD_SKILL_SPEC['inputSchema']['properties']['name']['enum']
     assert set(enum) >= {'config-editing', 'printer-memory', 'macro-authoring'}
 
 
 def test_registry_flags_are_correct():
-    reg = ai_routes._SKILL_REGISTRY
+    reg = ai_prompts._SKILL_REGISTRY
     assert reg['config-editing']['gates_write'] is True
     assert reg['config-editing']['sticky'] is True
     assert reg['printer-memory']['gates_write'] is False
@@ -154,7 +155,7 @@ def test_registry_flags_are_correct():
 
 
 def test_index_block_advertises_macro_skill():
-    ctx = ai_routes._build_mcp_tool_context(edit_capable=True,
+    ctx = ai_prompts._build_mcp_tool_context(edit_capable=True,
                                             skill_active=False)
     assert 'macro-authoring' in ctx
 
@@ -237,7 +238,7 @@ def test_loaded_skills_flag_printer_memory_is_not_sticky(install):
 
 
 def test_macro_body_in_trail_gets_no_duplicate(install):
-    body = ai_routes._macro_skill_body()
+    body = ai_prompts._macro_skill_body()
     trail = [
         {'role': 'user', 'content': 'Draft a blink macro.'},
         {'role': 'assistant', 'content': (
@@ -260,9 +261,9 @@ def test_seam_order_edit_body_then_macro_body_then_ledger(monkeypatch):
     from api.printer_memory_routes import PrinterMemory
     monkeypatch.delenv('KWC_MINIMAL_PROMPT', raising=False)
     monkeypatch.delenv('KWC_NO_SYSTEM', raising=False)
-    monkeypatch.setattr(ai_routes, 'load_printer_memory',
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory',
                         lambda: PrinterMemory())
-    prepared = ai_routes._prepare_messages(
+    prepared = ai_prompts._prepare_messages(
         [{'role': 'user', 'content': 'fix my macro'}],
         edit_capable=True,
         skill_active=True,
@@ -314,13 +315,13 @@ def test_ablation_never_carries_the_macro_body(install, monkeypatch, env):
 
 def test_m109_rule_moved_out_of_edit_body():
     from services.ai_edit_tools import EDIT_PROTOCOL_PROMPT
-    macro_body = ai_routes._macro_skill_body()
+    macro_body = ai_prompts._macro_skill_body()
     assert 'M109' not in EDIT_PROTOCOL_PROMPT
     assert 'M109' in macro_body
 
 
 def test_macro_body_covers_enforced_pitfalls_and_workflow():
-    body = ai_routes._macro_skill_body()
+    body = ai_prompts._macro_skill_body()
     # Enforced-rule vocabulary (each maps to a validator/sim code).
     for needle in ('default(', 'SET_LED', 'validate_macro', 'simulate_macro',
                    'rename_existing', 'SAVE_GCODE_STATE'):
@@ -349,10 +350,10 @@ def test_shipped_examples_render_on_the_bare_call():
     red: 'casing_light' warned against an empty project)."""
     mcp_server.set_chat_working_files({'printer.cfg': PRINTER_CFG})
     try:
-        out = _sim(macro_text=ai_routes.MACRO_EX_BLINK)
+        out = _sim(macro_text=ai_prompts.MACRO_EX_BLINK)
         assert 'Findings: none' in out
         assert 'SET_PIN PIN=casing_light VALUE=1' in out
-        out = _sim(macro_text=ai_routes.MACRO_EX_PARK,
+        out = _sim(macro_text=ai_prompts.MACRO_EX_PARK,
                    scenarios=[{'name': 'bare',
                                'printer_state':
                                {'toolhead.axis_maximum.z': 250}}])
@@ -366,7 +367,7 @@ def test_blink_example_actually_toggles_over_two_calls():
     """v1's BLINK computed the flip but never wrote it back — a toggle
     that never toggles. The pin re-derives the runs=2 proof, which only
     holds while the SET_GCODE_VARIABLE line ships."""
-    out = _sim(macro_text=ai_routes.MACRO_EX_BLINK, runs=2)
+    out = _sim(macro_text=ai_prompts.MACRO_EX_BLINK, runs=2)
     first, second = out.split('## call 2')
     assert 'SET_PIN PIN=casing_light VALUE=1' in first
     assert 'SET_PIN PIN=casing_light VALUE=0' in second
@@ -382,7 +383,7 @@ def test_body_idiom_renders_on_bare_call():
 
 
 def test_body_prescribes_default_before_coerce_order():
-    body = ai_routes._macro_skill_body()
+    body = ai_prompts._macro_skill_body()
     assert '|float|default(' not in body and '|int|default(' not in body
     assert 'Default BEFORE you coerce' in body
     # empty-string params are DEFINED: boolean-form default is the only fix
@@ -393,7 +394,7 @@ def test_m109_law_states_the_s0_skip_and_never_waiting_m104():
     """v1 inverted the S=0 exception (heaters.py 'wait and temp') and
     called the rename_existing load conflict a 'shadow' (gcode.py
     'already registered')."""
-    body = ai_routes._macro_skill_body()
+    body = ai_prompts._macro_skill_body()
     assert 'skip the wait when the target is 0' in body
     assert 'M104/M140 are Set-only and NEVER wait' in body
     assert 'SHADOWS' not in body
@@ -405,7 +406,7 @@ def test_m109_law_states_the_s0_skip_and_never_waiting_m104():
 def test_doc_pointers_use_the_real_arg_names():
     """v1 prescribed read_klipper_doc(name=...) while the schema requires
     filename — unexecutable for schema-less text-protocol models."""
-    body = ai_routes._macro_skill_body()
+    body = ai_prompts._macro_skill_body()
     assert 'read_klipper_doc(name=' not in body
     assert "filename='Command_Templates.md'" in body
     assert "get_config_reference_section(section_name='gcode_macro')" in body
@@ -415,7 +416,7 @@ def test_doc_pointers_use_the_real_arg_names():
 def test_verdict_answer_law_is_gone_guard_still_carries_it():
     """Cliff 2026-11-17: four prose levers failed MACRO-17; the mechanical
     trace guard (tests/test_sim_verdict_guard.py) enforces it instead."""
-    body = ai_routes._macro_skill_body()
+    body = ai_prompts._macro_skill_body()
     assert 'FIRST SENTENCE' not in body
     assert 'macros it invokes are NOT' in body  # non-recursion disclosed
     assert "load_skill(name='config-editing') " in body  # staged at step 4

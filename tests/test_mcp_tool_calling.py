@@ -10,24 +10,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
-from api.ai_routes import (  # noqa: E402
-    DSML_CLEANUP_RE,
-    DSML_INVOKE_RE,
-    DSML_PARAM_RE,
-    XML_INVOKE_RE,
-    XML_PARAM_RE,
-    XML_TOOL_CALLS_CLEANUP_RE,
-    _build_native_tool_followup,
-    _build_native_tools,
-    _build_tool_result_message,
-    _collect_tool_names,
-    _execute_tool_call,
-    _extract_native_tool_calls,
-    _extract_tool_calls,
-    _parse_kwargs,
-    _strip_bracket_tool_calls,
-    _strip_tool_markup,
-)
+from api.ai_tool_parsing import DSML_CLEANUP_RE, DSML_INVOKE_RE, DSML_PARAM_RE, XML_INVOKE_RE, XML_PARAM_RE, XML_TOOL_CALLS_CLEANUP_RE, _extract_tool_calls, _parse_kwargs, _strip_bracket_tool_calls, _strip_tool_markup
+from api.ai_provider_payload import _build_native_tool_followup, _build_native_tools, _build_tool_result_message, _collect_tool_names, _execute_tool_call, _extract_native_tool_calls
+import api.ai_provider_payload as ai_provider_payload  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_tool_parsing as ai_tool_parsing  # noqa: E402 (LF-B1 seam repoint)
 
 
 # ── _extract_tool_calls ─────────────────────────────────────────────────

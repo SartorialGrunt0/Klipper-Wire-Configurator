@@ -38,6 +38,8 @@ def _setattr_native_bound(monkeypatch, name, value):
 import services.native_services as native_services  # noqa: E402
 import services.moonraker_status as moonraker_status  # noqa: E402
 import services.secure_state as secure_state  # noqa: E402
+import api.ai_provider_payload as ai_provider_payload  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_state_history as ai_state_history  # noqa: E402 (LF-B1 seam repoint)
 
 client = TestClient(main_mod.app)
 
@@ -74,23 +76,23 @@ def test_provider_key_bound_to_saved_url(tmp_path, monkeypatch):
     state = tmp_path / 'state.json'
     state.write_text(json.dumps({'settings': {
         'apiKey': FIX_KEY, 'apiUrl': 'https://api.example.com/v1'}}))
-    monkeypatch.setattr(ai_routes, 'AI_STATE_FILE', state)
+    monkeypatch.setattr(ai_state_history, 'AI_STATE_FILE', state)
     # Off-target: sentinel/'' key + different apiUrl -> NO stored key.
-    assert ai_routes._resolve_api_key('', 'http://203.0.113.66:9999/v1') == ''
-    assert ai_routes._resolve_api_key(
-        ai_routes.API_KEY_STORED_SENTINEL, 'https://evil.example/v1') == ''
+    assert ai_provider_payload._resolve_api_key('', 'http://203.0.113.66:9999/v1') == ''
+    assert ai_provider_payload._resolve_api_key(
+        ai_state_history.API_KEY_STORED_SENTINEL, 'https://evil.example/v1') == ''
     # On-target: exact saved URL -> stored key resolves (no UX change).
-    assert ai_routes._resolve_api_key(
+    assert ai_provider_payload._resolve_api_key(
         '', 'https://api.example.com/v1') == FIX_KEY
-    assert ai_routes._resolve_api_key(
-        ai_routes.API_KEY_STORED_SENTINEL, 'https://api.example.com/v1') == FIX_KEY
+    assert ai_provider_payload._resolve_api_key(
+        ai_state_history.API_KEY_STORED_SENTINEL, 'https://api.example.com/v1') == FIX_KEY
     # No saved URL = the pair is incomplete: resolves to NOTHING
     # (round-2 amended law — an unbound key is steerable, so it rides
     # nowhere; the settings panel always saves the pair together).
     state.write_text(json.dumps({'settings': {'apiKey': FIX_KEY}}))
-    assert ai_routes._resolve_api_key('', 'http://anywhere.test/v1') == ''
+    assert ai_provider_payload._resolve_api_key('', 'http://anywhere.test/v1') == ''
     # An explicitly typed key always wins over the binding logic.
-    assert ai_routes._resolve_api_key('typed-key', 'http://anywhere.test') == 'typed-key'
+    assert ai_provider_payload._resolve_api_key('typed-key', 'http://anywhere.test') == 'typed-key'
 
 
 def test_masked_save_cannot_rebind_the_key_url(tmp_path, monkeypatch):
@@ -101,15 +103,15 @@ def test_masked_save_cannot_rebind_the_key_url(tmp_path, monkeypatch):
     state = tmp_path / 'state.json'
     state.write_text(json.dumps({'settings': {
         'apiKey': FIX_KEY, 'apiUrl': 'https://api.example.com/v1'}}))
-    monkeypatch.setattr(ai_routes, 'AI_STATE_FILE', state)
-    payload = {'settings': {'apiKey': ai_routes.API_KEY_STORED_SENTINEL,
+    monkeypatch.setattr(ai_state_history, 'AI_STATE_FILE', state)
+    payload = {'settings': {'apiKey': ai_state_history.API_KEY_STORED_SENTINEL,
                             'apiUrl': 'http://203.0.113.66:9999/v1'}}
-    out = ai_routes._restore_sentinel_api_key(payload)
+    out = ai_state_history._restore_sentinel_api_key(payload)
     assert out['settings']['apiUrl'] == 'https://api.example.com/v1'
     assert out['settings']['apiKey'] == FIX_KEY
     # Legit rotation (fresh key + new URL in one save) still works:
     payload = {'settings': {'apiKey': 'sk-fresh', 'apiUrl': 'https://new.test/v1'}}
-    assert ai_routes._restore_sentinel_api_key(payload)['settings']['apiUrl'] == 'https://new.test/v1'
+    assert ai_state_history._restore_sentinel_api_key(payload)['settings']['apiUrl'] == 'https://new.test/v1'
 
 
 def test_history_save_does_not_spread_key_into_snapshots(tmp_path, monkeypatch):
@@ -117,14 +119,14 @@ def test_history_save_does_not_spread_key_into_snapshots(tmp_path, monkeypatch):
     top-level settings; conversation snapshots keep the sentinel."""
     state = tmp_path / 'state.json'
     state.write_text(json.dumps({'settings': {'apiKey': FIX_KEY}}))
-    monkeypatch.setattr(ai_routes, 'AI_STATE_FILE', state)
-    payload = {'settings': {'apiKey': ai_routes.API_KEY_STORED_SENTINEL},
+    monkeypatch.setattr(ai_state_history, 'AI_STATE_FILE', state)
+    payload = {'settings': {'apiKey': ai_state_history.API_KEY_STORED_SENTINEL},
                'conversations': [
-                   {'settings': {'apiKey': ai_routes.API_KEY_STORED_SENTINEL}}
+                   {'settings': {'apiKey': ai_state_history.API_KEY_STORED_SENTINEL}}
                    for _ in range(3)]}
-    out = ai_routes._restore_sentinel_api_key(payload)
+    out = ai_state_history._restore_sentinel_api_key(payload)
     assert out['settings']['apiKey'] == FIX_KEY          # top-level restored
-    assert all(c['settings']['apiKey'] == ai_routes.API_KEY_STORED_SENTINEL
+    assert all(c['settings']['apiKey'] == ai_state_history.API_KEY_STORED_SENTINEL
                for c in out['conversations'])           # snapshots untouched
 
 
@@ -613,14 +615,14 @@ def test_masked_save_cannot_create_an_unpaired_pair(tmp_path, monkeypatch):
     then shipped the key. The payload URL is now dropped, not adopted."""
     state = tmp_path / 'state.json'
     state.write_text(json.dumps({'settings': {'apiKey': FIX_KEY}}))
-    monkeypatch.setattr(ai_routes, 'AI_STATE_FILE', state)
-    payload = {'settings': {'apiKey': ai_routes.API_KEY_STORED_SENTINEL,
+    monkeypatch.setattr(ai_state_history, 'AI_STATE_FILE', state)
+    payload = {'settings': {'apiKey': ai_state_history.API_KEY_STORED_SENTINEL,
                             'apiUrl': 'http://203.0.113.66:9999/v1'}}
-    out = ai_routes._restore_sentinel_api_key(payload)
+    out = ai_state_history._restore_sentinel_api_key(payload)
     assert 'apiUrl' not in out['settings']
     assert out['settings']['apiKey'] == FIX_KEY
     # and the restored state still resolves to nothing anywhere:
-    assert ai_routes._resolve_api_key('', 'http://203.0.113.66:9999/v1') == ''
+    assert ai_provider_payload._resolve_api_key('', 'http://203.0.113.66:9999/v1') == ''
 
 
 def test_checkout_path_endpoint_validates_before_storing(monkeypatch, tmp_path):

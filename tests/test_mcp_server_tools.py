@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 import mcp_server  # noqa: E402
 from conftest import call_mcp_tool as _call_tool, isolate_mcp_dirs  # noqa: E402
 from mcp_server import DocIndex, McpServer  # noqa: E402
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
 
 
 # ── Fixtures ────────────────────────────────────────────────────────────
@@ -1714,7 +1715,7 @@ def test_search_user_configs_descriptions_advertise_checklist_and_keywords():
     desc = native["search_user_configs"]["description"]
     assert "REFERENCES" in desc and "keywords=" in desc
     assert "keywords" in native["search_user_configs"]["inputSchema"]["properties"]
-    from api.ai_routes import _MCP_TOOL_SNIPPETS
+    from api.ai_prompts import _MCP_TOOL_SNIPPETS
     snip = _MCP_TOOL_SNIPPETS["search_user_configs"]
     assert "REFERENCES" in snip and "keywords=" in snip
 

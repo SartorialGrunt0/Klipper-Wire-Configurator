@@ -28,6 +28,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 import api.ai_routes as ai_routes  # noqa: E402
 from main import app  # noqa: E402
 from services.ai_edit_tools import EDIT_TOOL_NAMES  # noqa: E402
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
 
 client = TestClient(app)
 
@@ -117,7 +118,7 @@ def install(monkeypatch):
     from api.printer_memory_routes import PrinterMemory
     monkeypatch.delenv('KWC_MINIMAL_PROMPT', raising=False)
     monkeypatch.delenv('KWC_NO_SYSTEM', raising=False)
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     def _install(replies):
         scripted = _ScriptedClient(replies)
@@ -184,7 +185,7 @@ def test_no_flag_no_evidence_stays_closed(install):
 def test_body_marker_in_trail_gets_no_duplicate_injection(install):
     """Model loaded the skill last turn under the text protocol: the trail
     already carries the body — the re-injection must stay idempotent."""
-    body = ai_routes._edit_skill_body()
+    body = ai_prompts._edit_skill_body()
     trail = [
         {'role': 'user', 'content': 'Add an LED toggle macro.'},
         {'role': 'assistant', 'content': (
@@ -244,8 +245,8 @@ def test_body_injects_as_the_last_message_after_references(monkeypatch):
     from api.printer_memory_routes import PrinterMemory
     monkeypatch.delenv('KWC_MINIMAL_PROMPT', raising=False)
     monkeypatch.delenv('KWC_NO_SYSTEM', raising=False)
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
-    prepared = ai_routes._prepare_messages(
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
+    prepared = ai_prompts._prepare_messages(
         [{'role': 'user', 'content': 'hi'}],
         edit_capable=True,
         skill_active=True,
@@ -273,8 +274,8 @@ def test_no_injection_without_the_flag(monkeypatch):
     from api.printer_memory_routes import PrinterMemory
     monkeypatch.delenv('KWC_MINIMAL_PROMPT', raising=False)
     monkeypatch.delenv('KWC_NO_SYSTEM', raising=False)
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
-    prepared = ai_routes._prepare_messages(
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
+    prepared = ai_prompts._prepare_messages(
         [{'role': 'user', 'content': 'hi'}],
         edit_capable=True,
         skill_active=True,
@@ -286,9 +287,9 @@ def test_injection_is_idempotent_when_the_trail_has_the_body(monkeypatch):
     from api.printer_memory_routes import PrinterMemory
     monkeypatch.delenv('KWC_MINIMAL_PROMPT', raising=False)
     monkeypatch.delenv('KWC_NO_SYSTEM', raising=False)
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
-    body = ai_routes._edit_skill_body()
-    prepared = ai_routes._prepare_messages(
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
+    body = ai_prompts._edit_skill_body()
+    prepared = ai_prompts._prepare_messages(
         [
             {'role': 'user', 'content': 'hi'},
             {'role': 'assistant', 'content': f'[Tool result: load_skill(name=config-editing)]\n\n{body}'},
@@ -309,8 +310,8 @@ def test_ablation_gates_never_get_the_injection(monkeypatch, env):
     monkeypatch.delenv('KWC_MINIMAL_PROMPT', raising=False)
     monkeypatch.delenv('KWC_NO_SYSTEM', raising=False)
     monkeypatch.setenv(env, '1')
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
-    prepared = ai_routes._prepare_messages(
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
+    prepared = ai_prompts._prepare_messages(
         [{'role': 'user', 'content': 'hi'}],
         edit_capable=True,
         skill_active=True,
