@@ -436,35 +436,9 @@ def _empty_content_fallback(edit_session: "EditSession | None") -> str:
 
 
 
-def _extract_tool_calls(text: str) -> list[dict]:
-    """Extract tool call JSON blocks from a model's response text.
-
-    Handles several formats:
-      1. ```tool
-         {"name": "...", "arguments": {...}}
-         ```
-      2. <|tool_call|>{"name": "...", "arguments": {...}} or
-         <|tool_call|> call name{arg1="val1", arg2="val2"}
-         (native function-calling token from DeepSeek, Llama 3.1+, Qwen, etc.)
-      3. name(arg1="val1", arg2=123)
-         (Python-style function call without wrapper tokens)
-      4. name{arg1="val1", arg2="val2"}
-         (brace-style call without wrapper tokens)
-      5. DeepSeek DSML:
-         <||DSML||invoke name="name">
-           <||DSML||parameter name="arg1" string="true">val1</||DSML||parameter>
-         </||DSML||invoke>
-         (DeepSeek V3.2/V4 native format; returned as plain text by some
-         serving stacks instead of structured tool_calls)
-      6. Bare XML:
-         <tool_calls><invoke name="name">
-           <parameter name="arg1">val1</parameter>
-         </invoke></tool_calls>
-         (Anthropic/DeepSeek style, emitted as plain text by models that
-         ignore a no-tools re-prompt)
-    """
+def _extract_format0_template_calls(text: str, seen_contents: set[str]) -> list[dict]:
+    """Format 0 strategy: pythonic native-template calls inside <|"|>-quoted regions."""
     calls: list[dict] = []
-    seen_contents: set[str] = set()
 
     # Format 0: pythonic native-template calls with <|"|>-quoted values
     # (multi-line macro bodies the line-bounded formats cannot see). Gated
@@ -480,6 +454,15 @@ def _extract_tool_calls(text: str) -> list[dict]:
             continue
         seen_contents.add(key)
         calls.append({"name": t_name, "arguments": t_args})
+
+    return calls
+
+
+
+
+def _extract_format1_fenced_json_calls(text: str, seen_contents: set[str]) -> list[dict]:
+    """Format 1 strategy: fenced ```tool JSON blocks."""
+    calls: list[dict] = []
 
     # Format 1: standard fenced ```tool block
     for match in MCP_TOOL_BLOCK_RE.finditer(text):
@@ -509,6 +492,15 @@ def _extract_tool_calls(text: str) -> list[dict]:
         arguments = parsed.get("arguments", {})
         if name and isinstance(arguments, dict):
             calls.append({"name": name, "arguments": arguments})
+
+    return calls
+
+
+
+
+def _extract_format2_native_token_calls(text: str, seen_contents: set[str]) -> list[dict]:
+    """Format 2 strategy: native function-calling token payloads."""
+    calls: list[dict] = []
 
     # Format 2: <|tool_call|> or <tool_call> native tokens
     for match in ALT_TOOL_CALL_CONTENT_RE.finditer(text):
@@ -574,6 +566,15 @@ def _extract_tool_calls(text: str) -> list[dict]:
             if arguments:
                 calls.append({"name": tool_name, "arguments": arguments})
 
+    return calls
+
+
+
+
+def _extract_format3_python_calls(text: str, seen_contents: set[str]) -> list[dict]:
+    """Format 3 strategy: Python-style name(...) calls without wrapper tokens."""
+    calls: list[dict] = []
+
     # Format 3: Python-style name(arg1="val1", arg2=123) (no wrapper tokens)
     # This is checked on the full text, not inside a tag wrapper.
     for match in FUNC_CALL_RE.finditer(text):
@@ -586,6 +587,15 @@ def _extract_tool_calls(text: str) -> list[dict]:
         if name:
             arguments = _parse_kwargs(args_text)
             calls.append({"name": name, "arguments": arguments})
+
+    return calls
+
+
+
+
+def _extract_format4_brace_calls(text: str, seen_contents: set[str]) -> list[dict]:
+    """Format 4 strategy: name{...} brace-style calls without wrapper tokens."""
+    calls: list[dict] = []
 
     # Format 4: name{args} or call name{args} (no wrapper tokens)
     # Checked on the full text, not inside a tag wrapper.
@@ -604,6 +614,15 @@ def _extract_tool_calls(text: str) -> list[dict]:
             arguments = _parse_kwargs(args_text)
             calls.append({"name": name, "arguments": arguments})
 
+    return calls
+
+
+
+
+def _extract_format5_dsml_calls(text: str, seen_contents: set[str]) -> list[dict]:
+    """Format 5 strategy: DeepSeek DSML invoke/parameter markup."""
+    calls: list[dict] = []
+
     # Format 5: DeepSeek DSML (Data Structure Markup Language) tool calls.
     # DeepSeek V3.2/V4 native format; some serving stacks return the markup
     # in message.content instead of structured tool_calls.
@@ -620,6 +639,15 @@ def _extract_tool_calls(text: str) -> list[dict]:
             if key:
                 arguments[key] = value
         calls.append({"name": name, "arguments": arguments})
+
+    return calls
+
+
+
+
+def _extract_format6_xml_calls(text: str, seen_contents: set[str]) -> list[dict]:
+    """Format 6 strategy: bare XML invoke/parameter markup."""
+    calls: list[dict] = []
 
     # Format 6: bare XML tool-call blocks (Anthropic/DeepSeek style):
     #   <tool_calls><invoke name="name"><parameter name="k">v</parameter>
@@ -640,6 +668,15 @@ def _extract_tool_calls(text: str) -> list[dict]:
                 arguments[key] = value
         calls.append({"name": name, "arguments": arguments})
 
+    return calls
+
+
+
+
+def _extract_format7_bracket_calls(text: str, seen_contents: set[str]) -> list[dict]:
+    """Format 7 strategy: bracket-wrapped calls, gated on known tool names."""
+    calls: list[dict] = []
+
     # Format 7: bracket-wrapped calls [name(k=v, ...)] (see BRACKET_CALL_RE).
     # Gated on known tool names — config headers ([probe]) and prose with
     # parens must never extract as calls.
@@ -656,6 +693,69 @@ def _extract_tool_calls(text: str) -> list[dict]:
         arguments = _parse_kwargs(bracket_match.group(2).strip())
         calls.append({"name": name, "arguments": arguments})
 
+    return calls
+
+
+
+
+# Ordered strategy table: the historical Format 0..7 ladder, EXACT same
+# order. Each strategy appends its format's calls and mutates the SHARED
+# seen_contents dedupe set passed in by _extract_tool_calls, so the first
+# format to claim a piece of markup emits it and later formats skip it.
+_TOOL_CALL_STRATEGIES = (
+    _extract_format0_template_calls,
+    _extract_format1_fenced_json_calls,
+    _extract_format2_native_token_calls,
+    _extract_format3_python_calls,
+    _extract_format4_brace_calls,
+    _extract_format5_dsml_calls,
+    _extract_format6_xml_calls,
+    _extract_format7_bracket_calls,
+)
+
+
+
+
+def _extract_tool_calls(text: str) -> list[dict]:
+    """Extract tool calls from a model's response text.
+
+    Applies _TOOL_CALL_STRATEGIES in order (the historical Format
+    0..7 ladder) over the same text, sharing ONE seen_contents dedupe
+    set across all formats: the first format to claim a piece of
+    markup emits it, later formats skip it.
+
+    Handles several formats:
+      0. pythonic native-template calls with <|"|>-quoted values
+         (multi-line macro bodies the line-bounded formats cannot see)
+      1. ```tool
+         {"name": "...", "arguments": {...}}
+         ```
+      2. <|tool_call|>{"name": "...", "arguments": {...}} or
+         <|tool_call|> call name{arg1="val1", arg2="val2"}
+         (native function-calling token from DeepSeek, Llama 3.1+, Qwen, etc.)
+      3. name(arg1="val1", arg2=123)
+         (Python-style function call without wrapper tokens)
+      4. name{arg1="val1", arg2="val2"}
+         (brace-style call without wrapper tokens)
+      5. DeepSeek DSML:
+         <||DSML||invoke name="name">
+           <||DSML||parameter name="arg1" string="true">val1</||DSML||parameter>
+         </||DSML||invoke>
+         (DeepSeek V3.2/V4 native format; returned as plain text by some
+         serving stacks instead of structured tool_calls)
+      6. Bare XML:
+         <tool_calls><invoke name="name">
+           <parameter name="arg1">val1</parameter>
+         </invoke></tool_calls>
+         (Anthropic/DeepSeek style, emitted as plain text by models that
+         ignore a no-tools re-prompt)
+      7. Bracket-wrapped [name(k=v, ...)] calls, gated on known tool
+         names (BRACKET_CALL_RE)
+    """
+    calls: list[dict] = []
+    seen_contents: set[str] = set()
+    for strategy in _TOOL_CALL_STRATEGIES:
+        calls.extend(strategy(text, seen_contents))
     calls = _unwrap_generic_tool_calls(calls)
     if calls:
         names = [c["name"] for c in calls]
