@@ -451,7 +451,7 @@ def test_session_config_write_already_included_no_directive():
 def test_approved_new_file_carries_the_include_directive():
     """Gate-path parity (2026-09-30 drift law): the approved result must
     render the SAME include directive as the auto-approve path."""
-    from services.ai_edit_tools import format_approval_result
+    from services.approval import format_approval_result
     content, _ = format_approval_result('config_write', {
         'decision': 'approved', 'summary': 'created new file macros_x.cfg',
         'needs_include': 'macros_x.cfg',
@@ -462,7 +462,7 @@ def test_approved_new_file_carries_the_include_directive():
 
 
 def test_approved_non_create_result_has_no_include_directive():
-    from services.ai_edit_tools import format_approval_result
+    from services.approval import format_approval_result
     content, _ = format_approval_result('config_edit', {
         'decision': 'approved', 'summary': 'set max_accel'})
     assert 'NOT INCLUDED' not in content
@@ -2648,7 +2648,8 @@ def test_approve_accepts_applied_with_advisory():
     compared status != 'applied' and reported the generic 'config
     changed since this proposal'. Advisories ride cards; they never
     block approval (same law as prepare/execute/auto-approve)."""
-    from services.ai_edit_tools import ApprovalRequest, EditSession
+    from services.ai_edit_tools import EditSession
+    from services.approval import ApprovalRequest
 
     ctx = {'printer.cfg': {'content': (
         '[printer]\nkinematics: corexy\n'
@@ -3327,7 +3328,7 @@ class TestRealizedChangeReporting:
         assert 'Realized' in content
 
     def test_approval_result_carries_realized_block(self):
-        from services.ai_edit_tools import format_approval_result
+        from services.approval import format_approval_result
         before = MACRO_CFG
         after = before.replace('max_accel: 1000', 'max_accel: 3000')
         content, _ = format_approval_result('config_edit', {

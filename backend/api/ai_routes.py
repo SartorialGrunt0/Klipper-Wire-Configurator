@@ -30,8 +30,8 @@ from services.ai_context_overflow import (
     preflight_overflow,
 )
 from services.ai_draft_apply import extract_config_code_blocks
+from services import approval as approval_mod  # module alias: 'approval' is the local ApprovalRequest var in the gate/decision rails
 from services.ai_edit_tools import (
-    APPROVAL_TIMEOUT_SECONDS,
     EDIT_NUDGE_TEXT,
     EDIT_NUDGE_TEXT_NATIVE,
     EDIT_PROTOCOL_PROMPT,
@@ -39,12 +39,6 @@ from services.ai_edit_tools import (
     EDIT_TOOL_SPECS,
     EditSession,
     cap_grant_per_applied_write,
-    create_approval,
-    find_approval_for_request,
-    format_approval_result,
-    get_approval,
-    remove_approval,
-    was_decided,
 )
 
 router = APIRouter()
@@ -492,7 +486,7 @@ async def chat_approval_poll(requestId: str = ""):
     """
     if not requestId:
         return {"pending": False}
-    approval = find_approval_for_request(requestId)
+    approval = approval_mod.find_approval_for_request(requestId)
     if approval is None:
         return {"pending": False}
     return {"pending": True, **approval.card_payload()}
@@ -521,12 +515,12 @@ async def chat_approval_decide(req: ApprovalDecisionRequest):
     decline  → accepted immediately; the model loop resumes with an
                honest declined tool result.
     """
-    approval = get_approval(req.approvalId)
+    approval = approval_mod.get_approval(req.approvalId)
     if approval is None:
         # A decided-then-removed card answers already_decided, not
         # not_found (race: the loop completed between the first decision
-        # and this POST). See remove_approval()'s tombstone.
-        if was_decided(req.approvalId):
+        # and this POST). See approval_mod.remove_approval()'s tombstone.
+        if approval_mod.was_decided(req.approvalId):
             return {"status": "already_decided"}
         return {"status": "not_found"}
     if req.decision not in ("approve", "decline"):
@@ -3679,16 +3673,16 @@ async def _run_approval_gate(
         return content, None  # kickback; no card, no wait
 
     op = EditSession.tool_call_to_op(name, tool_call.get("arguments", {}) or {})
-    approval = create_approval(name, op or {}, result, session, request_id)
+    approval = approval_mod.create_approval(name, op or {}, result, session, request_id)
     log.info(
         "Approval card opened | approvalId=%s name=%s file=%s timeout=%ds",
         approval.approval_id, name, result.get("file", ""),
-        int(APPROVAL_TIMEOUT_SECONDS),
+        int(approval_mod.APPROVAL_TIMEOUT_SECONDS),
     )
     try:
-        decision = await approval.wait_or_stop(APPROVAL_TIMEOUT_SECONDS, stop_event)
+        decision = await approval.wait_or_stop(approval_mod.APPROVAL_TIMEOUT_SECONDS, stop_event)
     finally:
-        remove_approval(approval.approval_id)
+        approval_mod.remove_approval(approval.approval_id)
     log.info(
         "Approval resolved | approvalId=%s decision=%s waited=%.1fs",
         approval.approval_id, decision.get("decision"),
@@ -3701,7 +3695,7 @@ async def _run_approval_gate(
         # repeated cards for the same target). Only an approve leaves
         # 'success'.
         session.last_write_outcome = "user_gated"
-    return format_approval_result(name, decision)
+    return approval_mod.format_approval_result(name, decision)
 
 
 # Client-facing tool-call detail records are capped so a huge tool output

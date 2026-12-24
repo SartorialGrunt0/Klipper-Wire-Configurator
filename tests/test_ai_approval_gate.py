@@ -36,8 +36,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import api.ai_routes as ai_routes  # noqa: E402
 from main import app  # noqa: E402
-from services.ai_edit_tools import (  # noqa: E402
-    EditSession,
+from services import approval as approval_mod  # noqa: E402
+from services.ai_edit_tools import EditSession  # noqa: E402
+from services.approval import (  # noqa: E402
     create_approval,
     format_approval_result,
 )
@@ -317,7 +318,7 @@ def test_dormant_gate_manual_edit_clean_reapply(edit_flag):
 
 
 def test_dormant_gate_timeout_auto_declines(edit_flag, monkeypatch):
-    monkeypatch.setattr(ai_routes, 'APPROVAL_TIMEOUT_SECONDS', 0.4)
+    monkeypatch.setattr(approval_mod, 'APPROVAL_TIMEOUT_SECONDS', 0.4)
     t, box = _gate_bg(_call(SET_ACCEL), 'dormant-timeout-1')
     t.join(timeout=10)
     assert 'error' not in box, box['error']
@@ -347,7 +348,7 @@ def test_dormant_gate_one_card_at_a_time(edit_flag):
     t.start()
     card1 = _wait_card('dormant-serial-1')
     assert card1['summary']
-    from services.ai_edit_tools import _pending_approvals
+    from services.approval import _pending_approvals
     only = [a for a in _pending_approvals.values()
             if a.request_id == 'dormant-serial-1']
     assert len(only) == 1
@@ -416,7 +417,7 @@ def test_create_approval_requires_a_running_loop():
 
 
 def test_decline_reason_and_timeout_note_wording():
-    from services.ai_edit_tools import format_approval_result
+    from services.approval import format_approval_result
     content, details = format_approval_result('config_edit', {
         'decision': 'declined', 'reason': 'too aggressive for my frame'})
     assert details is None
@@ -461,7 +462,7 @@ _RUNTIME_ADVISORY = {'severity': 'warning',
 
 
 def test_approved_result_carries_the_runtime_escalation():
-    from services.ai_edit_tools import format_approval_result
+    from services.approval import format_approval_result
     content, details = format_approval_result('config_edit', {
         'decision': 'approved',
         'summary': 'added section [gcode_macro CIRCLE_HOME] to printer.cfg',
@@ -476,7 +477,7 @@ def test_approved_result_carries_the_runtime_escalation():
 
 
 def test_approved_result_keeps_cosmetic_advisories_without_escalation():
-    from services.ai_edit_tools import format_approval_result
+    from services.approval import format_approval_result
     content, _ = format_approval_result('config_edit', {
         'decision': 'approved', 'summary': 'renamed a macro',
         'advisories': [
@@ -492,7 +493,7 @@ def test_approved_result_keeps_cosmetic_advisories_without_escalation():
 
 
 def test_approved_rename_carries_the_stale_caller_directive():
-    from services.ai_edit_tools import format_approval_result
+    from services.approval import format_approval_result
     content, _ = format_approval_result('config_edit', {
         'decision': 'approved',
         'summary': 'renamed [gcode_macro Level_Bed] to [gcode_macro BED_LEVEL]',
@@ -510,7 +511,7 @@ def test_approved_rename_carries_the_stale_caller_directive():
 
 
 def test_approved_result_without_details_is_unchanged():
-    from services.ai_edit_tools import format_approval_result
+    from services.approval import format_approval_result
     content, details = format_approval_result('config_edit', {
         'decision': 'approved', 'summary': 'noop'})
     assert details is None
