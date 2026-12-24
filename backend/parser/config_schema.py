@@ -23,6 +23,12 @@ class ParamType(str, Enum):
 
 @dataclass
 class ParamDef:
+    # Mutable BY DESIGN: `_set_rel` seeds relational constraints on the
+    # shared ParamDef objects at import time and the schema's spread idiom
+    # (SPI_BUS_PARAMS, FAN_BASE_PARAMS, PID_CONTROL_PARAMS) shares one
+    # object across sibling sections. Do not mutate a ParamDef at request
+    # time — after `_seed_relational_constraints()` the definitions are
+    # read-only in practice.
     name: str
     param_type: ParamType = ParamType.STRING
     required: bool = False

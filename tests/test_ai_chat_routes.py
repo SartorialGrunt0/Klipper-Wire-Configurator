@@ -8,6 +8,7 @@ KWC_CONFIG_FALLBACK) were deleted in the Phase-5 gate sweep (2026-09).
 """
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -3282,7 +3283,7 @@ def test_t48b_edit_prose_nudge_via_inert_cfg_draft(monkeypatch):
                                       'key': 'max_velocity', 'value': '300'})
     inert_cfg = ('Here is the fan block you will want:\n'
                  '```cfg\n[heater_fan extra]\nheater: extruder\n'
-                 'pin: PA4\n```\n')
+                 'pin: PA4\n```\n\n</tool_call>')
 
     def fake_post(url, headers, payload):
         payloads.append(payload)
@@ -3312,6 +3313,12 @@ def test_t48b_edit_prose_nudge_via_inert_cfg_draft(monkeypatch):
     last = payloads[2]['messages'][-1]
     assert last['role'] == 'user'
     assert last['content'] == EDIT_NUDGE_TEXT
+    # D-01 review witness: the edit-nudge assistant-history feed runs the
+    # full strip chain — trailing </tool_call> residue must not be fed back.
+    fed = [m for m in payloads[2]['messages'] if m['role'] == 'assistant']
+    assert fed
+    assert all('tool_call' not in str(m.get('content', '')) for m in fed)
+    assert any('fan block' in str(m.get('content', '')) for m in fed)
     assert body['pendingEdits']
     assert body['content'] == 'All set.'
 
@@ -3581,14 +3588,56 @@ def test_t48c_mirror_size_cap_skips_oversize_file(tmp_path, monkeypatch):
     assert ai_routes._mirror_user_config_files() == {"ok.cfg": {"content": "small"}}
 
 
+def test_t48c_mirror_budget_skipped_local_claims_name_from_lower_root(tmp_path, monkeypatch, caplog):
+    """A local file skipped by the size budget still OWNS its rel path and
+    basename: the system copy with the same name must not be armed, because
+    the read resolver serves the local file (local-first). The budget skip
+    is logged so a missing file is always explainable."""
+    sys_dir = tmp_path / "system"
+    loc_dir = tmp_path / "local"
+    sys_dir.mkdir()
+    loc_dir.mkdir()
+    (loc_dir / "shared.cfg").write_text("LOCAL-OVER-BUDGET")
+    (sys_dir / "shared.cfg").write_text("SYSTEM")
+    monkeypatch.setattr(ai_routes, "_MIRROR_MAX_FILE_BYTES", 10)
+    monkeypatch.setattr(mcp_server, "_system_config_path", lambda: sys_dir)
+    monkeypatch.setattr(mcp_server, "LOCAL_CONFIGS_DIR", loc_dir)
+    with caplog.at_level("WARNING"):
+        assert ai_routes._mirror_user_config_files() == {}
+    assert any("over budget cfg" in rec.message for rec in caplog.records)
+
+
+def test_t48c_mirror_local_basename_blocks_lower_root_at_other_rel(tmp_path, monkeypatch):
+    """The read resolver matches a basename ANYWHERE local-first, so local
+    'sub/shared.cfg' owns the request name 'shared.cfg' too — the system
+    root's 'shared.cfg' at a different rel path must not be armed under a
+    name the resolver serves from local."""
+    sys_dir = tmp_path / "system"
+    loc_dir = tmp_path / "local"
+    (loc_dir / "sub").mkdir(parents=True)
+    sys_dir.mkdir()
+    (loc_dir / "sub" / "shared.cfg").write_text("LOCAL-SUB")
+    (sys_dir / "shared.cfg").write_text("SYSTEM")
+    monkeypatch.setattr(mcp_server, "_system_config_path", lambda: sys_dir)
+    monkeypatch.setattr(mcp_server, "LOCAL_CONFIGS_DIR", loc_dir)
+    files = ai_routes._mirror_user_config_files()
+    assert files == {"sub/shared.cfg": {"content": "LOCAL-SUB"}}
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses mode bits")
 def test_t48c_mirror_unreadable_cfg_file_skipped_sibling_survives(tmp_path, monkeypatch):
     scan = tmp_path / "scan"
     scan.mkdir()
-    (scan / "broken.cfg").mkdir()  # rglob finds it; read_bytes raises IsADirectoryError
+    broken = scan / "broken.cfg"
+    broken.write_text("B")
+    broken.chmod(0)  # read_bytes fails -> OSError skip branch, sibling survives
     (scan / "good.cfg").write_text("G")
     monkeypatch.setattr(mcp_server, "_system_config_path", lambda: scan)
     monkeypatch.setattr(mcp_server, "LOCAL_CONFIGS_DIR", tmp_path / "none")
-    assert ai_routes._mirror_user_config_files() == {"good.cfg": {"content": "G"}}
+    try:
+        assert ai_routes._mirror_user_config_files() == {"good.cfg": {"content": "G"}}
+    finally:
+        broken.chmod(0o644)
 
 
 def test_t48c_mirror_unreadable_scan_dir_oserror_branch(tmp_path, monkeypatch):

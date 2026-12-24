@@ -683,3 +683,28 @@ def test_truncated_xml_tool_calls_block_never_reaches_the_bubble(monkeypatch):
     assert body['content'] == 'The bed mesh area is 250x250.'
     assert '<tool_calls' not in body['content']
     assert '<invoke' not in body['content']
+
+
+def test_continue_intent_guard_sees_through_truncated_tool_fence():
+    """Regression pin: the intent guard runs the full ordered chain, so a
+    promise followed by a truncated ```tool fence is still detected. (Pin,
+    not a RED witness for PR #69 — the guard already ran the full chain at
+    PR #69's base; the changed sites were the clean_prior history feeds,
+    pinned in tests/test_ai_progress_ack_guard.py.)"""
+    text = (
+        'I will now update the fan config.\n\n'
+        '```tool\n'
+        '{"name": "config_write", "arguments": {"file": "printer.cfg", "content": "["'
+    )
+    assert ai_routes._ends_with_continue_intent(text) is True
+
+
+def test_continue_intent_guard_still_ignores_answers_with_tool_fence_tail():
+    """Positive twin: a full answer (promise early, answer last) stays
+    non-continue-intent even when a fenced block follows the answer."""
+    text = (
+        'I will check the docs. Here is what it means: horizontal_move_z is the '
+        'Z hop.\n\n```tool\n{"name": "search_klipper_docs", "arguments": {"query": "x"}}'
+    )
+    assert ai_routes._ends_with_continue_intent(text) is False
+

@@ -89,10 +89,21 @@ describe('sectionGroups drift law (import, do not restate)', () => {
     for (const [name, text] of [['AddMenu', addMenu], ['SettingsPanel', settings]] as const) {
       expect(text, name).toMatch(/from '\.\.\/constants\/sectionGroups'/);
       expect(text, name).not.toMatch(/const\s+(BASE_SUB_COMPONENT_GROUPS|BASE_SUB_COMPONENT_QUICK|FEATURE_TYPES|FEATURE_QUICK|SIDEBAR_GROUP_NAMES)\b/);
-      expect(text, name).not.toMatch(/const\s+(CARTESIAN_STEPPERS|DELTA_STEPPERS)\b/);
+      expect(text, name).not.toMatch(/const\s+(CARTESIAN_STEPPERS_QUICK|DELTA_STEPPERS_QUICK|DELTA_KINEMATICS_QUICK|CARTESIAN_STEPPERS|DELTA_STEPPERS)\b/);
       expect(text, name).not.toContain("'tmc2660'");
       expect(text, name).not.toContain("'pca9533'");
     }
+  });
+
+  it('pins display_status as a feature type, never a sub-component type', () => {
+    expect(FEATURE_TYPES.has('display_status')).toBe(true);
+    expect(SUB_COMPONENT_TYPES.has('display_status')).toBe(false);
+  });
+
+  it('AddMenu classifies sections by the shared FEATURE_TYPES table', () => {
+    const addMenu = src('../../components/AddMenu.tsx');
+    expect(addMenu).toMatch(/FEATURE_TYPES as FEATURE_TYPE_SET/);
+    expect(addMenu).toMatch(/FEATURE_TYPE_SET\.has\(sec\.section_type\)/);
   });
 
   it('graphBuilder and graphStore delegate classification to the shared module', () => {

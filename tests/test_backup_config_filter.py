@@ -6,8 +6,11 @@ listed: the native listing endpoint (native_services.list_config_files) and
 the MCP user-config tools (list_user_configs, search_user_configs,
 read_user_config via _resolve_user_config_file).
 """
+import os
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
@@ -158,6 +161,52 @@ def test_iter_user_config_files_skips_missing_and_none_roots(tmp_path):
         scan_dir=tmp_path / "missing", system_path=system,
     )) == [(system / "a.cfg", "a.cfg", "pi-native")]
     assert list(iter_user_config_files(scan_dir=None, system_path=None)) == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses mode bits")
+def test_iter_user_config_files_warns_and_skips_unreadable_root(tmp_path, caplog):
+    """A REAL unreadable (mode 000) root is skipped WITH a warning.
+    Path.rglob swallows PermissionError and returns [] (pathlib probe),
+    so os.walk's onerror is what keeps the diagnostic alive."""
+    system = tmp_path / "system_config"
+    system.mkdir()
+    (system / "a.cfg").write_text("A")
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    (bad / "hidden.cfg").write_text("H")
+    bad.chmod(0)
+    try:
+        with caplog.at_level("WARNING"):
+            files = list(iter_user_config_files(scan_dir=bad, system_path=system))
+    finally:
+        bad.chmod(0o755)
+    assert files == [(system / "a.cfg", "a.cfg", "pi-native")]
+    assert any(
+        "iter_user_config_files: skipping unreadable path" in rec.message
+        for rec in caplog.records
+    )
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses mode bits")
+def test_iter_user_config_files_warns_unreadable_subdir_keeps_readable_files(
+    tmp_path, caplog,
+):
+    root = tmp_path / "root"
+    locked = root / "locked"
+    locked.mkdir(parents=True)
+    (root / "ok.cfg").write_text("O")
+    (locked / "x.cfg").write_text("X")
+    locked.chmod(0)
+    try:
+        with caplog.at_level("WARNING"):
+            files = list(iter_user_config_files(scan_dir=root))
+    finally:
+        locked.chmod(0o755)
+    assert [(path.name, rel) for path, rel, _ in files] == [("ok.cfg", "ok.cfg")]
+    assert any(
+        "iter_user_config_files: skipping unreadable path" in rec.message
+        for rec in caplog.records
+    )
 
 
 def test_listing_search_and_resolution_agree_on_duplicate_name(tmp_path, monkeypatch):
