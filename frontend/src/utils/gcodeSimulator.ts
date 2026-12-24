@@ -713,165 +713,174 @@ function normalizeRuntimeHomedAxes(homedAxes: string[]): string[] {
   return HOMING_AXES.filter((axis) => axisSet.has(axis));
 }
 
+type PlannerCommandEffect = (command: ParsedGcodeCommand, plannerState: PlannerState) => void;
+
+/** CLEAR_PAUSE, RESUME and CANCEL_PRINT all just leave the paused state. */
+const endPauseEffect: PlannerCommandEffect = (_command, plannerState) => {
+  plannerState.isPaused = false;
+};
+
+/** FIRMWARE_RESTART / RESTART rebuild every tracked planner field. */
+const restartPlannerEffect: PlannerCommandEffect = (_command, plannerState) => {
+  plannerState.homedAxes.clear();
+  plannerState.absoluteMoves = true;
+  plannerState.absoluteExtrusion = true;
+  plannerState.bedCurrent = 25;
+  plannerState.bedTarget = 0;
+  plannerState.fanSpeed = 0;
+  plannerState.nozzleCurrent = 25;
+  plannerState.nozzleTarget = 0;
+  plannerState.activeExtruder = DEFAULT_EXTRUDER_NAME;
+  plannerState.isPaused = false;
+  plannerState.savedStates = {};
+};
+
+/**
+ * Per-command planner state effects, keyed by the (upper-case) G-code command
+ * name. Commands absent from this table mutate no planner state at all
+ * (default passthrough in applyPlannerCommandEffects). Each entry preserves
+ * the exact semantics of the case it replaces.
+ */
+const PLANNER_EFFECTS: Record<string, PlannerCommandEffect> = {
+  // Deliberate as-is: home only the axes named in the params; a G28 with no
+  // axis letters falls back to every configured HOMING_AXES entry, mirroring
+  // Klipper's bare-G28-homes-all behavior.
+  G28: (command, plannerState) => {
+    const requestedAxes = getRequestedAxes(command.params);
+    const axesToHome = requestedAxes.length > 0 ? requestedAxes : HOMING_AXES;
+    for (const axis of axesToHome) {
+      plannerState.homedAxes.add(axis);
+    }
+  },
+  G90: (_command, plannerState) => {
+    plannerState.absoluteMoves = true;
+  },
+  G91: (_command, plannerState) => {
+    plannerState.absoluteMoves = false;
+  },
+  M82: (_command, plannerState) => {
+    plannerState.absoluteExtrusion = true;
+  },
+  M83: (_command, plannerState) => {
+    plannerState.absoluteExtrusion = false;
+  },
+  M104: (command, plannerState) => {
+    const target = asNumber(command.params.S);
+    if (target !== null) {
+      plannerState.nozzleTarget = target;
+    }
+  },
+  M109: (command, plannerState) => {
+    const target = asNumber(command.params.S);
+    if (target !== null) {
+      plannerState.nozzleTarget = target;
+      plannerState.nozzleCurrent = target;
+    }
+  },
+  M140: (command, plannerState) => {
+    const target = asNumber(command.params.S);
+    if (target !== null) {
+      plannerState.bedTarget = target;
+    }
+  },
+  M190: (command, plannerState) => {
+    const target = asNumber(command.params.S);
+    if (target !== null) {
+      plannerState.bedTarget = target;
+      plannerState.bedCurrent = target;
+    }
+  },
+  M106: (command, plannerState) => {
+    const value = Math.max(0, Math.min(255, asNumber(command.params.S) ?? 255));
+    plannerState.fanSpeed = value / 255;
+  },
+  M107: (_command, plannerState) => {
+    plannerState.fanSpeed = 0;
+  },
+  SET_FAN_SPEED: (command, plannerState) => {
+    const speed = Math.max(0, Math.min(1, Number(command.params.SPEED) || 0));
+    plannerState.fanSpeed = speed;
+  },
+  TURN_OFF_HEATERS: (_command, plannerState) => {
+    plannerState.bedTarget = 0;
+    plannerState.nozzleTarget = 0;
+  },
+  SAVE_GCODE_STATE: (command, plannerState) => {
+    const name = command.params.NAME || 'default';
+    plannerState.savedStates[name] = {
+      absoluteMoves: plannerState.absoluteMoves,
+      absoluteExtrusion: plannerState.absoluteExtrusion,
+    };
+  },
+  RESTORE_GCODE_STATE: (command, plannerState) => {
+    const name = command.params.NAME || 'default';
+    const savedState = plannerState.savedStates[name];
+    if (savedState) {
+      plannerState.absoluteMoves = savedState.absoluteMoves;
+      plannerState.absoluteExtrusion = savedState.absoluteExtrusion;
+    }
+  },
+  SET_GCODE_VARIABLE: (command, plannerState) => {
+    const macroName = command.params.MACRO?.trim();
+    const variableName = command.params.VARIABLE?.trim();
+    if (!macroName || !variableName) {
+      return;
+    }
+    const header = `gcode_macro ${macroName}`;
+    const nextMacroVariables = {
+      ...asRecord(plannerState.macroVariables[header]),
+    };
+    setContextVariants(nextMacroVariables, variableName, parseConfiguredValue(command.params.VALUE || ''));
+    plannerState.macroVariables[header] = nextMacroVariables;
+  },
+  SAVE_VARIABLE: (command, plannerState) => {
+    const variableName = command.params.VARIABLE?.trim();
+    if (!variableName) {
+      return;
+    }
+    plannerState.saveVariables = {
+      ...plannerState.saveVariables,
+      [variableName]: parseConfiguredValue(command.params.VALUE || ''),
+    };
+  },
+  PAUSE: (_command, plannerState) => {
+    plannerState.isPaused = true;
+  },
+  CLEAR_PAUSE: endPauseEffect,
+  RESUME: endPauseEffect,
+  CANCEL_PRINT: endPauseEffect,
+  ACTIVATE_EXTRUDER: (command, plannerState) => {
+    plannerState.activeExtruder = command.params.EXTRUDER || command.params.NAME || plannerState.activeExtruder;
+  },
+  SET_HEATER_TEMPERATURE: (command, plannerState) => {
+    const heaterName = command.params.HEATER || command.params.HEATER_NAME;
+    const target = asNumber(command.params.TARGET) ?? asNumber(command.params.S);
+    if (target === null) {
+      return;
+    }
+    if (isBedHeater(heaterName)) {
+      plannerState.bedTarget = target;
+    } else if (isExtruderHeater(heaterName, plannerState.activeExtruder)) {
+      plannerState.nozzleTarget = target;
+    }
+  },
+  SET_KINEMATIC_POSITION: (command, plannerState) => {
+    const requestedAxes = getRequestedAxes(command.params);
+    for (const axis of requestedAxes) {
+      plannerState.homedAxes.add(axis);
+    }
+  },
+  FIRMWARE_RESTART: restartPlannerEffect,
+  RESTART: restartPlannerEffect,
+};
+
+/**
+ * Apply the planner state effect of a parsed command via the PLANNER_EFFECTS
+ * dispatch table. Commands with no table entry are inert (default
+ * passthrough), exactly as the old switch's default arm.
+ */
 function applyPlannerCommandEffects(command: ParsedGcodeCommand, plannerState: PlannerState) {
-  switch (command.command) {
-    case 'G28': {
-      const requestedAxes = getRequestedAxes(command.params);
-      const axesToHome = requestedAxes.length > 0 ? requestedAxes : HOMING_AXES;
-      for (const axis of axesToHome) {
-        plannerState.homedAxes.add(axis);
-      }
-      break;
-    }
-    case 'G90':
-      plannerState.absoluteMoves = true;
-      break;
-    case 'G91':
-      plannerState.absoluteMoves = false;
-      break;
-    case 'M82':
-      plannerState.absoluteExtrusion = true;
-      break;
-    case 'M83':
-      plannerState.absoluteExtrusion = false;
-      break;
-    case 'M104': {
-      const target = asNumber(command.params.S);
-      if (target !== null) {
-        plannerState.nozzleTarget = target;
-      }
-      break;
-    }
-    case 'M109': {
-      const target = asNumber(command.params.S);
-      if (target !== null) {
-        plannerState.nozzleTarget = target;
-        plannerState.nozzleCurrent = target;
-      }
-      break;
-    }
-    case 'M140': {
-      const target = asNumber(command.params.S);
-      if (target !== null) {
-        plannerState.bedTarget = target;
-      }
-      break;
-    }
-    case 'M190': {
-      const target = asNumber(command.params.S);
-      if (target !== null) {
-        plannerState.bedTarget = target;
-        plannerState.bedCurrent = target;
-      }
-      break;
-    }
-    case 'M106': {
-      const value = Math.max(0, Math.min(255, asNumber(command.params.S) ?? 255));
-      plannerState.fanSpeed = value / 255;
-      break;
-    }
-    case 'M107':
-      plannerState.fanSpeed = 0;
-      break;
-    case 'SET_FAN_SPEED': {
-      const speed = Math.max(0, Math.min(1, Number(command.params.SPEED) || 0));
-      plannerState.fanSpeed = speed;
-      break;
-    }
-    case 'TURN_OFF_HEATERS':
-      plannerState.bedTarget = 0;
-      plannerState.nozzleTarget = 0;
-      break;
-    case 'SAVE_GCODE_STATE': {
-      const name = command.params.NAME || 'default';
-      plannerState.savedStates[name] = {
-        absoluteMoves: plannerState.absoluteMoves,
-        absoluteExtrusion: plannerState.absoluteExtrusion,
-      };
-      break;
-    }
-    case 'RESTORE_GCODE_STATE': {
-      const name = command.params.NAME || 'default';
-      const savedState = plannerState.savedStates[name];
-      if (savedState) {
-        plannerState.absoluteMoves = savedState.absoluteMoves;
-        plannerState.absoluteExtrusion = savedState.absoluteExtrusion;
-      }
-      break;
-    }
-    case 'SET_GCODE_VARIABLE': {
-      const macroName = command.params.MACRO?.trim();
-      const variableName = command.params.VARIABLE?.trim();
-      if (!macroName || !variableName) {
-        break;
-      }
-      const header = `gcode_macro ${macroName}`;
-      const nextMacroVariables = {
-        ...asRecord(plannerState.macroVariables[header]),
-      };
-      setContextVariants(nextMacroVariables, variableName, parseConfiguredValue(command.params.VALUE || ''));
-      plannerState.macroVariables[header] = nextMacroVariables;
-      break;
-    }
-    case 'SAVE_VARIABLE': {
-      const variableName = command.params.VARIABLE?.trim();
-      if (!variableName) {
-        break;
-      }
-      plannerState.saveVariables = {
-        ...plannerState.saveVariables,
-        [variableName]: parseConfiguredValue(command.params.VALUE || ''),
-      };
-      break;
-    }
-    case 'PAUSE':
-      plannerState.isPaused = true;
-      break;
-    case 'CLEAR_PAUSE':
-    case 'RESUME':
-    case 'CANCEL_PRINT':
-      plannerState.isPaused = false;
-      break;
-    case 'ACTIVATE_EXTRUDER':
-      plannerState.activeExtruder = command.params.EXTRUDER || command.params.NAME || plannerState.activeExtruder;
-      break;
-    case 'SET_HEATER_TEMPERATURE': {
-      const heaterName = command.params.HEATER || command.params.HEATER_NAME;
-      const target = asNumber(command.params.TARGET) ?? asNumber(command.params.S);
-      if (target === null) {
-        break;
-      }
-      if (isBedHeater(heaterName)) {
-        plannerState.bedTarget = target;
-      } else if (isExtruderHeater(heaterName, plannerState.activeExtruder)) {
-        plannerState.nozzleTarget = target;
-      }
-      break;
-    }
-    case 'SET_KINEMATIC_POSITION': {
-      const requestedAxes = getRequestedAxes(command.params);
-      for (const axis of requestedAxes) {
-        plannerState.homedAxes.add(axis);
-      }
-      break;
-    }
-    case 'FIRMWARE_RESTART':
-    case 'RESTART':
-      plannerState.homedAxes.clear();
-      plannerState.absoluteMoves = true;
-      plannerState.absoluteExtrusion = true;
-      plannerState.bedCurrent = 25;
-      plannerState.bedTarget = 0;
-      plannerState.fanSpeed = 0;
-      plannerState.nozzleCurrent = 25;
-      plannerState.nozzleTarget = 0;
-      plannerState.activeExtruder = DEFAULT_EXTRUDER_NAME;
-      plannerState.isPaused = false;
-      plannerState.savedStates = {};
-      break;
-    default:
-      break;
-  }
+  PLANNER_EFFECTS[command.command]?.(command, plannerState);
 }
 
 function parseTemplateAwareGcodeLine(
