@@ -13,6 +13,16 @@ import type {
 } from '../types/macroDesigner';
 import { logMacroDesignerEvent } from './macroDesignerLog';
 import { findPathZoneHit, findZoneHit, isPointInBounds, isPointInMoveBounds, parseMacroVariables } from './macroDesigner';
+import {
+  extractBracketExpression,
+  findTopLevelBinaryCharacter,
+  findTopLevelOperator,
+  findTemplateExpressionEnd,
+  isBalancedCallExpression,
+  splitTopLevelByCharacter,
+  splitTopLevelByKeyword,
+  stripEnclosingParens,
+} from './expressionScan';
 
 export function parseParams(tokens: string[]): Record<string, string> {
   const params: Record<string, string> = {};
@@ -1048,234 +1058,6 @@ function applyPlannerCommandEffects(command: ParsedGcodeCommand, plannerState: P
   }
 }
 
-function isWordBoundary(char: string | undefined): boolean {
-  return !char || /[^A-Za-z0-9_]/.test(char);
-}
-
-function stripEnclosingParens(expression: string): string {
-  let trimmed = expression.trim();
-  while (trimmed.startsWith('(') && trimmed.endsWith(')')) {
-    let depth = 0;
-    let inSingleQuote = false;
-    let inDoubleQuote = false;
-    let closesAtEnd = true;
-
-    for (let index = 0; index < trimmed.length; index += 1) {
-      const char = trimmed[index];
-      if (char === "'" && !inDoubleQuote) {
-        inSingleQuote = !inSingleQuote;
-        continue;
-      }
-      if (char === '"' && !inSingleQuote) {
-        inDoubleQuote = !inDoubleQuote;
-        continue;
-      }
-      if (inSingleQuote || inDoubleQuote) {
-        continue;
-      }
-      if (char === '(') depth += 1;
-      if (char === ')') {
-        depth -= 1;
-        if (depth === 0 && index < trimmed.length - 1) {
-          closesAtEnd = false;
-          break;
-        }
-      }
-    }
-
-    if (!closesAtEnd || depth !== 0) {
-      break;
-    }
-    trimmed = trimmed.slice(1, -1).trim();
-  }
-  return trimmed;
-}
-
-function splitTopLevelByKeyword(expression: string, keyword: 'and' | 'or' | 'else' | 'if'): string[] {
-  const parts: string[] = [];
-  let start = 0;
-  let depthParen = 0;
-  let depthBracket = 0;
-  let depthBrace = 0;
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-
-  for (let index = 0; index < expression.length; index += 1) {
-    const char = expression[index];
-    if (char === "'" && !inDoubleQuote) {
-      inSingleQuote = !inSingleQuote;
-      continue;
-    }
-    if (char === '"' && !inSingleQuote) {
-      inDoubleQuote = !inDoubleQuote;
-      continue;
-    }
-    if (inSingleQuote || inDoubleQuote) {
-      continue;
-    }
-
-    if (char === '(') depthParen += 1;
-    if (char === ')') depthParen -= 1;
-    if (char === '[') depthBracket += 1;
-    if (char === ']') depthBracket -= 1;
-    if (char === '{') depthBrace += 1;
-    if (char === '}') depthBrace -= 1;
-
-    if (depthParen !== 0 || depthBracket !== 0 || depthBrace !== 0) {
-      continue;
-    }
-
-    if (
-      expression.slice(index, index + keyword.length).toLowerCase() === keyword
-      && isWordBoundary(expression[index - 1])
-      && isWordBoundary(expression[index + keyword.length])
-    ) {
-      parts.push(expression.slice(start, index).trim());
-      start = index + keyword.length;
-      index += keyword.length - 1;
-    }
-  }
-
-  if (parts.length === 0) {
-    return [expression.trim()];
-  }
-
-  parts.push(expression.slice(start).trim());
-  return parts;
-}
-
-function splitTopLevelByCharacter(expression: string, separator: string): string[] {
-  const parts: string[] = [];
-  let start = 0;
-  let depthParen = 0;
-  let depthBracket = 0;
-  let depthBrace = 0;
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-
-  for (let index = 0; index < expression.length; index += 1) {
-    const char = expression[index];
-    if (char === "'" && !inDoubleQuote) {
-      inSingleQuote = !inSingleQuote;
-      continue;
-    }
-    if (char === '"' && !inSingleQuote) {
-      inDoubleQuote = !inDoubleQuote;
-      continue;
-    }
-    if (inSingleQuote || inDoubleQuote) {
-      continue;
-    }
-
-    if (char === '(') depthParen += 1;
-    if (char === ')') depthParen -= 1;
-    if (char === '[') depthBracket += 1;
-    if (char === ']') depthBracket -= 1;
-    if (char === '{') depthBrace += 1;
-    if (char === '}') depthBrace -= 1;
-
-    if (depthParen === 0 && depthBracket === 0 && depthBrace === 0 && char === separator) {
-      parts.push(expression.slice(start, index).trim());
-      start = index + 1;
-    }
-  }
-
-  if (parts.length === 0) {
-    return [expression.trim()];
-  }
-
-  parts.push(expression.slice(start).trim());
-  return parts;
-}
-
-function findTopLevelBinaryCharacter(expression: string, operators: string[]): { index: number; operator: string } | null {
-  let depthParen = 0;
-  let depthBracket = 0;
-  let depthBrace = 0;
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-
-  for (let index = expression.length - 1; index >= 0; index -= 1) {
-    const char = expression[index];
-    if (char === "'" && !inDoubleQuote) {
-      inSingleQuote = !inSingleQuote;
-      continue;
-    }
-    if (char === '"' && !inSingleQuote) {
-      inDoubleQuote = !inDoubleQuote;
-      continue;
-    }
-    if (inSingleQuote || inDoubleQuote) {
-      continue;
-    }
-
-    if (char === ')') depthParen += 1;
-    if (char === '(') depthParen -= 1;
-    if (char === ']') depthBracket += 1;
-    if (char === '[') depthBracket -= 1;
-    if (char === '}') depthBrace += 1;
-    if (char === '{') depthBrace -= 1;
-
-    if (depthParen !== 0 || depthBracket !== 0 || depthBrace !== 0 || !operators.includes(char)) {
-      continue;
-    }
-
-    if (index === 0) {
-      continue;
-    }
-
-    const previous = expression.slice(0, index).trimEnd().slice(-1);
-    if (!previous || '([{,+-*/%<>=:'.includes(previous)) {
-      continue;
-    }
-
-    return { index, operator: char };
-  }
-
-  return null;
-}
-
-function findTopLevelOperator(expression: string, operators: string[]): { index: number; operator: string } | null {
-  let depthParen = 0;
-  let depthBracket = 0;
-  let depthBrace = 0;
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-
-  for (let index = 0; index < expression.length; index += 1) {
-    const char = expression[index];
-    if (char === "'" && !inDoubleQuote) {
-      inSingleQuote = !inSingleQuote;
-      continue;
-    }
-    if (char === '"' && !inSingleQuote) {
-      inDoubleQuote = !inDoubleQuote;
-      continue;
-    }
-    if (inSingleQuote || inDoubleQuote) {
-      continue;
-    }
-
-    if (char === '(') depthParen += 1;
-    if (char === ')') depthParen -= 1;
-    if (char === '[') depthBracket += 1;
-    if (char === ']') depthBracket -= 1;
-    if (char === '{') depthBrace += 1;
-    if (char === '}') depthBrace -= 1;
-
-    if (depthParen !== 0 || depthBracket !== 0 || depthBrace !== 0) {
-      continue;
-    }
-
-    const match = operators.find((operator) => expression.slice(index, index + operator.length) === operator);
-    if (match) {
-      return { index, operator: match };
-    }
-  }
-
-  return null;
-}
-
 function coerceBoolean(value: unknown): boolean | null {
   if (isUnresolved(value)) {
     return null;
@@ -1355,41 +1137,6 @@ function evaluateMembership(left: unknown, right: unknown): boolean | null {
       || Object.prototype.hasOwnProperty.call(right, left.toLowerCase())
       || Object.prototype.hasOwnProperty.call(right, left.toUpperCase());
   }
-  return null;
-}
-
-function extractBracketExpression(expression: string, startIndex: number): { content: string; nextIndex: number } | null {
-  let depth = 0;
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-
-  for (let index = startIndex; index < expression.length; index += 1) {
-    const char = expression[index];
-    if (char === "'" && !inDoubleQuote) {
-      inSingleQuote = !inSingleQuote;
-      continue;
-    }
-    if (char === '"' && !inSingleQuote) {
-      inDoubleQuote = !inDoubleQuote;
-      continue;
-    }
-    if (inSingleQuote || inDoubleQuote) {
-      continue;
-    }
-
-    if (char === '[') {
-      depth += 1;
-    } else if (char === ']') {
-      depth -= 1;
-      if (depth === 0) {
-        return {
-          content: expression.slice(startIndex + 1, index),
-          nextIndex: index + 1,
-        };
-      }
-    }
-  }
-
   return null;
 }
 
@@ -2084,43 +1831,6 @@ function assignLoopVariables(target: Record<string, unknown>, names: string[], v
   });
 }
 
-function findTemplateExpressionEnd(line: string, startIndex: number): number {
-  let depthParen = 0;
-  let depthBracket = 0;
-  let depthBrace = 0;
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-
-  for (let index = startIndex; index < line.length; index += 1) {
-    const char = line[index];
-    if (char === "'" && !inDoubleQuote) {
-      inSingleQuote = !inSingleQuote;
-      continue;
-    }
-    if (char === '"' && !inSingleQuote) {
-      inDoubleQuote = !inDoubleQuote;
-      continue;
-    }
-    if (inSingleQuote || inDoubleQuote) {
-      continue;
-    }
-
-    if (char === '(') depthParen += 1;
-    if (char === ')') depthParen -= 1;
-    if (char === '[') depthBracket += 1;
-    if (char === ']') depthBracket -= 1;
-    if (char === '{') depthBrace += 1;
-    if (char === '}') {
-      if (depthBrace === 0 && depthParen === 0 && depthBracket === 0) {
-        return index;
-      }
-      depthBrace -= 1;
-    }
-  }
-
-  return -1;
-}
-
 function stringifyTemplateValue(value: unknown): string {
   if (value == null || isUnresolved(value)) {
     return '';
@@ -2202,36 +1912,6 @@ function parseTemplateAwareGcodeLine(
 
 function extractRawParams(commandRaw: string, commandName: string): string {
   return commandRaw.slice(commandName.length).trim();
-}
-
-function isBalancedCallExpression(expression: string): boolean {
-  let depth = 0;
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-
-  for (let index = 0; index < expression.length; index += 1) {
-    const char = expression[index];
-    if (char === "'" && !inDoubleQuote) {
-      inSingleQuote = !inSingleQuote;
-      continue;
-    }
-    if (char === '"' && !inSingleQuote) {
-      inDoubleQuote = !inDoubleQuote;
-      continue;
-    }
-    if (inSingleQuote || inDoubleQuote) {
-      continue;
-    }
-    if (char === '(') depth += 1;
-    if (char === ')') {
-      depth -= 1;
-      if (depth === 0 && index < expression.length - 1) {
-        return false;
-      }
-    }
-  }
-
-  return depth === 0;
 }
 
 function evaluateTemplateCall(
