@@ -486,19 +486,46 @@ class McpMacroHandlers:
                 yield pname, line_no, token
 
     def _handle_validate_macro(self, args: dict[str, Any]) -> str:
-        """Validate a Klipper gcode_macro for common structural issues."""
+        """Validate a Klipper gcode_macro for common structural issues.
+
+        Staged pipeline: _validate_macro_parse (args, fences, section
+        split) → _validate_macro_resolve (body / render-sim defaults /
+        geometry resolution) → _validate_macro_run (the validation
+        passes in shipped order) → _validate_macro_render (the exact
+        model-visible string).
+        """
         macro_text = args.get("macro_text", "")
         if not macro_text.strip():
             return "Please provide macro text to validate."
 
-        # Accept macros wrapped in fenced code blocks (```cfg or plain ```),
-        # which is how generate_macro_template and the chat cfg-block protocol
-        # deliver them. Validate the block content, not the surrounding fences.
-        fenced = re.findall(r"```(?:cfg|yaml|toml|text)?\s*\n(.*?)```", macro_text, re.DOTALL)
-        if fenced:
-            macro_text = "\n\n".join(block.strip() for block in fenced)
+        parsed = self._validate_macro_parse(macro_text)
+        resolved = self._validate_macro_resolve(args, parsed)
+        run = self._validate_macro_run(parsed, resolved)
+        if isinstance(run, str):
+            return run  # geometry-module skip verdict (pass 6)
+        issues, trace_section = run
+        return self._validate_macro_render(issues, trace_section)
 
-        issues: list[dict[str, str]] = []  # {severity, message}
+    # ── validate_macro: parse → resolve → run → render stages ──────
+
+    @staticmethod
+    def _strip_code_fences(text: str) -> str:
+        """Shared parse step for both macro tools: accept macros wrapped
+        in fenced code blocks (```cfg or plain ```), which is how
+        generate_macro_template and the chat cfg-block protocol deliver
+        them. Structural checks run on the block content, not the
+        surrounding fences."""
+        fenced = re.findall(r"```(?:cfg|yaml|toml|text)?\s*\n(.*?)```",
+                            text, re.DOTALL)
+        if fenced:
+            return "\n\n".join(block.strip() for block in fenced)
+        return text
+
+    def _validate_macro_parse(self, macro_text: str) -> dict:
+        """Parse stage: fence-strip the arg, then split the section this
+        validation is bounded to. Downstream stages read ONLY the views
+        returned here — never the raw arg again."""
+        macro_text = self._strip_code_fences(macro_text)
         lines = macro_text.split("\n")
         header_match = re.search(r"\[gcode_macro\s+(\S+)\]", macro_text)
 
@@ -525,7 +552,79 @@ class McpMacroHandlers:
         code_lines = [ln.strip() for ln in section_lines
                       if ln.strip() and not ln.strip().startswith("#")]
         code_text = "\n".join(code_lines)
+        return {
+            "macro_text": macro_text,
+            "lines": lines,
+            "header_match": header_match,
+            "section_lines": section_lines,
+            "code_lines": code_lines,
+            "code_text": code_text,
+        }
 
+    def _validate_macro_resolve(self, args: dict[str, Any],
+                                parsed: dict) -> dict:
+        """Resolve stage: the validator context — gcode-body extraction,
+        the render-sim declared defaults/variables, and the printer
+        geometry from the call args. Pure resolution (no pass runs);
+        every engine call stays inside _validate_macro_run so the shipped
+        side-effect ordering is untouched."""
+        gcode_body = self._extract_gcode_body(parsed["section_lines"])
+        # PR #43 B-02 same class: params_*/variable_* defaults come
+        # from THIS section only — a sibling macro's params_* must not
+        # answer this macro's reads. (Both are consumed only when the
+        # section HAS a body, so this parse is unconditional.)
+        sim_params: dict[str, str] = {}
+        sim_variables: dict[str, str] = {}
+        for raw in parsed["section_lines"]:
+            stripped_raw = raw.strip()
+            if stripped_raw.startswith("params_"):
+                key, _, value = stripped_raw.partition(":")
+                sim_params[key.strip()[len("params_"):].lower()] = value.strip()
+            elif stripped_raw.lower().startswith("variable_"):
+                key, _, value = stripped_raw.partition(":")
+                sim_variables[key.strip()[len("variable_"):]] = value.strip()
+        return {
+            "gcode_body": gcode_body,
+            "has_body": bool(gcode_body and gcode_body.strip()),
+            "sim_params": sim_params,
+            "sim_variables": sim_variables,
+            "bed_x": args.get("bed_x"),
+            "bed_y": args.get("bed_y"),
+            "max_z": args.get("max_z"),
+            "probe_off_x": args.get("probe_offset_x"),
+            "probe_off_y": args.get("probe_offset_y"),
+            "raw_zones": args.get("no_go_zones"),
+            "runtime_error": str(args.get("runtime_error") or "").strip(),
+        }
+
+    def _validate_macro_run(self, parsed: dict, resolved: dict):
+        """Run stage: the validation passes IN SHIPPED ORDER (1 header,
+        2 Jinja compile, 2b required params, 2c render simulation, 3
+        state pairing, 4 temperatures, the feedrate scan, 5 common
+        issues, 6 move safety, then the 2d traceback channel). Returns
+        (issues, trace_section), or the final geometry-skip string when
+        services.macro_sim cannot be imported mid-pass."""
+        issues: list[dict[str, str]] = []  # {severity, message}
+        issues.extend(self._validate_header_checks(parsed))
+        issues.extend(self._validate_jinja_compile(resolved))
+        issues.extend(self._validate_required_params(resolved))
+        issues.extend(self._validate_render_sim(resolved))
+        issues.extend(self._validate_state_pairing(parsed))
+        issues.extend(self._validate_temperature_checks(parsed))
+        issues.extend(self._validate_feedrate_scan(parsed))
+        issues.extend(self._validate_common_checks(parsed))
+        geometry_skip = self._validate_move_safety(parsed, resolved, issues)
+        if geometry_skip is not None:
+            return geometry_skip
+        trace_section = self._validate_runtime_traceback(parsed, resolved)
+        return issues, trace_section
+
+    @staticmethod
+    def _validate_header_checks(parsed: dict) -> list[dict[str, str]]:
+        """Pass 1: section header + the section-bounded gcode: /
+        description: key checks."""
+        issues: list[dict[str, str]] = []
+        header_match = parsed["header_match"]
         # ── 1. Check section header ──
         if not header_match:
             issues.append({"severity": "error", "message": "Missing or invalid [gcode_macro <name>] header."})
@@ -540,7 +639,7 @@ class McpMacroHandlers:
             # trace) and accepted an indented "gcode:" as a key because it
             # stripped before checking (missed the real defect).
             top_level_keys = set()
-            for line in section_lines:
+            for line in parsed["section_lines"]:
                 key_match = re.match(r"([A-Za-z_][A-Za-z0-9_-]*)\s*:", line)
                 if key_match:
                     top_level_keys.add(key_match.group(1).lower())
@@ -556,22 +655,28 @@ class McpMacroHandlers:
             # MACRO-15 fixture).
             has_description = any(
                 re.match(r"description\s*:", ln, re.IGNORECASE)
-                for ln in section_lines)
+                for ln in parsed["section_lines"])
             if not has_description:
                 issues.append({"severity": "info", "message": f"Macro '{macro_name}' is missing a 'description:' field. Adding one makes the macro self-documenting."})
+        return issues
 
-        # ── 2. Jinja2 template compile (the real Klipper engine) ──
-        # Same env, same Klipper-style comment stripping, same compile entry
-        # as the project validator that gates save (parser/gcode_scan.py
-        # _validate_macro_jinja) — imported, not re-implemented, so this tool
-        # can never drift weaker than the save gate. Substring block-counting
-        # (raw/if/for) used to live here: it false-fired on '{% if %}' inside
-        # comments, missed the dashed '{%- if -%}' form, and could not see any
-        # other syntax error. The compiler subsumes all of it and adds
-        # message + body-relative line.
+    @staticmethod
+    def _validate_jinja_compile(resolved: dict) -> list[dict[str, str]]:
+        """Pass 2: Jinja2 template compile (the real Klipper engine).
+
+        Same env, same Klipper-style comment stripping, same compile entry
+        as the project validator that gates save (parser/gcode_scan.py
+        _validate_macro_jinja) — imported, not re-implemented, so this tool
+        can never drift weaker than the save gate. Substring block-counting
+        (raw/if/for) used to live here: it false-fired on '{% if %}' inside
+        comments, missed the dashed '{%- if -%}' form, and could not see any
+        other syntax error. The compiler subsumes all of it and adds
+        message + body-relative line.
+        """
+        issues: list[dict[str, str]] = []
         from parser.gcode_scan import _compile_macro_template, _strip_inline_comments
 
-        gcode_body = self._extract_gcode_body(section_lines)
+        gcode_body = resolved["gcode_body"]
         if gcode_body is not None and gcode_body.strip():
             compile_error = _compile_macro_template(_strip_inline_comments(gcode_body))
             if compile_error is not None:
@@ -580,16 +685,21 @@ class McpMacroHandlers:
                     "severity": "error",
                     "message": f"Jinja syntax error at gcode body line {body_lineno}: {message}",
                 })
+        return issues
 
-        # ── 2b. Registry required-parameter presence ──
-        # Schema v2 registry params: commands whose params Klipper reads
-        # without a default (gcmd.get('NAME')) are required at runtime.
-        # Lines are scanned exactly like the gcode_registry command scanner
-        # (logical-line joining, comment + Jinja span stripping), so
-        # 'LED={led}' keeps its literal 'LED=' and is never flagged.
-        # Known false-positive class, accepted at warning severity: a command
-        # whose ENTIRE param set is Jinja-built ('SET_LED {led_args}').
-        for pname, line_no, token in self._missing_required_params(gcode_body):
+    def _validate_required_params(self, resolved: dict) -> list[dict[str, str]]:
+        """Pass 2b: registry required-parameter presence.
+
+        Schema v2 registry params: commands whose params Klipper reads
+        without a default (gcmd.get('NAME')) are required at runtime.
+        Lines are scanned exactly like the gcode_registry command scanner
+        (logical-line joining, comment + Jinja span stripping), so
+        'LED={led}' keeps its literal 'LED=' and is never flagged.
+        Known false-positive class, accepted at warning severity: a command
+        whose ENTIRE param set is Jinja-built ('SET_LED {led_args}').
+        """
+        issues: list[dict[str, str]] = []
+        for pname, line_no, token in self._missing_required_params(resolved["gcode_body"]):
             issues.append({
                 "severity": "warning",
                 "message": (
@@ -597,31 +707,23 @@ class McpMacroHandlers:
                     f"'{pname}=' — Klipper raises an error when this line runs."
                 ),
             })
+        return issues
 
-        # ── 2c. Render simulation (the W2 engine, same one the save-gate
-        # validation pass runs): render the body the way Klipper would on a
-        # DEFAULT invocation — printer state UNKNOWN, params from the
-        # section's params_* defaults, the macro's own variable_* entries
-        # as top-level template names (Klipper's cmd(): kwparams starts
-        # from self.variables), unknown conditions both arms — and
-        # validate the RENDERED commands. Catches Jinja that compiles fine
-        # but expands to an empty/unparseable value ('SET_LED ... RED=',
-        # Klipper: 'unable to parse'), which no compile-time check can see.
-        sim_params = {}
-        sim_variables = {}
-        if gcode_body is not None and gcode_body.strip():
+    def _validate_render_sim(self, resolved: dict) -> list[dict[str, str]]:
+        """Pass 2c: render simulation (the W2 engine, same one the
+        save-gate validation pass runs): render the body the way Klipper
+        would on a DEFAULT invocation — printer state UNKNOWN, params
+        from the section's params_* defaults, the macro's own variable_*
+        entries as top-level template names (Klipper's cmd(): kwparams
+        starts from self.variables), unknown conditions both arms — and
+        validate the RENDERED commands. Catches Jinja that compiles fine
+        but expands to an empty/unparseable value ('SET_LED ... RED=',
+        Klipper: 'unable to parse'), which no compile-time check can see.
+        """
+        issues: list[dict[str, str]] = []
+        gcode_body = resolved["gcode_body"]
+        if resolved["has_body"]:
             from parser.macro_render import simulate_macro
-            # PR #43 B-02 same class: params_*/variable_* defaults come
-            # from THIS section only — a sibling macro's params_* must not
-            # answer this macro's reads.
-            for raw in section_lines:
-                stripped_raw = raw.strip()
-                if stripped_raw.startswith("params_"):
-                    key, _, value = stripped_raw.partition(":")
-                    sim_params[key.strip()[len("params_"):].lower()] = value.strip()
-                elif stripped_raw.lower().startswith("variable_"):
-                    key, _, value = stripped_raw.partition(":")
-                    sim_variables[key.strip()[len("variable_"):]] = value.strip()
             simulation = simulate_macro(
                 # PR #43 review A-F4 + T-3: a params_*-derived dict is a
                 # DECLARED DEFAULT (the KWC simulation convention that
@@ -633,8 +735,8 @@ class McpMacroHandlers:
                 # while simulate_macro reported the same text as INFO
                 # param-dependent. An explicit empty default (params_X with
                 # no value) still rides every call and still errors.
-                gcode_body, None, variables=sim_variables,
-                declared_defaults=sim_params,
+                gcode_body, None, variables=resolved["sim_variables"],
+                declared_defaults=resolved["sim_params"],
                 sections=self._sim_project_sections())
             for finding in simulation.findings:
                 where = f"Line {finding.source_line}: " if finding.source_line else ""
@@ -642,9 +744,13 @@ class McpMacroHandlers:
                     "severity": finding.severity,
                     "message": f"{where}rendered default invocation — {finding.message}",
                 })
+        return issues
 
-
-        # ── 3. Save/restore state pairing ──
+    @staticmethod
+    def _validate_state_pairing(parsed: dict) -> list[dict[str, str]]:
+        """Pass 3: SAVE/RESTORE_GCODE_STATE pairing, both directions."""
+        issues: list[dict[str, str]] = []
+        code_text = parsed["code_text"]
         save_count = len(re.findall(r"SAVE_GCODE_STATE", code_text))
         restore_count = len(re.findall(r"RESTORE_GCODE_STATE", code_text))
         if save_count > restore_count:
@@ -653,22 +759,30 @@ class McpMacroHandlers:
             issues.append({"severity": "warning", "message": f"RESTORE_GCODE_STATE is called {restore_count} time(s) without a SAVE_GCODE_STATE in this macro ({save_count} SAVE(s)). Expected for RESUME-style macros restoring state saved by another macro (e.g. PAUSE); otherwise the RESTORE will fail at runtime because no matching saved state exists."})
         if save_count == 0 and re.search(r"\bG1\b", code_text):
             issues.append({"severity": "info", "message": "Macro performs moves but does not use SAVE_GCODE_STATE / RESTORE_GCODE_STATE. Consider wrapping state-changing operations to avoid side effects."})
+        return issues
 
-        # ── 4. Temperature commands ──
-        temp_cmds = re.findall(r"(M104|M109|M140|M190)", code_text)
+    @staticmethod
+    def _validate_temperature_checks(parsed: dict) -> list[dict[str, str]]:
+        """Pass 4: temperature commands without a literal or Jinja S."""
+        issues: list[dict[str, str]] = []
+        temp_cmds = re.findall(r"(M104|M109|M140|M190)", parsed["code_text"])
         for cmd in temp_cmds:
             # Check if S parameter is present (or a variable)
             pattern = cmd + r"\s+S"
-            if not re.search(pattern, macro_text):
+            if not re.search(pattern, parsed["macro_text"]):
                 # Check if it uses a jinja variable for temp
                 var_pattern = cmd + r"\s+\{\%"
-                if not re.search(var_pattern, macro_text):
+                if not re.search(var_pattern, parsed["macro_text"]):
                     issues.append({"severity": "warning", "message": f"'{cmd}' without 'S' temperature parameter may not heat as expected. Use 'M140 S60' or 'M104 S{{TEMP}}'."})
+        return issues
 
-        # Check for G1 E moves without F (feedrate). Inspect the whole line —
-        # a greedy regex previously cut the match at the E coordinate and
-        # missed an F parameter on the same line (e.g. 'G1 X200 Y10 Z0.4 E25 F600').
-        for line in lines:
+    @staticmethod
+    def _validate_feedrate_scan(parsed: dict) -> list[dict[str, str]]:
+        """G1 E moves without F (feedrate). Inspect the whole line —
+        a greedy regex previously cut the match at the E coordinate and
+        missed an F parameter on the same line (e.g. 'G1 X200 Y10 Z0.4 E25 F600')."""
+        issues: list[dict[str, str]] = []
+        for line in parsed["lines"]:
             stripped = line.strip()
             if not stripped or stripped.startswith("#"):
                 continue
@@ -678,8 +792,14 @@ class McpMacroHandlers:
                not re.search(r"\bF\s*[0-9{]", stripped, re.IGNORECASE):
                 issues.append({"severity": "warning",
                                "message": f"Extrusion move without feedrate: '{stripped[:80]}'. Add F parameter to control extrusion speed."})
+        return issues
 
-        # ── 5. Common issues ──
+    @staticmethod
+    def _validate_common_checks(parsed: dict) -> list[dict[str, str]]:
+        """Pass 5: BED_MESH without prior homing + G28 inside a saved
+        state block (comment-blind by design)."""
+        issues: list[dict[str, str]] = []
+        code_lines = parsed["code_lines"]
         # BED_MESH_CALIBRATE without prior G28 (comments ignored)
         if any("BED_MESH_CALIBRATE" in ln for ln in code_lines) and \
            not any(re.search(r"\bG28\b", ln) for ln in code_lines):
@@ -690,7 +810,7 @@ class McpMacroHandlers:
         # 'G28' or 'SAVE_GCODE_STATE' cannot trigger a false positive.
         g28_in_save = False
         save_depth = 0
-        for line in lines:
+        for line in parsed["lines"]:
             stripped = line.strip()
             if not stripped or stripped.startswith("#"):
                 continue
@@ -702,15 +822,23 @@ class McpMacroHandlers:
                 g28_in_save = True
         if g28_in_save:
             issues.append({"severity": "warning", "message": "G28 is used between SAVE_GCODE_STATE and RESTORE_GCODE_STATE. G28 clears the coordinate system, which may make the RESTORE unreliable. Home before saving state instead."})
+        return issues
 
-        # ── 6. Move safety checks (requires printer geometry) ──
-        # Mirrors the Macro Designer's bounds/zone geometry (macro_sim.py).
-        bed_x = args.get("bed_x")
-        bed_y = args.get("bed_y")
-        max_z = args.get("max_z")
-        probe_off_x = args.get("probe_offset_x")
-        probe_off_y = args.get("probe_offset_y")
-        raw_zones = args.get("no_go_zones")
+    @staticmethod
+    def _validate_move_safety(parsed: dict, resolved: dict,
+                              issues: list[dict[str, str]]) -> "str | None":
+        """Pass 6: move safety checks (requires printer geometry).
+        Mirrors the Macro Designer's bounds/zone geometry
+        (macro_sim.py). Appends to `issues`; returns the shipped skip
+        string when services.macro_sim cannot be imported — that verdict
+        REPLACES the whole report (everything after it, including the 2d
+        traceback channel, never runs)."""
+        bed_x = resolved["bed_x"]
+        bed_y = resolved["bed_y"]
+        max_z = resolved["max_z"]
+        probe_off_x = resolved["probe_off_x"]
+        probe_off_y = resolved["probe_off_y"]
+        raw_zones = resolved["raw_zones"]
 
         if bed_x is not None and bed_y is not None and bed_x > 0 and bed_y > 0:
             try:
@@ -747,7 +875,7 @@ class McpMacroHandlers:
             margin_y = (probe_off_y or 0) * 1.5
 
             tracker = MoveTracker()
-            for line in lines:
+            for line in parsed["lines"]:
                 stripped = line.strip()
                 if not stripped or stripped.startswith("#"):
                     continue
@@ -818,7 +946,7 @@ class McpMacroHandlers:
 
             # Probe off-bed detection
             if probe_off_x is not None and probe_off_y is not None:
-                for line in lines:
+                for line in parsed["lines"]:
                     stripped = line.strip().upper()
                     if "BED_MESH_CALIBRATE" in stripped or "PROBE" in stripped or "PROBE_ACCURACY" in stripped or "PROBE_CALIBRATE" in stripped:
                         if probe_off_x < 0 or probe_off_y < 0:
@@ -830,26 +958,30 @@ class McpMacroHandlers:
                                 f"mesh_min/mesh_max that account for the probe offset."
                             })
                             break
+        return None
 
-
-        # ── 2d. Runtime-error traceback (W3): when the caller pastes a
-        # Klipper runtime error alongside the macro, match its quoted
-        # command frame against this macro's rendered default invocation
-        # and attach source provenance. Literal-text extraction only —
-        # an observation channel, never a re-grade of the macro.
+    @staticmethod
+    def _validate_runtime_traceback(parsed: dict,
+                                    resolved: dict) -> str:
+        """Channel 2d: runtime-error traceback (W3) — when the caller
+        pastes a Klipper runtime error alongside the macro, match its
+        quoted command frame against this macro's rendered default
+        invocation and attach source provenance. Literal-text extraction
+        only — an observation channel, never a re-grade of the macro."""
         trace_section = ""
-        runtime_error = str(args.get("runtime_error") or "").strip()
+        runtime_error = resolved["runtime_error"]
+        gcode_body = resolved["gcode_body"]
         if runtime_error and gcode_body is not None and gcode_body.strip():
             from parser.macro_render import (MacroTraceSource,
                                              extract_error_frames,
                                              trace_runtime_error)
             frames = extract_error_frames(runtime_error)
             if frames:
-                hn = re.search(r"\[gcode_macro\s+(\S+)\]", macro_text)
+                hn = re.search(r"\[gcode_macro\s+(\S+)\]", parsed["macro_text"])
                 matches = trace_runtime_error(frames, [MacroTraceSource(
                     name=hn.group(1) if hn else "macro",
-                    body=gcode_body, params=sim_params,
-                    variables=sim_variables)])
+                    body=gcode_body, params=resolved["sim_params"],
+                    variables=resolved["sim_variables"])])
                 if matches:
                     trace_section = (
                         "\n### Runtime error traceback\n"
@@ -865,7 +997,13 @@ class McpMacroHandlers:
                         "No line of this macro renders to the quoted error "
                         "command — the failing line may live in another "
                         "macro or come from a non-default invocation.")
+        return trace_section
 
+    @staticmethod
+    def _validate_macro_render(issues: list[dict[str, str]],
+                              trace_section: str) -> str:
+        """Render stage: same-line dedupe + the grouped model-visible
+        report."""
         # ── 7. Build result ──
         # Dedupe the same-line double report (review B-L6, 2026-11-14):
         # the static 2b required-param pass and the post-render pass
@@ -1151,61 +1289,83 @@ class McpMacroHandlers:
     def _handle_simulate_macro(self, args: dict[str, Any]) -> str:
         """Render a macro on declared invocations and report what
         Klipper would execute (W4R pivot: warnings/info live HERE, not
-        in ambient validation — decision D3)."""
-        from parser.macro_render import simulate_macro
-        from parser.macro_trace import seed_state
+        in ambient validation — decision D3).
 
-        source = None
-        origin = ""
+        Staged pipeline: _sim_parse_args (arg extraction + fences) →
+        _sim_resolve_source (which section, working state first) →
+        _sim_parse_scenarios (invocation shape) → _sim_resolve_environment
+        (hardware inventory + geometry) → _sim_render (blocks + footer).
+        """
+        parsed = self._sim_parse_args(args)
+        source = self._sim_resolve_source(parsed)
+        if isinstance(source, str):
+            return source
+        invocation = self._sim_parse_scenarios(args)
+        if isinstance(invocation, str):
+            return invocation
+        env = self._sim_resolve_environment()
+        return self._sim_render(source, invocation, env)
+
+    # ── simulate_macro: parse → resolve → run → render stages ──────
+
+    def _sim_parse_args(self, args: dict[str, Any]) -> dict:
+        """Parse stage (inputs): the two macro sources plus the fence
+        unwrap of provided text (shared step). Empties resolve to their
+        verdicts downstream."""
         macro_text = str(args.get("macro_text") or "").strip()
-        macro_name = str(args.get("macro") or "").strip()
         if macro_text:
-            fenced = re.findall(
-                r"```(?:cfg|yaml|toml|text)?\s*\n(.*?)```", macro_text,
-                re.DOTALL)
-            if fenced:
-                macro_text = "\n\n".join(b.strip() for b in fenced)
-            source = self._sim_extract_section(macro_text)
+            macro_text = self._strip_code_fences(macro_text)
+        return {"macro_text": macro_text,
+                "macro_name": str(args.get("macro") or "").strip()}
+
+    def _sim_resolve_source(self, parsed: dict):
+        """Resolve stage (source): the section to simulate — provided
+        text first, else working state (staged/draft shadows disk, the
+        same precedence every chat read tool uses), else this host's
+        config files. Returns (full_header, gcode_body, params,
+        variables, origin) or the final not-usable string."""
+        if parsed["macro_text"]:
+            source = self._sim_extract_section(parsed["macro_text"])
             if source is None:
                 return ("macro_text must contain a complete "
                         "[gcode_macro NAME] section — header plus its "
                         "gcode: body — not a bare body fragment.\n\n"
                         + self._SIM_LIMITS)
-            origin = "provided text"
-        elif macro_name:
-            bare = macro_name.strip().strip("[]")
-            if bare.lower().startswith("gcode_macro"):
-                bare = bare.split(None, 1)[-1] if " " in bare else bare
-            # Working state FIRST: staged/draft content shadows disk
-            # (same precedence every chat read tool uses).
-            for path, content in _mcp._working_scan_items():
-                source = self._sim_extract_section(content, bare)
-                if source is not None:
-                    origin = f"working state ({path})"
-                    break
-            if source is None:
-                resolved = self._find_macro_owner(bare)
-                if resolved is not None:
-                    try:
-                        text = resolved.read_text(encoding="utf-8",
-                                                  errors="replace")
-                    except OSError:
-                        text = ""
-                    source = self._sim_extract_section(text, bare)
-                    if source is not None:
-                        origin = f"disk ({resolved.name})"
-            if source is None:
-                return (f"No [gcode_macro {bare}] found in the working "
-                        "state or the config files on this host. Paste the "
-                        "section with macro_text='...' to simulate it "
-                        "anyway.\n\n" + self._SIM_LIMITS)
-        else:
+            return (*source, "provided text")
+        macro_name = parsed["macro_name"]
+        if not macro_name:
             return ("Provide macro='NAME' for an existing macro, or "
                     "macro_text='[gcode_macro ...] ...' for one that does "
                     "not exist yet.\n\n" + self._SIM_LIMITS)
+        bare = macro_name.strip().strip("[]")
+        if bare.lower().startswith("gcode_macro"):
+            bare = bare.split(None, 1)[-1] if " " in bare else bare
+        # Working state FIRST: staged/draft content shadows disk
+        # (same precedence every chat read tool uses).
+        for path, content in _mcp._working_scan_items():
+            source = self._sim_extract_section(content, bare)
+            if source is not None:
+                return (*source, f"working state ({path})")
+        resolved = self._find_macro_owner(bare)
+        if resolved is not None:
+            try:
+                text = resolved.read_text(encoding="utf-8",
+                                          errors="replace")
+            except OSError:
+                text = ""
+            source = self._sim_extract_section(text, bare)
+            if source is not None:
+                return (*source, f"disk ({resolved.name})")
+        return (f"No [gcode_macro {bare}] found in the working "
+                "state or the config files on this host. Paste the "
+                "section with macro_text='...' to simulate it "
+                "anyway.\n\n" + self._SIM_LIMITS)
 
-        sec_header, body, default_params, default_vars = source
-
+    def _sim_parse_scenarios(self, args: dict[str, Any]):
+        """Parse stage (invocation shape): scenario-list recovery, the
+        single-invocation shorthand, and the runs count, validated in
+        shipped order. Returns {scenarios, truncated, runs,
+        invocation_declared} or the final shape-error string."""
         scenarios_raw = args.get("scenarios")
         if isinstance(scenarios_raw, str):
             # Tool channels stringify arrays; recover before refusing.
@@ -1268,12 +1428,24 @@ class McpMacroHandlers:
             return ("runs models CONSECUTIVE calls from ONE starting state — "
                     "pass a single scenario (or none) with runs=N. Use "
                     "scenarios for independent states.\n\n" + self._SIM_LIMITS)
+        # PR #43 review A-F4 (no-invocation law): a params dict is an
+        # AUTHORITATIVE invocation — an empty one makes every undeclared
+        # {params.X} read render EMPTY, which is a real Klipper error only
+        # when a call was actually declared. The caller declared one when
+        # it passed the params key itself (top-level shorthand, even {}) or
+        # listed scenarios (each scenario IS a Klipper call, and Klipper
+        # always passes a params dict on a call). Otherwise params=None:
+        # reads without a declared value stay param-dependent INFO, never
+        # fabricated errors.
+        invocation_declared = (args.get("scenarios") is not None
+                               or args.get("params") is not None)
+        return {"scenarios": scenarios_raw, "truncated": truncated,
+                "runs": runs, "invocation_declared": invocation_declared}
 
-        out: list[str] = [
-            f"# simulate_macro {sec_header}",
-            f"Source: {origin}. Body renders per scenario; line numbers "
-            "are gcode-body lines.",
-        ]
+    def _sim_resolve_environment(self) -> dict:
+        """Resolve stage (environment): hardware sections for mux-target
+        verdicts + the machine profile for the Execution trace, with the
+        inventory provenance that decides the NOTE / geometry wording."""
         # Hardware the loaded project declares, for mux-target verdicts:
         # None = the files cannot decide absence (unresolved include) and
         # the engine stays silent rather than inventing a missing fan.
@@ -1288,7 +1460,19 @@ class McpMacroHandlers:
         profile = self._sim_motion_profile(profile_diag)
         host_geometry = (profile_diag.get("inventory") == "host"
                          and bool(getattr(profile, "bounds", None)))
-        if sections and sections_diag.get("inventory") == "host":
+        return {"sections": sections, "sections_diag": sections_diag,
+                "profile": profile, "host_geometry": host_geometry}
+
+    def _sim_render(self, source: tuple, invocation: dict, env: dict) -> str:
+        """Render stage: title/source lines, the inventory NOTE and
+        truncation notice, the scenario blocks, then the limits footer."""
+        sec_header, body, default_params, default_vars, origin = source
+        out: list[str] = [
+            f"# simulate_macro {sec_header}",
+            f"Source: {origin}. Body renders per scenario; line numbers "
+            "are gcode-body lines.",
+        ]
+        if env["sections"] and env["sections_diag"].get("inventory") == "host":
             # PR #43 review output-truth (sections fallback): with an empty
             # working overlay the inventory came from THIS HOST's config
             # mirror, so a "no [fan_generic] section exists" verdict
@@ -1301,147 +1485,166 @@ class McpMacroHandlers:
                 "section/mux-target and motion/geometry verdicts below "
                 "describe the host config, not necessarily the project "
                 "under discussion.")
-        if truncated:
+        if invocation["truncated"]:
             out.append(f"(scenario list truncated to the cap of "
                        f"{self._SIM_SCENARIO_CAP})")
-        # PR #43 review A-F4 (no-invocation law): a params dict is an
-        # AUTHORITATIVE invocation — an empty one makes every undeclared
-        # {params.X} read render EMPTY, which is a real Klipper error only
-        # when a call was actually declared. The caller declared one when
-        # it passed the params key itself (top-level shorthand, even {}) or
-        # listed scenarios (each scenario IS a Klipper call, and Klipper
-        # always passes a params dict on a call). Otherwise params=None:
-        # reads without a declared value stay param-dependent INFO, never
-        # fabricated errors.
-        invocation_declared = (args.get("scenarios") is not None
-                               or args.get("params") is not None)
-        for idx, sc in enumerate(scenarios_raw, 1):
-            name = f"scenario-{idx}"
-            if not isinstance(sc, dict):
-                # Name the offending field for the model instead of
-                # silently simulating {} (review B-L3, 2026-11-14).
-                out.append("")
-                out.append(f"## {name}")
-                out.append(f"ERROR: scenario #{idx} is {type(sc).__name__}, "
-                           "expected an object with optional keys "
-                           "name / params / printer_state / variables — "
-                           "this scenario was NOT simulated.")
-                continue
-            name = str(sc.get("name") or name)
-            # Members must be mappings: a stringified `params` used to
-            # raise AttributeError inside the dispatcher (round-2 D3).
-            bad = next(((f, type(sc.get(f)).__name__) for f in
-                        ("params", "printer_state", "variables")
-                        if sc.get(f) is not None
-                        and not isinstance(sc.get(f), dict)), None)
-            if bad is not None:
-                out.append("")
-                out.append(f"## {name}")
-                out.append(f"ERROR: scenario #{idx} field '{bad[0]}' is "
-                           f"{bad[1]}, expected an object of key→value — "
-                           "this scenario was NOT simulated.")
-                continue
-            params = dict(default_params)
-            for k, v in (sc.get("params") or {}).items():
-                params[str(k).lower()] = str(v)
-            # A scenario variable can only exist at run time if the
-            # SECTION declares it: Klipper publishes `variable_<name>` as
-            # `<name>` (gcode_macro.py strips the prefix; option names are
-            # lowercased at config parse) and SET_GCODE_VARIABLE refuses
-            # any name outside that set. Injecting anything else renders a
-            # fiction — the SIMTOOL-02 r7 leg "passed" a dead toggle by
-            # declaring `variable_fan_on` against a macro that declared
-            # `fan_on`, and the phantom made both branches look distinct.
-            # Skip the name, keep the render Klipper-true, and say so.
-            declared_vars = {str(k).lower() for k in default_vars}
-            variables = dict(default_vars)
-            undeclared_vars: list[str] = []
-            for k, v in (sc.get("variables") or {}).items():
-                key = str(k)
-                if key.lower() not in declared_vars:
-                    undeclared_vars.append(key)
-                    continue
-                variables[key] = str(v)
-            state = {str(k): v for k, v in (sc.get("printer_state") or {}).items()}
-
-            seq_vars = dict(variables)
-            cmd_sets: list[tuple[str, ...]] = []
-            motion_seed = None
-            # A-F4: the section's params_* defaults are the KWC simulation
-            # convention for documenting the invocation defaults a macro
-            # EXPECTS — not a Klipper runtime mechanism (klippy's
-            # gcode_macro reads only gcode/description/rename_existing/
-            # variable_*; an unknown params_X option is a config ERROR, per
-            # validator.py) — and never a caller declaration. They ride
-            # every simulated call as declared_defaults; `params` becomes
-            # the INVOCATION — None when the caller declared none.
-            call_params = params if invocation_declared else None
-            for run_no in range(1, runs + 1):
-                label = name if runs == 1 else f"call {run_no}"
-                result = simulate_macro(body, call_params,
-                                        variables=seq_vars,
-                                        printer_state=state,
-                                        declared_defaults=default_params,
-                                        sections=sections)
-                # Motion threading: consecutive calls share a printer, so
-                # a resolved trace's final position seeds the next call —
-                # same law as the SET_GCODE_VARIABLE threading below.
-                if motion_seed is not None:
-                    seed_for_call = motion_seed
-                    trace_note = f"carried from call {run_no - 1}"
-                else:
-                    seed_for_call = seed_state(state)[0]
-                    trace_note = ""
-                tr = self._sim_emit_call(
-                    out, label, result, call_params,
-                    state if runs == 1 else None,
-                    seq_vars if runs > 1 else None,
-                    undeclared_vars, declared_vars,
-                    profile, seed_for_call, trace_note,
-                    host_geometry=host_geometry)
-                if tr is not None:
-                    motion_seed = tr.state
-                if runs == 1:
-                    continue
-                cmd_sets.append(self._sim_command_set(result))
-                if run_no == runs:
-                    break
-                # Thread this call's own variable writes into the next one.
-                if result.variants_rendered > 1:
-                    out.append(f"  → state NOT threaded: call {run_no} "
-                               f"rendered {result.variants_rendered} paths "
-                               "(state ambiguous) — later calls start from "
-                               "the same state.")
-                    break
-                changes, notes = self._sim_thread_variables(
-                    result, sec_header, declared_vars, seq_vars)
-                for note in notes:
-                    out.append(f"  - INFO: {note}")
-                if changes:
-                    out.append(f"  → state after call {run_no}: "
-                               + ", ".join(changes))
-                else:
-                    out.append(f"  → state after call {run_no}: unchanged — "
-                               "no SET_GCODE_VARIABLE for this macro "
-                               "rendered, so a repeat call takes the same "
-                               "branch.")
-            if len(cmd_sets) >= 2:
-                out.append("")
-                if cmd_sets[0] != cmd_sets[1]:
-                    changed = max(len(set(cmd_sets[1]) - set(cmd_sets[0])),
-                                  len(set(cmd_sets[0]) - set(cmd_sets[1])), 1)
-                    out.append("Sequence: call 2 vs call 1 -> commands "
-                               f"differ: YES ({changed} line(s) changed)")
-                else:
-                    out.append("Sequence: call 2 vs call 1 -> commands "
-                               "differ: NO (identical command set — the "
-                               "macro does not persist state, so every call "
-                               "takes the same branch)")
-
+        for idx, sc in enumerate(invocation["scenarios"], 1):
+            self._sim_render_scenario(
+                out, idx, sc, sec_header, body,
+                default_params, default_vars,
+                invocation["runs"], invocation["invocation_declared"], env)
         out.append("")
         out.append("---")
         out.append(self._SIM_LIMITS)
         return "\n".join(out)
+
+    def _sim_render_scenario(self, out: list[str], idx: int, sc,
+                             sec_header: str, body: str,
+                             default_params: dict, default_vars: dict,
+                             runs: int, invocation_declared: bool,
+                             env: dict) -> None:
+        """One scenario block: shape gate (errors are named, never
+        simulated away) → declared assumptions → the run sequence."""
+        name = f"scenario-{idx}"
+        if not isinstance(sc, dict):
+            # Name the offending field for the model instead of
+            # silently simulating {} (review B-L3, 2026-11-14).
+            out.append("")
+            out.append(f"## {name}")
+            out.append(f"ERROR: scenario #{idx} is {type(sc).__name__}, "
+                       "expected an object with optional keys "
+                       "name / params / printer_state / variables — "
+                       "this scenario was NOT simulated.")
+            return
+        name = str(sc.get("name") or name)
+        # Members must be mappings: a stringified `params` used to
+        # raise AttributeError inside the dispatcher (round-2 D3).
+        bad = next(((f, type(sc.get(f)).__name__) for f in
+                    ("params", "printer_state", "variables")
+                    if sc.get(f) is not None
+                    and not isinstance(sc.get(f), dict)), None)
+        if bad is not None:
+            out.append("")
+            out.append(f"## {name}")
+            out.append(f"ERROR: scenario #{idx} field '{bad[0]}' is "
+                       f"{bad[1]}, expected an object of key→value — "
+                       "this scenario was NOT simulated.")
+            return
+        params = dict(default_params)
+        for k, v in (sc.get("params") or {}).items():
+            params[str(k).lower()] = str(v)
+        # A scenario variable can only exist at run time if the
+        # SECTION declares it: Klipper publishes `variable_<name>` as
+        # `<name>` (gcode_macro.py strips the prefix; option names are
+        # lowercased at config parse) and SET_GCODE_VARIABLE refuses
+        # any name outside that set. Injecting anything else renders a
+        # fiction — the SIMTOOL-02 r7 leg "passed" a dead toggle by
+        # declaring `variable_fan_on` against a macro that declared
+        # `fan_on`, and the phantom made both branches look distinct.
+        # Skip the name, keep the render Klipper-true, and say so.
+        declared_vars = {str(k).lower() for k in default_vars}
+        variables = dict(default_vars)
+        undeclared_vars: list[str] = []
+        for k, v in (sc.get("variables") or {}).items():
+            key = str(k)
+            if key.lower() not in declared_vars:
+                undeclared_vars.append(key)
+                continue
+            variables[key] = str(v)
+        state = {str(k): v for k, v in (sc.get("printer_state") or {}).items()}
+
+        # A-F4: the section's params_* defaults are the KWC simulation
+        # convention for documenting the invocation defaults a macro
+        # EXPECTS — not a Klipper runtime mechanism (klippy's
+        # gcode_macro reads only gcode/description/rename_existing/
+        # variable_*; an unknown params_X option is a config ERROR, per
+        # validator.py) — and never a caller declaration. They ride
+        # every simulated call as declared_defaults; `params` becomes
+        # the INVOCATION — None when the caller declared none.
+        call_params = params if invocation_declared else None
+        self._sim_run_sequence(out, name, runs, sec_header, body,
+                               call_params, state, variables,
+                               undeclared_vars, declared_vars,
+                               default_params, env)
+
+    def _sim_run_sequence(self, out: list[str], label: str, runs: int,
+                          sec_header: str, body: str,
+                          call_params: "dict | None", state: dict,
+                          variables: dict, undeclared_vars: list[str],
+                          declared_vars: set[str], default_params: dict,
+                          env: dict) -> None:
+        """Run stage: `runs` consecutive simulated invocations of ONE
+        scenario. SET_GCODE_VARIABLE writes and a resolved trace's final
+        position thread between calls (Klipper renders a body completely
+        BEFORE executing, so a write only affects the NEXT call — exactly
+        what this models); the sequence verdict compares call 2's command
+        set against call 1's."""
+        from parser.macro_render import simulate_macro
+        from parser.macro_trace import seed_state
+        seq_vars = dict(variables)
+        cmd_sets: list[tuple[str, ...]] = []
+        motion_seed = None
+        for run_no in range(1, runs + 1):
+            label_run = label if runs == 1 else f"call {run_no}"
+            result = simulate_macro(body, call_params,
+                                    variables=seq_vars,
+                                    printer_state=state,
+                                    declared_defaults=default_params,
+                                    sections=env["sections"])
+            # Motion threading: consecutive calls share a printer, so
+            # a resolved trace's final position seeds the next call —
+            # same law as the SET_GCODE_VARIABLE threading below.
+            if motion_seed is not None:
+                seed_for_call = motion_seed
+                trace_note = f"carried from call {run_no - 1}"
+            else:
+                seed_for_call = seed_state(state)[0]
+                trace_note = ""
+            tr = self._sim_emit_call(
+                out, label_run, result, call_params,
+                state if runs == 1 else None,
+                seq_vars if runs > 1 else None,
+                undeclared_vars, declared_vars,
+                env["profile"], seed_for_call, trace_note,
+                host_geometry=env["host_geometry"])
+            if tr is not None:
+                motion_seed = tr.state
+            if runs == 1:
+                continue
+            cmd_sets.append(self._sim_command_set(result))
+            if run_no == runs:
+                break
+            # Thread this call's own variable writes into the next one.
+            if result.variants_rendered > 1:
+                out.append(f"  → state NOT threaded: call {run_no} "
+                           f"rendered {result.variants_rendered} paths "
+                           "(state ambiguous) — later calls start from "
+                           "the same state.")
+                break
+            changes, notes = self._sim_thread_variables(
+                result, sec_header, declared_vars, seq_vars)
+            for note in notes:
+                out.append(f"  - INFO: {note}")
+            if changes:
+                out.append(f"  → state after call {run_no}: "
+                           + ", ".join(changes))
+            else:
+                out.append(f"  → state after call {run_no}: unchanged — "
+                           "no SET_GCODE_VARIABLE for this macro "
+                           "rendered, so a repeat call takes the same "
+                           "branch.")
+        if len(cmd_sets) >= 2:
+            out.append("")
+            if cmd_sets[0] != cmd_sets[1]:
+                changed = max(len(set(cmd_sets[1]) - set(cmd_sets[0])),
+                              len(set(cmd_sets[0]) - set(cmd_sets[1])), 1)
+                out.append("Sequence: call 2 vs call 1 -> commands "
+                           f"differ: YES ({changed} line(s) changed)")
+            else:
+                out.append("Sequence: call 2 vs call 1 -> commands "
+                           "differ: NO (identical command set — the "
+                           "macro does not persist state, so every call "
+                           "takes the same branch)")
 
     # ── simulate_macro: emission + sequence-state helpers ─────────
 
