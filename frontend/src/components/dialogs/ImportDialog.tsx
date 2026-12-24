@@ -7,6 +7,7 @@ import * as api from '../../services/api';
 import { buildProjectGraph } from '../../utils/graphBuilder';
 import { filterFindings } from '../../utils/validationVisibility';
 import { restoreLayoutAfterRebuild } from '../../utils/layoutPersistence';
+import { loadProjectIntoStores } from '../../services/graphSync';
 import { buildInitialSelection, findOverlappingFiles } from '../../utils/importSelection';
 import { countChangedLines, createConfigPatch } from '../../utils/configDiff';
 import type { ConfigFile } from '../../types/config';
@@ -58,7 +59,6 @@ export default function ImportDialog({ onClose, motion }: ImportDialogProps) {
   } | null>(null);
 
   const [expandedFile, setExpandedFile] = useState<string | null>(null);
-  const { setConfigFile, setValidation } = useConfigStore();
 
   const doImport = useCallback(async (files: File[]) => {
     setStatus('loading');
@@ -88,12 +88,11 @@ export default function ImportDialog({ onClose, motion }: ImportDialogProps) {
         ...useConfigStore.getState().configFiles,
       };
       const importResults: ImportResult[] = [];
+      // Import stages files as unsaved changes — never seed the diff baseline.
+      const loaded = loadProjectIntoStores(projectResult, { setBaseline: false });
+      Object.assign(allConfigs, loaded.allConfigs);
 
       for (const [filename, fileResult] of Object.entries(projectResult.files)) {
-        setConfigFile(filename, fileResult.config);
-        setValidation(filename, fileResult.validation);
-        allConfigs[filename] = fileResult.config;
-
         // NOTE: do NOT set originalText here. Import stages files into the
         // session as unsaved changes; the diff baseline must remain whatever
         // was loaded from the host (Open from Host), so Save diffs against the host copy.
@@ -198,7 +197,7 @@ export default function ImportDialog({ onClose, motion }: ImportDialogProps) {
       setStatus('error');
       setMessage(errorMessage(err, 'Import failed'));
     }
-  }, [setConfigFile, setValidation]);
+  }, []);
 
   const handleFiles = useCallback(async (files: File[], isFolder: boolean) => {
     // Split picks into direct .cfg files and .zip archives

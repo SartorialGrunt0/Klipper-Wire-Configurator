@@ -8,7 +8,7 @@ import { buildProjectGraph } from '../../utils/graphBuilder';
 import { buildLayoutPayload, restoreLayoutAfterRebuild } from '../../utils/layoutPersistence';
 import { isBackupConfigFilename } from '../../utils/backupFiles';
 import { discardReview } from '../../services/changeSetReview';
-import type { ConfigFile, ValidationResult } from '../../types/config';
+import { loadProjectIntoStores } from '../../services/graphSync';
 import Modal from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
 import { errorMessage } from '../../utils/errorMessage';
@@ -29,7 +29,6 @@ export default function OpenFromPiDialog({ onClose, motion }: OpenFromPiDialogPr
   const [clearExisting, setClearExisting] = useState(true);
   const [clearMacroDesignerState, setClearMacroDesignerState] = useState(true);
 
-  const { setConfigFile, setValidation } = useConfigStore();
 
   const persistClearedMacroDesignerState = useCallback(async () => {
     const macroDesignerStore = useMacroDesignerStore.getState();
@@ -126,19 +125,7 @@ export default function OpenFromPiDialog({ onClose, motion }: OpenFromPiDialogPr
 
       const result = await api.readNativeConfigFiles(filenames, pathInput);
 
-      const allConfigs: Record<string, ConfigFile> = {};
-      const allValidations: Record<string, ValidationResult> = {};
-
-      for (const [filename, fileResult] of Object.entries(result.files)) {
-        setConfigFile(filename, fileResult.config);
-        setValidation(filename, fileResult.validation);
-        allConfigs[filename] = fileResult.config;
-        allValidations[filename] = fileResult.validation;
-
-        if (fileResult.raw_text) {
-          useConfigStore.getState().setOriginalText(filename, fileResult.raw_text);
-        }
-      }
+      const { allConfigs, allValidations } = loadProjectIntoStores(result);
 
       // Build graph
       const graphStore = useGraphStore.getState();
@@ -162,7 +149,7 @@ export default function OpenFromPiDialog({ onClose, motion }: OpenFromPiDialogPr
       setStatus('error');
       setMessage(errorMessage(err, 'Import failed'));
     }
-  }, [selected, pathInput, clearExisting, clearMacroDesignerState, persistClearedMacroDesignerState, setConfigFile, setValidation]);
+  }, [selected, pathInput, clearExisting, clearMacroDesignerState, persistClearedMacroDesignerState]);
 
   const toggleFile = (name: string) => {
     setSelected((prev) => ({ ...prev, [name]: !prev[name] }));

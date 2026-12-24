@@ -7,7 +7,7 @@ import * as api from '../../services/api';
 import { buildProjectGraph } from '../../utils/graphBuilder';
 import { buildLayoutPayload, restoreLayoutAfterRebuild } from '../../utils/layoutPersistence';
 import { discardReview } from '../../services/changeSetReview';
-import type { ConfigFile, ValidationResult } from '../../types/config';
+import { loadProjectIntoStores } from '../../services/graphSync';
 import Modal from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
 import { errorMessage } from '../../utils/errorMessage';
@@ -64,19 +64,7 @@ export default function RevertDialog({ onClose, motion }: RevertDialogProps) {
 
       const result = await api.readNativeConfigFiles(filenames, configPath);
 
-      const allConfigs: Record<string, ConfigFile> = {};
-      const allValidations: Record<string, ValidationResult> = {};
-
-      for (const [filename, fileResult] of Object.entries(result.files)) {
-        configStore.setConfigFile(filename, fileResult.config);
-        configStore.setValidation(filename, fileResult.validation);
-        allConfigs[filename] = fileResult.config;
-        allValidations[filename] = fileResult.validation;
-
-        if (fileResult.raw_text) {
-          configStore.setOriginalText(filename, fileResult.raw_text);
-        }
-      }
+      const { allConfigs, allValidations } = loadProjectIntoStores(result);
 
       // Rebuild graph
       const graphStore = useGraphStore.getState();

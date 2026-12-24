@@ -25,6 +25,8 @@ import {
   COLLAPSED_WIDTH,
 } from './constants/graphLayout';
 import * as api from './services/api';
+import { loadProjectIntoStores } from './services/graphSync';
+import { buildProjectGraph } from './utils/graphBuilder';
 import { cssVar } from './utils/theme';
 import HardwareNode from './components/nodes/HardwareNode';
 import SubComponentNode from './components/nodes/SubComponentNode';
@@ -288,24 +290,11 @@ export default function App() {
           schemas = schemaResult.schemas;
         }
 
-        const allConfigs: Record<string, ConfigFile> = {};
-        const allValidations: Record<string, ValidationResult> = {};
         const configStore = useConfigStore.getState();
-
-        for (const [filename, fileResult] of Object.entries(result.files)) {
-          configStore.setConfigFile(filename, fileResult.config);
-          configStore.setValidation(filename, fileResult.validation);
-          allConfigs[filename] = fileResult.config;
-          allValidations[filename] = fileResult.validation;
-
-          if (fileResult.raw_text) {
-            configStore.setOriginalText(filename, fileResult.raw_text);
-          }
-        }
+        const { allConfigs, allValidations } = loadProjectIntoStores(result);
 
         // Build graph from config
         const graphStore = useGraphStore.getState();
-        const { buildProjectGraph } = await import('./utils/graphBuilder');
         buildProjectGraph(allConfigs, graphStore, schemas, allValidations);
 
         // Restore graph positions from the saved layout (content-keyed with
