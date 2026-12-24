@@ -442,6 +442,10 @@ def _preflight_overflow_refusal(ctx: _ChatContext) -> dict | None:
                                          edit_capable=ctx.edit_capable,
                                          skill_active=ctx.skill_state['active'],
                                          macro_skill_active=ctx.macro_skill_state['active'])
+    # Re-resolved list is the one the initial provider payload uses (same as
+    # the pre-CX-01 inline code: its pre-flight resolve shadowed the earlier
+    # catalog resolve).
+    ctx.native_tools = native_tools
     overflow = preflight_overflow(ctx.messages, req.knownContextWindow,
                                   tools=native_tools)
     if overflow is not None:
@@ -1482,7 +1486,10 @@ async def chat_proxy(req: ChatRequest, request: Request):
     _seed_edit_session(ctx)
     _resolve_skill_gates(ctx)
     _resolve_native_tooling(ctx)
-    ctx.messages = ctx.current_messages = _prepare_request_messages(ctx)
+    ctx.messages = _prepare_request_messages(ctx)
+    # Independent list for the turn loop: the pre-CX-01 code copied `messages`
+    # before mutating it (`current_messages = list(messages)`).
+    ctx.current_messages = list(ctx.messages)
     _log_request_summary(ctx)
 
     if _missing_required_api_key(req):

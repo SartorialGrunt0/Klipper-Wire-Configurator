@@ -880,6 +880,9 @@ const PLANNER_EFFECTS: Record<string, PlannerCommandEffect> = {
  * passthrough), exactly as the old switch's default arm.
  */
 function applyPlannerCommandEffects(command: ParsedGcodeCommand, plannerState: PlannerState) {
+  // Own-property check: an inherited Object.prototype key (e.g. "toString")
+  // is not a table entry — the old switch's default arm was inert for it.
+  if (!Object.prototype.hasOwnProperty.call(PLANNER_EFFECTS, command.command)) return;
   PLANNER_EFFECTS[command.command]?.(command, plannerState);
 }
 
