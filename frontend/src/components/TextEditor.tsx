@@ -4,8 +4,6 @@ import { useGraphStore } from '../stores/graphStore';
 import { useVisibility } from '../stores/validationSettingsStore';
 import * as api from '../services/api';
 import ConfigReferenceDialog from './dialogs/ConfigReferenceDialog';
-import { buildProjectGraph } from '../utils/graphBuilder';
-import { restoreLayoutAfterRebuild } from '../utils/layoutPersistence';
 import { acknowledgeableWarning } from '../utils/warningAcknowledgment';
 import { resolveIssueLine } from '../utils/issueLine';
 import { ISSUE_MARKER } from '../utils/issueMarker';
@@ -18,20 +16,15 @@ import { autoScrollDelta } from '../utils/editorAutoScroll';
 import { buildHighlightedHtml, escapeHtml } from '../utils/editorHighlight';
 import { lineSeverities, worstSeverity, type IssueSeverity } from '../utils/issueSummary';
 import { readIssueStripCollapsed, writeIssueStripCollapsed } from '../utils/editorPrefs';
-import { findHits, replaceAll, replaceOne, countHits } from '../utils/findReplace';
 import {
   completionsAt,
   acceptAt,
-  applyCandidate,
-  sameCompletionTarget,
   type CompletionResult,
-  type CompletionSources,
 } from '../utils/configCompletion';
-import { caretLineColumn, measureCaretRect } from '../utils/caretGeometry';
+import { caretLineColumn } from '../utils/caretGeometry';
 import { useGcodeCommandStore } from '../stores/gcodeCommandStore';
-import { headerNameAtLine, sectionAtLine } from '../utils/configOutline';
+import { headerNameAtLine } from '../utils/configOutline';
 import EditorIssueStrip from './EditorIssueStrip';
-import ConfigTree from './ConfigTree';
 import ChatDock from './ChatDock';
 import { ChatBubbleIcon, FileTreeIcon } from './icons';
 import PendingDiffPane, { PendingDiffChip, PendingReviewStrip } from './PendingDiffPane';
@@ -51,7 +44,6 @@ import {
   stripGhostsFromDisplay,
 } from '../utils/reviewDisplay';
 import {
-  foldExternalEdit,
   groupLedgerSections,
   keepRun,
   ledgerFrom,
@@ -72,24 +64,18 @@ import { selectionToReference } from '../utils/chatReferences';
 import { useMediaQuery, WIDE_VIEWPORT_QUERY } from '../hooks/useMediaQuery';
 import type { TextIssue } from '../types/editor';
 import type { ExampleConfig, ConfigFile, ConfigSection, ValidationError } from '../types/config';
-import Modal, { DialogHeader } from './Modal';
-import { CategoryChip } from './CategoryChip';
+import Modal from './Modal';
 import { useDialogMotion } from '../hooks/useDialogMotion';
 import { useViewportClamp } from '../hooks/useViewportClamp';
 import { MOTION } from '../utils/motion';
 import { exportConfigTextWithFallback } from '../utils/exportConfig';
 import { errorMessage } from '../utils/errorMessage';
+import { configToText } from '../utils/configToText';
+import FileSidebar from './FileSidebar';
+import { useEditorCompletion } from '../hooks/useEditorCompletion';
+import { useEditorFindReplace } from '../hooks/useEditorFindReplace';
+import { useEditorFileOps } from '../hooks/useEditorFileOps';
 
-interface SearchResult {
-  file: string;
-  line: number;
-  lineText: string;
-  matchStart: number;
-  matchEnd: number;
-}
-
-/** A pasted line is not something to complete. */
-const MAX_COMPLETION_LINE = 200;
 
 /** How long the pointer must rest on a section header before the docs hover
  *  card pops (300ms kills fly-through popups while staying snappy for
@@ -254,8 +240,6 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     line: number;
     column: number;
   } | null>(null);
-  /** True while an IME candidate window owns the keyboard. */
-  const composingRef = useRef(false);
   const [caret, setCaret] = useState(0);
   // The caret's 1-based LINE (current-line highlight). Derived from the DOM
   // caret on every move in `syncCaret`, not from `caret`: a highlight that
@@ -953,22 +937,6 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
   }, [editText, reviewDisplay, ghostsShowing, ghostDisplayLineSet, issuesByLine, livePending]);
 
 
-  // Text the search/replace acts on (the active file's live textarea text once
-  // it belongs to that file, otherwise the stored text).
-  const scopedTexts = useMemo((): Record<string, string> => {
-    const files = replaceScope === 'all' ? Object.keys(configFiles) : [activeFile];
-    const out: Record<string, string> = {};
-    for (const fn of files) {
-      if (!fn) continue;
-      out[fn] = textForFile(fn);
-    }
-    return out;
-  }, [replaceScope, configFiles, activeFile, textForFile]);
-
-  const findOptions = useMemo(
-    () => ({ caseSensitive: matchCase, wholeWord }),
-    [matchCase, wholeWord],
-  );
 
   // Current text for every file — the navigation tree's outline source.
   const outlineTexts = useMemo((): Record<string, string> => {
@@ -978,27 +946,6 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     }
     return out;
   }, [configFiles, textForFile]);
-
-  // Search results across the scope. Every occurrence on a line is its own row
-  // (the previous implementation reported the first match per line only).
-  const searchResults = useMemo((): SearchResult[] => {
-    if (!searchQuery.trim()) return [];
-    const results: SearchResult[] = [];
-    for (const [fn, fileText] of Object.entries(scopedTexts)) {
-      const lines = fileText.split('\n');
-      for (const hit of findHits(fileText, searchQuery, findOptions)) {
-        results.push({
-          file: fn,
-          line: hit.line,
-          lineText: lines[hit.line - 1] ?? '',
-          matchStart: hit.start,
-          matchEnd: hit.end,
-        });
-        if (results.length >= 200) return results;
-      }
-    }
-    return results;
-  }, [searchQuery, scopedTexts, findOptions]);
 
 
   // Syntax markup + inline severity tints. Findings never restructure the text
@@ -1143,86 +1090,42 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
   const schemas = useConfigStore((s) => s.schemas);
   const gcodeCommands = useGcodeCommandStore((s) => s.commands);
   const loadGcodeCommands = useGcodeCommandStore((s) => s.load);
-  useEffect(() => {
-    void loadGcodeCommands();
-  }, [loadGcodeCommands]);
-
-  // Everything completion can offer, from the project as it is right now.
-  const completionSources = useMemo((): CompletionSources => {
-    const includePaths = new Set<string>();
-    const macroNames = new Set<string>();
-    const usedSectionTypes = new Set<string>();
-    for (const [filename, file] of Object.entries(configFiles)) {
-      includePaths.add(filename);
-      for (const include of file.includes ?? []) includePaths.add(include);
-      for (const section of file.sections ?? []) {
-        if (section.section_type) usedSectionTypes.add(section.section_type);
-        if (section.section_type === 'gcode_macro' && section.section_name) {
-          macroNames.add(section.section_name);
-        }
-      }
-    }
-    return {
-      schemas,
-      includePaths: Array.from(includePaths).sort(),
-      macroNames: Array.from(macroNames).sort(),
-      gcodeCommands,
-      usedSectionTypes: Array.from(usedSectionTypes),
-    };
-  }, [configFiles, schemas, gcodeCommands]);
-
-  // Params the enclosing section already defines — listed, ranked last, never
-  // ghosted. Resolved from the text at the caret each time rather than memoized:
-  // completion now runs on the keystroke, so it must see the text as it is at
-  // that instant (0.7ms on a 723-line file).
-  const usedParamKeysAt = useCallback((text: string, at: number): string[] => {
-    const { lineIndex } = caretLineColumn(text, at);
-    const section = sectionAtLine(text, lineIndex);
-    return section ? section.params.map((param) => param.key) : [];
-  }, []);
-
-  /**
-   * Compute the suggestion for the caret as the DOM has it right now.
-   *
-   * There is deliberately no idle delay. The whole lookup costs ~0.5µs on a
-   * 723-line file, and debouncing it made the ghost lag the typing: measured at
-   * a 150ms cadence the ghost trailed ~2 keystrokes behind, and at a 60ms
-   * cadence it never appeared at all until the typing stopped.
-   */
-  const updateCompletion = useCallback((el: HTMLTextAreaElement | null) => {
-    if (!isActive || !el || composingRef.current || el.selectionStart !== el.selectionEnd) {
-      setCompletion(null);
-      return;
-    }
-    const at = el.selectionStart;
-    const lineStart = el.value.lastIndexOf('\n', at - 1) + 1;
-    const newline = el.value.indexOf('\n', at);
-    const lineEnd = newline === -1 ? el.value.length : newline;
-    if (lineEnd - lineStart > MAX_COMPLETION_LINE) {
-      setCompletion(null);
-      return;
-    }
-    const result = completionsAt(el.value, at, {
-      ...completionSources,
-      usedParamKeys: usedParamKeysAt(el.value, at),
-    });
-    if (!result) {
-      setCompletion(null);
-      return;
-    }
-    const dismissed = caretLineColumn(el.value, result.context.replaceStart);
-    if (completionDismissed?.line === dismissed.lineIndex && completionDismissed?.column === dismissed.column) {
-      setCompletion(null);
-      return;
-    }
-    // Keep the current result when the recompute describes the same token:
-    // the arrow keys move `index` on keydown, and the very same key's keyup
-    // lands here via syncCaret. Stomping a fresh result reset the highlight
-    // to the ghost default, so every ArrowDown snapped back to row 0
-    // (Cliff, 2026-10-15). Functional form: no `completion` dep, and the
-    // update races nothing.
-    setCompletion((current) => (sameCompletionTarget(current, result) ? current : result));
-  }, [isActive, completionSources, usedParamKeysAt, completionDismissed]);
+  const {
+    completionSources,
+    usedParamKeysAt,
+    updateCompletion,
+    applyTextEdit,
+    acceptCompletion,
+    dismissCompletion,
+    completionView,
+    completionAnchorView,
+    composingRef,
+  } = useEditorCompletion({
+    isActive,
+    activeFile,
+    editText,
+    caret,
+    textareaRef,
+    caretBridgeRef,
+    exportingRef,
+    ghostsShowing,
+    reviewDisplay,
+    reviewGhosts,
+    foldHandEdit,
+    syncLineNumbersScroll,
+    schemas,
+    gcodeCommands,
+    loadGcodeCommands,
+    configFiles,
+    setEditText,
+    setCaret,
+    completion,
+    setCompletion,
+    completionListOpen,
+    setCompletionListOpen,
+    completionDismissed,
+    setCompletionDismissed,
+  });
 
   // ── G5: per-file caret/scroll memory (session-only, D5) ─────────────
   // Component lifetime: the editor stays mounted across text/graph toggling,
@@ -1305,127 +1208,6 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       selectionToReference(value, editTextFile, startLine, endLine),
     );
   }, [editTextFile, ghostsShowing, editText, reviewDisplay]);
-
-  // Any change to the text — typing, an accepted suggestion, undo/redo, or the
-  // model's own export landing after the debounced parse — invalidates what was
-  // computed for the previous text. A programmatic replacement moves the caret
-  // without firing a key or select event, so without this the ghost could stay
-  // on screen for a line that no longer exists.
-  useEffect(() => {
-    updateCompletion(textareaRef.current);
-  }, [editText, updateCompletion]);
-
-  // Caret/selection to restore after a programmatic text rewrite (indent,
-  // completion). React state is applied on the next render, so the selection
-  // has to be re-applied in an effect — setting it inline would be undone by
-  // the re-render overwriting `value`.
-  const pendingSelectionRef = useRef<[number, number] | null>(null);
-
-  const applyTextEdit = useCallback((edit: { text: string; start: number; end: number }) => {
-    exportingRef.current = false; // a real user edit, not a model export echo
-    if (ghostsShowing) {
-      // `edit` was computed against the textarea's DISPLAY value (indent,
-      // completion). Convert the whole thing to LIVE: the ghosts that survive
-      // the edit are stripped, the caret offsets map through them. If an
-      // edit swallowed a ghost's text the ghost is retired and its text is
-      // live now — the strip answers both, exactly like the typing path.
-      // The caret re-places through the BRIDGE, not pendingSelectionRef:
-      // that ref feeds a bare setSelectionRange on the DOM, whose space is
-      // DISPLAY — the bridge converts live→display on the rebuilt value.
-      const strip = stripGhostsFromDisplay(edit.text, reviewGhosts, editText);
-      caretBridgeRef.current = [
-        displayToLiveOffsetAfterStrip(edit.text, strip.strippedDisplayLines, edit.start),
-        displayToLiveOffsetAfterStrip(edit.text, strip.strippedDisplayLines, edit.end),
-      ];
-      setCaret(caretBridgeRef.current[0]);
-      setEditText(strip.live);
-      foldHandEdit(strip.live);
-      useConfigStore.getState().setLiveText(activeFile, strip.live);
-      return;
-    }
-    pendingSelectionRef.current = [edit.start, edit.end];
-    // Keep the completion's caret in step with the programmatic edit: a
-    // setSelectionRange fires no `select` event, so without this the next
-    // suggestion is computed for the old caret position (which is why nothing
-    // followed an accepted name until you typed or clicked again).
-    setCaret(edit.start);
-    setEditText(edit.text);
-    // A Tab indent / completion accept is a HAND edit: it folds (Sir 2026-10-10).
-    foldHandEdit(edit.text);
-    // The typing path publishes liveText immediately (PR #36 review, L5):
-    // a Tab indent or a completion accept must keep the ledger's LIVE side
-    // in step too, or the chat bar and the strip count a stale buffer until
-    // the debounced parse lands.
-    useConfigStore.getState().setLiveText(activeFile, edit.text);
-  }, [ghostsShowing, reviewGhosts, activeFile, foldHandEdit]);
-
-  useEffect(() => {
-    const pending = pendingSelectionRef.current;
-    const el = textareaRef.current;
-    if (!pending || !el) return;
-    pendingSelectionRef.current = null;
-    el.setSelectionRange(pending[0], pending[1]);
-    syncLineNumbersScroll();
-    // The caret moved by the accepted suggestion: show what is next (accepting a
-    // param leaves the caret after `key: `, where the value default belongs).
-    updateCompletion(el);
-  }, [editText, syncLineNumbersScroll, updateCompletion]);
-
-
-  // Clear suggestions when the file changes under us.
-  useEffect(() => {
-    setCompletion(null);
-    setCompletionListOpen(false);
-    setCompletionDismissed(null);
-  }, [activeFile]);
-
-  const acceptCompletion = useCallback((index?: number) => {
-    if (!completion) return;
-    const candidate = completion.candidates[index ?? completion.index];
-    if (!candidate) return;
-    // Ghost rows are read-only fiction (Sir 2026-10-13, Zed/VS Code law):
-    // an accept anchored on a red row would edit it. The candidate list
-    // computing a token on a ghost line is already the frame's fiction —
-    // refuse the accept, keep the popup for the next real caret.
-    const el = textareaRef.current;
-    if (el && ghostsShowing && editTouchesGhost(el.value, reviewDisplay.ghostDisplayLines, el.selectionStart, el.selectionEnd)) {
-      return;
-    }
-    // Apply against the textarea's CURRENT value, not `editText`: while
-    // ghosts show the completion's context offsets were computed on the
-    // DISPLAY text (updateCompletion reads el.value), so applying them to
-    // the live text would splice at the wrong offset. applyTextEdit strips
-    // the ghosts back out on the way to the store.
-    const base = textareaRef.current?.value ?? editText;
-    const applied = applyCandidate(base, completion.context, candidate);
-    applyTextEdit({ text: applied.text, start: applied.caret, end: applied.caret });
-    setCompletion(null);
-    setCompletionListOpen(false);
-    setCompletionDismissed(null);
-  }, [completion, editText, applyTextEdit, ghostsShowing, reviewDisplay]);
-
-  const dismissCompletion = useCallback(() => {
-    if (completion) {
-      // Same space as updateCompletion's dismissal check (the textarea's
-      // DISPLAY value) — a mismatch would dismiss the wrong token's ghost.
-      const el = textareaRef.current;
-      const { lineIndex, column } = caretLineColumn(
-        el?.value ?? editText,
-        completion.context.replaceStart,
-      );
-      setCompletionDismissed({ line: lineIndex, column });
-    }
-    setCompletion(null);
-    setCompletionListOpen(false);
-  }, [completion, editText]);
-
-  // Popup anchor, measured only while the list is open.
-  const completionAnchor = useMemo(() => {
-    if (!completionListOpen || !completion) return null;
-    const el = textareaRef.current;
-    // The DOM caret, not the `caret` state: that lags a render behind while typing.
-    return el ? measureCaretRect(el, el.selectionStart) : null;
-  }, [completionListOpen, completion, caret, editText]);
 
   // Tab / Shift+Tab indentation. The textarea had no key handler at all, so Tab
   // moved focus out of the editor and there was no way to indent a block.
@@ -1771,122 +1553,42 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     viewMemoryRef.current.set(activeFile, mem); // keep the entry fresh for the next visit
   }, [isActive, activeFile, editText, editTextFile, pendingLineJump, ghostsShowing, reviewGhosts, reviewDisplay, syncLineNumbersScroll]);
 
-  const handleSearchResultClick = (file: string, line: number) => {
-    // Same routing as the tree: a cross-file hit must switch files and wait
-    // for the export before jumping. The old setActiveFile + setTimeout(0)
-    // could land the jump on the previous file's text while the new file's
-    // export was still in flight (same class as the tree-row bug,
-    // Cliff, 2026-10-10).
-    requestLineJump(file, line);
-  };
+  const {
+    searchResults,
+    toggleSearch,
+    handleSearchResultClick,
+    handleReplaceCurrent,
+    handleReplaceAllRequest,
+    applyReplaceAll,
+  } = useEditorFindReplace({
+    activeFile,
+    configFiles,
+    textForFile,
+    searchQuery,
+    setShowSearch,
+    setSearchQuery,
+    replaceQuery,
+    matchCase,
+    wholeWord,
+    replaceScope,
+    selectedResult,
+    setSelectedResult,
+    confirmReplace,
+    setConfirmReplace,
+    setReplaceNotice,
+    requestLineJump,
+    revalidateAll,
+    updateConfigFile,
+    setTextParseError,
+    handleTextChange,
+    setEditText,
+    ghostsShowing,
+    textareaRef,
+    exportingRef,
+    bridgeCaretFromDom,
+    foldHandEdit,
+  });
 
-  // Write replaced text back through the same paths a normal edit takes: the
-  // active file rides the debounced parse → store → graph pipeline, other files
-  // are parsed up front and applied directly (never written blind).
-  const applyReplacedText = async (file: string, nextText: string): Promise<boolean> => {
-    if (file === activeFile) {
-      if (ghostsShowing) {
-        // `nextText` is LIVE (search ran on the live text), but the
-        // ghost-mode handleTextChange expects the textarea's DISPLAY value
-        // and strips ghosts out of it — feeding live through the strip would
-        // retire every ghost only because its text coincidentally vanished,
-        // and would map the caret in the wrong space. Write the live text
-        // directly; the display rebuilds from the new ghosts (the replaced
-        // run may itself dissolve — a replacement back to frame text nets
-        // to zero). Keep the caret where the reader has it.
-        const el = textareaRef.current;
-        if (el) bridgeCaretFromDom(el);
-        exportingRef.current = false;
-        setEditText(nextText);
-        foldHandEdit(nextText); // a search/replace is a HAND edit (Sir 2026-10-10)
-        useConfigStore.getState().setLiveText(activeFile, nextText);
-        return true;
-      }
-      handleTextChange(nextText);
-      return true;
-    }
-    try {
-      const result = await api.parseConfigText(nextText, file);
-      // Fold BEFORE the store update: foldExternalEdit baselines on the
-      // ledger's CURRENT live for this file, and updateConfigFile would
-      // overwrite raw_text with nextText first, making the fold a no-op.
-      foldExternalEdit(file, nextText);
-      updateConfigFile(file, { ...result.config, raw_text: nextText });
-      setTextParseError(file, null);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
-  const handleReplaceCurrent = () => {
-    if (!searchQuery) return;
-    const target = searchResults[selectedResult ?? 0];
-    if (!target) return;
-    const source = scopedTexts[target.file] ?? '';
-    const result = replaceOne(source, searchQuery, replaceQuery, findOptions, {
-      line: target.line,
-      start: target.matchStart,
-      end: target.matchEnd,
-    });
-    if (result.count === 0) {
-      setReplaceNotice('That match moved — search again.');
-      return;
-    }
-    void applyReplacedText(target.file, result.text).then((ok) => {
-      setReplaceNotice(
-        ok
-          ? `Replaced 1 match in ${target.file}.`
-          : `Could not parse ${target.file} — nothing was changed.`,
-      );
-    });
-  };
-
-  const handleReplaceAllRequest = () => {
-    if (!searchQuery) return;
-    const perFile = Object.entries(scopedTexts)
-      .map(([file, text]) => ({ file, count: countHits(text, searchQuery, findOptions) }))
-      .filter((entry) => entry.count > 0);
-    const hitCount = perFile.reduce((sum, entry) => sum + entry.count, 0);
-    if (hitCount === 0) {
-      setReplaceNotice('No matches to replace.');
-      return;
-    }
-    setConfirmReplace({ perFile, hitCount });
-  };
-
-  const applyReplaceAll = async () => {
-    const plan = confirmReplace;
-    setConfirmReplace(null);
-    if (!plan || !searchQuery) return;
-
-    // One undo entry for the batch: Replace All is a single user action.
-    useGraphStore.getState().pushHistory();
-    let replaced = 0;
-    const failed: string[] = [];
-    for (const entry of plan.perFile) {
-      const source = scopedTexts[entry.file] ?? '';
-      const result = replaceAll(source, searchQuery, replaceQuery, findOptions);
-      replaced += result.count;
-      const ok = await applyReplacedText(entry.file, result.text);
-      if (!ok) failed.push(entry.file);
-    }
-    // Project-level revalidation so cross-file findings survive the rewrite.
-    void revalidateAll();
-    setSelectedResult(null);
-    setReplaceNotice(
-      `Replaced ${replaced} match${replaced === 1 ? '' : 'es'} in ${plan.perFile.length} file${
-        plan.perFile.length === 1 ? '' : 's'
-      }.${failed.length ? ` Could not parse: ${failed.join(', ')}.` : ''}`,
-    );
-  };
-
-  const toggleSearch = () => {
-    setShowSearch((prev) => {
-      if (prev) setSearchQuery('');
-      return !prev;
-    });
-  };
 
   // Ctrl/Cmd+F opens the search panel; Ctrl/Cmd+H opens it with the replace
   // row showing. Window-level so the chord works from anywhere in the text
@@ -1907,452 +1609,90 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
     return () => window.removeEventListener('keydown', handleShortcut);
   }, [isActive]);
 
-  // Close context menu on outside click
-  useEffect(() => {
-    if (!contextMenu) return;
-    const handler = () => setContextMenu(null);
-    window.addEventListener('click', handler);
-    return () => window.removeEventListener('click', handler);
-  }, [contextMenu]);
-
-  // Ensure filename ends with .cfg
-  const ensureCfgExtension = (name: string) => {
-    const trimmed = name.trim();
-    if (!trimmed) return '';
-    return trimmed.endsWith('.cfg') ? trimmed : `${trimmed}.cfg`;
-  };
-
-  // Check for duplicate file name
-  const isDuplicateFileName = (name: string, excludeOriginal?: string) => {
-    const target = name.toLowerCase();
-    return Object.keys(configFiles).some((fn) => fn.toLowerCase() === target && fn !== excludeOriginal);
-  };
-
-  // File context menu handlers
-  const handleFileContextMenu = (e: React.MouseEvent, file: string) => {
-    e.preventDefault();
-    setContextMenu({ x: e.clientX, y: e.clientY, file });
-  };
-
-  const handleRenameFile = () => {
-    if (!contextMenu) return;
-    if (contextMenu.file === 'printer.cfg') return; // Cannot rename printer.cfg
-    setRenameDialog({ file: contextMenu.file, value: contextMenu.file.replace(/\.cfg$/, '') });
-    setFileError('');
-    setContextMenu(null);
-  };
-
-  const handleRenameConfirm = async () => {
-    if (!renameDialog) return;
-    const newName = ensureCfgExtension(renameDialog.value);
-    if (!newName) return;
-    if (newName === renameDialog.file) {
-      setRenameDialog(null);
-      return;
-    }
-    if (isDuplicateFileName(newName, renameDialog.file)) {
-      setFileError(`"${newName}" already exists. Choose a different name.`);
-      return;
-    }
-    renameConfigFile(renameDialog.file, newName);
-    // Update graph nodes referencing this file
-    const graphState = useGraphStore.getState();
-    for (const node of graphState.nodes) {
-      const d = node.data as Record<string, unknown>;
-      if (d.configFile === renameDialog.file) {
-        graphState.updateNodeData(node.id, { configFile: newName } as Partial<typeof node.data>);
-      }
-    }
-    setRenameDialog(null);
-    setFileError('');
-  };
-
-  const handleCopyFile = async () => {
-    if (!contextMenu) return;
-    const base = contextMenu.file.replace(/\.cfg$/, '');
-    let copyName = `${base}_copy.cfg`;
-    let counter = 1;
-    while (isDuplicateFileName(copyName)) {
-      counter++;
-      copyName = `${base}_copy${counter}.cfg`;
-    }
-    copyConfigFile(contextMenu.file, copyName);
-    setActiveFile(copyName);
-    setContextMenu(null);
-  };
-
-  const doDeleteFile = useCallback(async (fileToDelete: string) => {
-    // Remove graph nodes associated with this file
-    const graphState = useGraphStore.getState();
-    const nodesToRemove = graphState.nodes.filter(
-      (n) => (n.data as Record<string, unknown>).configFile === fileToDelete,
-    );
-    for (const n of nodesToRemove) {
-      graphState.removeNode(n.id);
-    }
-    removeConfigFile(fileToDelete);
-    // Switch to another file — the config→text effect re-exports the new file
-    const remaining = Object.keys(useConfigStore.getState().configFiles);
-    if (remaining.length > 0) {
-      setActiveFile(remaining[0]);
-    }
-  }, [removeConfigFile, setActiveFile]);
-
-  // Add Configuration handlers
-  const handleAddConfigBlank = () => {
-    const name = ensureCfgExtension(newFileName);
-    if (!name) return;
-    if (isDuplicateFileName(name)) {
-      setFileError(`"${name}" already exists. Choose a different name.`);
-      return;
-    }
-    updateConfigFile(name, {
-      filename: name,
-      sections: [],
-      includes: [],
-      header_comments: [],
-    });
-    setActiveFile(name);
-    setEditText('');
-    setShowAddConfig(false);
-    setAddConfigStep('choose');
-    setNewFileName('');
-    setFileError('');
-  };
-
-  // Load reference list for Add Configuration
-  useEffect(() => {
-    if (addConfigStep !== 'reference-pick') return;
-    const timer = setTimeout(() => {
-      const query = referenceSearch.trim();
-      (query ? api.searchExamples(query) : api.listExamples())
-        .then((res) => {
-          const list = (res as { results?: ExampleConfig[] }).results
-            || (res as { examples: ExampleConfig[] }).examples || [];
-          setReferenceResults(list);
-        })
-        .catch(() => setReferenceResults([]));
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [referenceSearch, addConfigStep]);
+  const {
+    contextMenuView,
+    confirmDeleteView,
+    renameDialogView,
+    handleFileContextMenu,
+    handleRenameFile,
+    handleRenameConfirm,
+    handleCopyFile,
+    doDeleteFile,
+    handleAddConfigBlank,
+    handleAddConfigFromReference,
+  } = useEditorFileOps({
+    configFiles,
+    contextMenu,
+    setContextMenu,
+    renameDialog,
+    setRenameDialog,
+    confirmDelete,
+    setActiveFile,
+    updateConfigFile,
+    setEditText,
+    setShowAddConfig,
+    setAddConfigStep,
+    setNewFileName,
+    setReferenceSearch,
+    setReferenceResults,
+    setFileError,
+    renameConfigFile,
+    copyConfigFile,
+    removeConfigFile,
+    newFileName,
+    referenceSearch,
+    addConfigStep,
+  });
 
   // Validation shown for a file: the store validation — text edits apply to
   // the model on every successful parse, so the store is always current.
 
-  const handleAddConfigFromReference = async (example: ExampleConfig) => {
-    try {
-      const res = await api.getExample(example.filename);
-      let name = example.filename;
-      // Ensure unique filename
-      if (isDuplicateFileName(name)) {
-        const base = name.replace(/\.cfg$/, '');
-        let counter = 1;
-        name = `${base}_${counter}.cfg`;
-        while (isDuplicateFileName(name)) {
-          counter++;
-          name = `${base}_${counter}.cfg`;
-        }
-      }
-      updateConfigFile(name, {
-        filename: name,
-        sections: res.config.sections,
-        includes: res.config.includes || [],
-        header_comments: res.config.header_comments || [],
-      });
-      setActiveFile(name);
-
-      // Full rebuild over ALL config files (mirrors the import path).
-      // The previous code did clearGraph() + syncGraphWithConfig(name) —
-      // a single-file sync that can only add sections to EXISTING hardware
-      // nodes, so after clearGraph() deleted them nothing could be
-      // recreated and the canvas went empty.
-      const configStore = useConfigStore.getState();
-      const graphStore = useGraphStore.getState();
-      graphStore.clearGraph();
-      buildProjectGraph(configStore.configFiles, graphStore, configStore.schemas, configStore.validation);
-      // The rebuild renumbers node ids — re-apply the saved layout so the
-      // new file appears in the user's existing arrangement instead of
-      // resetting every card to auto-arranged.
-      await restoreLayoutAfterRebuild(useGraphStore.getState);
-    } catch (err) {
-      console.error('Failed to load reference config:', err);
-    }
-    setShowAddConfig(false);
-    setAddConfigStep('choose');
-    setReferenceSearch('');
-    setReferenceResults([]);
-  };
-
-  // PR #50 A3: close handlers null these payloads while the exit animation still
-  // needs them — render reads a retained copy, so a dying panel keeps its content.
-  const retainedContextMenu = useRef(contextMenu);
-  if (contextMenu) retainedContextMenu.current = contextMenu;
-  const contextMenuView = contextMenu ?? retainedContextMenu.current;
-  // PR #50 A3: close handlers null these payloads while the exit animation still
-  // needs them — render reads a retained copy, so a dying panel keeps its content.
-  const retainedConfirmDelete = useRef(confirmDelete);
-  if (confirmDelete) retainedConfirmDelete.current = confirmDelete;
-  const confirmDeleteView = confirmDelete ?? retainedConfirmDelete.current;
-  // PR #50 A3: close handlers null these payloads while the exit animation still
-  // needs them — render reads a retained copy, so a dying panel keeps its content.
-  const retainedRenameDialog = useRef(renameDialog);
-  if (renameDialog) retainedRenameDialog.current = renameDialog;
-  const renameDialogView = renameDialog ?? retainedRenameDialog.current;
   // PR #50 A3: close handlers null these payloads while the exit animation still
   // needs them — render reads a retained copy, so a dying panel keeps its content.
   const retainedConfirmReplace = useRef(confirmReplace);
   if (confirmReplace) retainedConfirmReplace.current = confirmReplace;
   const confirmReplaceView = confirmReplace ?? retainedConfirmReplace.current;
-  // PR #50 A3: close handlers null these payloads while the exit animation still
-  // needs them — render reads a retained copy, so a dying panel keeps its content.
-  const retainedCompletion = useRef(completion);
-  if (completion) retainedCompletion.current = completion;
-  const completionView = completion ?? retainedCompletion.current;
-  const retainedCompletionAnchor = useRef(completionAnchor);
-  if (completionAnchor) retainedCompletionAnchor.current = completionAnchor;
-  const completionAnchorView = completionAnchor ?? retainedCompletionAnchor.current;
   return (
     <div className="flex h-full bg-[var(--color-bg-primary)]">
-      {/* One navigation tree: folder (when present) -> file -> section -> param.
-          Replaces the old files sidebar + right-hand sections sidebar. */}
-      <ConfigTree
+      <FileSidebar
         filenames={filenames}
-        texts={outlineTexts}
+        outlineTexts={outlineTexts}
         activeFile={activeFile}
         validation={validation}
         visibility={visibility}
-        collapsed={!showFileSidebar}
-        onSelectFile={handleFileSwitch}
-        onFileContextMenu={handleFileContextMenu}
-        // Route through the store's one-shot jump: the tree shows every file's
-        // sections, so a row's line only makes sense in ITS file. The consume
-        // effect switches files and waits for the async export before jumping
-        // (a bare jumpToLine would land the line in the CURRENT file —
-        // Cliff, 2026-10-10).
-        onJumpToLine={requestLineJump}
-        onAddConfig={() => { setShowAddConfig(true); setAddConfigStep('choose'); setFileError(''); }}
-        onReferenceNode={(reference) => useChatReferenceStore.getState().setPreview(reference)}
+        showFileSidebar={showFileSidebar}
+        handleFileSwitch={handleFileSwitch}
+        handleFileContextMenu={handleFileContextMenu}
+        requestLineJump={requestLineJump}
         previewReferenceId={previewReferenceId}
+        contextMenuRef={contextMenuRef}
+        contextMenuView={contextMenuView}
+        contextMenuMotion={contextMenuMotion}
+        handleRenameFile={handleRenameFile}
+        handleCopyFile={handleCopyFile}
+        setConfirmDelete={setConfirmDelete}
+        setContextMenu={setContextMenu}
+        confirmDeleteView={confirmDeleteView}
+        confirmDeleteMotion={confirmDeleteMotion}
+        doDeleteFile={doDeleteFile}
+        renameDialogView={renameDialogView}
+        renameDialogMotion={renameDialogMotion}
+        setRenameDialog={setRenameDialog}
+        handleRenameConfirm={handleRenameConfirm}
+        fileError={fileError}
+        addConfigMotion={addConfigMotion}
+        setShowAddConfig={setShowAddConfig}
+        addConfigStep={addConfigStep}
+        setAddConfigStep={setAddConfigStep}
+        newFileName={newFileName}
+        setNewFileName={setNewFileName}
+        handleAddConfigBlank={handleAddConfigBlank}
+        referenceSearch={referenceSearch}
+        setReferenceSearch={setReferenceSearch}
+        referenceResults={referenceResults}
+        handleAddConfigFromReference={handleAddConfigFromReference}
+        setFileError={setFileError}
       />
-
-      {/* File context menu */}
-      {contextMenuView && contextMenuMotion.mounted && (
-        <div
-          ref={contextMenuRef}
-          className="kl-menu fixed z-50 bg-[var(--color-bg-secondary)] border border-[var(--color-bg-tertiary)] rounded-lg shadow-xl py-1 min-w-[140px]"
-          style={{ left: contextMenuView.x, top: contextMenuView.y, ...contextMenuMotion.vars }}
-          data-phase={contextMenuMotion.phase}
-          inert={contextMenuMotion.phase === 'closing'}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button
-            onClick={handleRenameFile}
-            disabled={contextMenuView.file === 'printer.cfg'}
-            className="w-full text-left px-3 py-1.5 text-xs hover:bg-[var(--color-bg-tertiary)] transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-          >
-            Rename
-          </button>
-          <button
-            onClick={handleCopyFile}
-            className="w-full text-left px-3 py-1.5 text-xs hover:bg-[var(--color-bg-tertiary)] transition-colors"
-          >
-            Duplicate
-          </button>
-          <div className="h-px bg-[var(--color-bg-tertiary)] my-1" />
-          <button
-            onClick={() => {
-              if (contextMenuView.file === 'printer.cfg') return;
-              setConfirmDelete({ file: contextMenuView.file });
-              setContextMenu(null);
-            }}
-            disabled={contextMenuView.file === 'printer.cfg'}
-            className="w-full text-left px-3 py-1.5 text-xs text-[var(--color-danger-text)] hover:bg-[var(--color-bg-tertiary)] transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-          >
-            Delete
-          </button>
-        </div>
-      )}
-
-      {/* Delete confirmation dialog */}
-      {confirmDeleteView && confirmDeleteMotion.mounted && (
-        <Modal
-      motion={confirmDeleteMotion}
-          onClose={() => setConfirmDelete(null)}
-          label="Delete File"
-          backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
-          panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl p-5 w-80"
-        >
-            <h3 className="text-sm font-semibold text-[var(--color-text-primary)] mb-2">Delete File</h3>
-            <p className="text-xs text-[var(--color-text-secondary)] mb-4">
-              Delete <span className="font-mono text-[var(--color-text-primary)]">{confirmDeleteView.file}</span> and its graph nodes? This can&apos;t be undone.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button onClick={() => setConfirmDelete(null)} className="px-3 py-1.5 rounded text-xs bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-primary)] transition-colors">Cancel</button>
-              <button
-                onClick={() => {
-                  const file = confirmDeleteView.file;
-                  setConfirmDelete(null);
-                  void doDeleteFile(file);
-                }}
-                className="px-3 py-1.5 rounded text-xs bg-[var(--color-error)] text-[var(--color-on-error)] hover:opacity-90 transition-opacity"
-              >
-                Delete
-              </button>
-            </div>
-          
-        </Modal>
-      )}
-
-      {/* Rename dialog */}
-      {renameDialogView && renameDialogMotion.mounted && (
-        <Modal
-      motion={renameDialogMotion}
-          onClose={() => { setRenameDialog(null); setFileError(''); }}
-          label="Rename File"
-          backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
-          panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl p-5 w-80"
-        >
-            <h3 className="text-sm font-semibold text-[var(--color-text-primary)] mb-3">Rename File</h3>
-            <div className="flex items-center gap-1">
-              <input
-                type="text"
-                value={renameDialogView.value}
-                onChange={(e) => { setRenameDialog({ ...renameDialogView, value: e.target.value }); setFileError(''); }}
-                onKeyDown={(e) => { if (e.key === 'Enter') handleRenameConfirm(); if (e.key === 'Escape') { setRenameDialog(null); setFileError(''); } }}
-                className="flex-1 px-2 py-1.5 rounded text-sm bg-[var(--color-bg-primary)] border border-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] focus:outline-none focus:border-[var(--color-accent)]"
-                autoFocus
-              />
-              <span className="text-xs text-[var(--color-text-secondary)]">.cfg</span>
-            </div>
-            {fileError && <p className="text-xs text-[var(--color-danger-text)] mt-2">{fileError}</p>}
-            <div className="flex justify-end gap-2 mt-4">
-              <button onClick={() => { setRenameDialog(null); setFileError(''); }} className="px-3 py-1.5 rounded text-xs bg-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-primary)] transition-colors">Cancel</button>
-              <button onClick={handleRenameConfirm} className="px-3 py-1.5 rounded text-xs bg-[var(--color-accent)] text-[var(--color-on-accent)]">Rename</button>
-            </div>
-          
-        </Modal>
-      )}
-
-      {/* Add Configuration dialog */}
-      {addConfigMotion.mounted && (
-        <Modal
-      motion={addConfigMotion}
-          onClose={() => { setShowAddConfig(false); setAddConfigStep('choose'); setNewFileName(''); setFileError(''); setReferenceSearch(''); }}
-          label="Add Configuration"
-          backdropClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
-          panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[480px] max-h-[70vh] overflow-hidden"
-        >
-            <DialogHeader
-              title="Add Configuration"
-              onClose={() => { setShowAddConfig(false); setAddConfigStep('choose'); setNewFileName(''); setFileError(''); setReferenceSearch(''); }}
-              className="flex items-center justify-between px-5 py-4 border-b border-[var(--color-bg-tertiary)]"
-              titleAs="h3"
-              titleClassName="text-sm font-semibold text-[var(--color-text-primary)]"
-            />
-
-            <div className="p-5 overflow-y-auto max-h-[calc(70vh-65px)]">
-              {addConfigStep === 'choose' && (
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    onClick={() => { setAddConfigStep('blank-name'); setFileError(''); }}
-                    className="flex flex-col items-center gap-2 p-5 rounded-lg border border-[var(--color-bg-tertiary)] hover:border-[var(--color-accent)] hover:bg-[var(--color-bg-primary)] transition-all"
-                  >
-                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" className="text-[var(--color-text-secondary)]">
-                      <rect x="4" y="4" width="16" height="16" rx="2" stroke="currentColor" strokeWidth="1.5"/>
-                      <path d="M12 8v8M8 12h8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-                    </svg>
-                    <span className="text-xs font-medium text-[var(--color-text-primary)]">Blank</span>
-                    <span className="text-[10px] text-[var(--color-text-secondary)]">Empty config file</span>
-                  </button>
-                  <button
-                    onClick={() => { setAddConfigStep('reference-pick'); setReferenceSearch(''); }}
-                    className="flex flex-col items-center gap-2 p-5 rounded-lg border border-[var(--color-bg-tertiary)] hover:border-[var(--color-accent)] hover:bg-[var(--color-bg-primary)] transition-all"
-                  >
-                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" className="text-[var(--color-accent)]">
-                      <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"/>
-                      <path d="M14 2v6h6" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"/>
-                    </svg>
-                    <span className="text-xs font-medium text-[var(--color-text-primary)]">From Reference</span>
-                    <span className="text-[10px] text-[var(--color-text-secondary)]">Pick from templates</span>
-                  </button>
-                </div>
-              )}
-
-              {addConfigStep === 'blank-name' && (
-                <div>
-                  <button
-                    onClick={() => setAddConfigStep('choose')}
-                    className="text-xs text-[var(--color-accent)] hover:text-[var(--color-accent-hover)] mb-3"
-                  >
-                    &larr; Back
-                  </button>
-                  <label className="text-xs text-[var(--color-text-secondary)] mb-2 block">File name</label>
-                  <div className="flex items-center gap-1">
-                    <input
-                      type="text"
-                      value={newFileName}
-                      onChange={(e) => { setNewFileName(e.target.value); setFileError(''); }}
-                      onKeyDown={(e) => { if (e.key === 'Enter') handleAddConfigBlank(); }}
-                      placeholder="e.g. macros"
-                      className="flex-1 px-3 py-2 rounded-lg text-sm bg-[var(--color-bg-primary)] border border-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
-                      autoFocus
-                    />
-                    <span className="text-xs text-[var(--color-text-secondary)]">.cfg</span>
-                  </div>
-                  {fileError && <p className="text-xs text-[var(--color-danger-text)] mt-2">{fileError}</p>}
-                  <button
-                    onClick={handleAddConfigBlank}
-                    disabled={!newFileName.trim()}
-                    className="mt-4 w-full py-2 rounded-lg text-sm font-semibold bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    Create
-                  </button>
-                </div>
-              )}
-
-              {addConfigStep === 'reference-pick' && (
-                <div>
-                  <button
-                    onClick={() => setAddConfigStep('choose')}
-                    className="text-xs text-[var(--color-accent)] hover:text-[var(--color-accent-hover)] mb-3"
-                  >
-                    &larr; Back
-                  </button>
-                  <input
-                    type="text"
-                    placeholder="Search reference configs..."
-                    value={referenceSearch}
-                    onChange={(e) => setReferenceSearch(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg text-sm bg-[var(--color-bg-primary)] border border-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)] mb-3"
-                    autoFocus
-                  />
-                  <div className="space-y-1 max-h-60 overflow-y-auto">
-                    {referenceResults.map((ex) => (
-                      <button
-                        key={ex.filename}
-                        onClick={() => handleAddConfigFromReference(ex)}
-                        className="flex items-center justify-between w-full p-2.5 rounded-lg text-left transition-all border border-transparent hover:border-[var(--color-accent)] hover:bg-[var(--color-bg-primary)]"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium text-[var(--color-text-primary)] truncate">{ex.name}</div>
-                          <div className="text-[10px] text-[var(--color-text-secondary)] truncate">{ex.filename}</div>
-                        </div>
-                        <CategoryChip category={ex.category} className="ml-2 shrink-0" />
-                      </button>
-                    ))}
-                    {referenceResults.length === 0 && referenceSearch && (
-                      <p className="text-xs text-[var(--color-text-secondary)] text-center py-4">No matching configs found</p>
-                    )}
-                    {referenceResults.length === 0 && !referenceSearch && (
-                      <p className="text-xs text-[var(--color-text-secondary)] text-center py-4">Type to search reference configs...</p>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          
-        </Modal>
-      )}
 
       {/* Editor area */}
       <div className="flex flex-col flex-1 min-w-0">
@@ -2910,45 +2250,3 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
 
 export default TextEditor;
 
-function configToText(config: { header_comments: string[]; includes: string[]; sections: Array<{ section_type: string; full_header: string; is_commented_out?: boolean; params: Array<{ key: string; value: string; comment: string; is_commented_out: boolean }> }> }): string {
-  let lines: string[] = [];
-
-  for (const c of config.header_comments) {
-    lines.push(c);
-  }
-  if (config.header_comments.length) lines.push('');
-
-  for (const inc of config.includes) {
-    lines.push(`[include ${inc}]`);
-  }
-  if (config.includes.length) lines.push('');
-
-  for (const sec of config.sections) {
-    if (sec.section_type === 'include') continue;
-    // Detect suppressed sections: section-level flag or all non-comment params commented out
-    const realParams = sec.params.filter((p: { key: string }) => p.key !== '_comment_');
-    const isSuppressed = sec.is_commented_out || (realParams.length > 0 && realParams.every((p: { is_commented_out: boolean }) => p.is_commented_out));
-    lines.push(isSuppressed ? `#[${sec.full_header}]` : `[${sec.full_header}]`);
-    for (const p of sec.params) {
-      // _comment_ pseudo-params are standalone comment lines — emit as-is
-      if (p.key === '_comment_') {
-        lines.push(p.value);
-        continue;
-      }
-      const prefix = p.is_commented_out ? '#' : '';
-      const comment = p.comment ? `   # ${p.comment}` : '';
-      if (p.value.includes('\n')) {
-        const parts = p.value.split('\n');
-        lines.push(`${prefix}${p.key}: ${parts[0]}`);
-        for (const part of parts.slice(1)) {
-          lines.push(`${prefix}    ${part}`);
-        }
-      } else {
-        lines.push(`${prefix}${p.key}: ${p.value}${comment}`);
-      }
-    }
-    lines.push('');
-  }
-
-  return lines.join('\n');
-}
