@@ -562,14 +562,14 @@ class McpMacroHandlers:
 
         # ── 2. Jinja2 template compile (the real Klipper engine) ──
         # Same env, same Klipper-style comment stripping, same compile entry
-        # as the project validator that gates save (parser/validator.py
+        # as the project validator that gates save (parser/gcode_scan.py
         # _validate_macro_jinja) — imported, not re-implemented, so this tool
         # can never drift weaker than the save gate. Substring block-counting
         # (raw/if/for) used to live here: it false-fired on '{% if %}' inside
         # comments, missed the dashed '{%- if -%}' form, and could not see any
         # other syntax error. The compiler subsumes all of it and adds
         # message + body-relative line.
-        from parser.validator import _compile_macro_template, _strip_inline_comments
+        from parser.gcode_scan import _compile_macro_template, _strip_inline_comments
 
         gcode_body = self._extract_gcode_body(section_lines)
         if gcode_body is not None and gcode_body.strip():
