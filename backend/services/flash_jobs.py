@@ -22,15 +22,18 @@ from collections import deque
 from pathlib import Path
 
 from services.flash_targets import (
-    _bootloader_flash_device_ids,
     _flash_success_markers_error,
-    _hermetic_subprocess_env,
     _is_dfu_util_success,
-    _is_klipper_stop_command,
-    _print_recheck_before_stop,
     _wizard_step_for_command,
     derive_flash_steps,
 )
+# LF-B4: these moved out of flash_targets into their owner modules.
+from services.device_scan import (
+    _bootloader_flash_device_ids,
+    _is_klipper_stop_command,
+    _print_recheck_before_stop,
+)
+from services.kconfig_io import _hermetic_subprocess_env
 from services.native_services import (
     _query_moonraker_klippy_state,
     klipper_service_state,

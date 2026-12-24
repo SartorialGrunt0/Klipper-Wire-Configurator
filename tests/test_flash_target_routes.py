@@ -121,6 +121,10 @@ def test_flash_state_route_includes_print_guard(monkeypatch, tmp_path):
     """r2-03 wiring: the dialog-facing GET carries print_guard (opt-in at the
     service layer); config checkout/kconfig stubs keep it HTTP-free."""
     import services.flash_targets as flash_targets_module
+    # LF-B4: kconfig engine lives in services.kconfig_io; device_scan binds its
+    # own copy of native_services names — patch both sides of dual bindings.
+    import services.kconfig_io as kconfig_io_module
+    import services.device_scan as device_scan_module
 
     config = tmp_path / '.config'
     config.write_text('CONFIG_MACH_AVR=y\n', encoding='utf-8')
@@ -138,11 +142,14 @@ def test_flash_state_route_includes_print_guard(monkeypatch, tmp_path):
         def unset_values(self):
             pass
 
-    monkeypatch.setattr(flash_targets_module, '_load_target_kconfig_state',
+    monkeypatch.setattr(kconfig_io_module, '_load_target_kconfig_state',
                         lambda target, checkout_path: (object(), _ShimKconf(), config))
-    monkeypatch.setattr(flash_targets_module, '_serialize_kconfig_fields',
+    monkeypatch.setattr(kconfig_io_module, '_serialize_kconfig_fields',
                         lambda kconfiglib, kconf, help_limit=0: [])
     monkeypatch.setattr(flash_targets_module, '_query_moonraker_print_status',
+                        lambda *a, **k: {'is_printing': False, 'print_state': 'unknown',
+                                         'print_filename': None})
+    monkeypatch.setattr(device_scan_module, '_query_moonraker_print_status',
                         lambda *a, **k: {'is_printing': False, 'print_state': 'unknown',
                                          'print_filename': None})
 
