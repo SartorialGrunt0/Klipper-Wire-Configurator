@@ -63,9 +63,9 @@ output (validate_macro facade / simulate_macro scenarios) with the
 scenario's declared assumptions attached.
 
 The engine shares Klipper's jinja environment with the save gate
-(``validator._MACRO_JINJA_ENV`` — imported lazily inside the entry point
-so validator can import this module top-level for the validation pass
-without a circular import) and the same comment stripping
+(``gcode_scan._MACRO_JINJA_ENV`` — imported lazily inside the entry point
+so the owner module can call this one without a circular import) and the
+same comment stripping
 (``_strip_inline_comments``).
 
 Finding severities: errors ONLY on every-simulated-path deterministic
@@ -1155,8 +1155,8 @@ def simulate_macro_uncached(body: str, params: dict[str, str] | None = None,
                             invocation_given: bool = True,
                             sections: "frozenset[str] | None" = None
                             ) -> MacroRenderResult:
-    from parser.validator import (_MACRO_JINJA_ENV, _compile_macro_template,
-                                  _strip_inline_comments)
+    from parser.gcode_scan import (_MACRO_JINJA_ENV, _compile_macro_template,
+                                   _strip_inline_comments)
     _install_honest_int_filter(_MACRO_JINJA_ENV)
 
     params = _coerce_str_map(params)
