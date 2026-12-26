@@ -1841,11 +1841,11 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     const configSectionHeaders = new Set(cf.sections.map((s) => sectionIdentityForSection(s)));
 
     // Find all nodes that belong to this config file
-    const fileNodes = updatedNodes.filter((n) => {
+    let fileNodes = updatedNodes.filter((n) => {
       const d = n.data as Record<string, unknown>;
       return d.configFile === filename && (n.type === 'subComponent' || n.type === 'feature');
     });
-    const fileGroups = updatedNodes.filter((n) => {
+    let fileGroups = updatedNodes.filter((n) => {
       const d = n.data as Record<string, unknown>;
       return d.configFile === filename && n.type === 'group';
     });
@@ -1864,6 +1864,114 @@ export const useGraphStore = create<GraphState>((set, get) => ({
           graphSectionHeaders.add(sectionIdentity(c.sectionHeader, c.sectionLineNumber));
         }
       }
+    }
+
+    // ── 0. Line-shift reconciliation: a MOVED section is the SAME section ──
+    // Node identity carries the parse-time line_number, and any text edit
+    // above a section shifts every section below it (deleting a section,
+    // adding a line inside a macro, even the text view's export+re-parse of a
+    // graph-side delete). Matching on exact line identity alone reads those
+    // cards as "section gone": step 1 deletes group nodes whole (ALL their
+    // children look missing) and step 3 re-adds every shifted section as an
+    // individual card — the expanded mainboard silently ungroups itself.
+    // Same law as removeSection's stale-line fallback: exact identity first,
+    // then re-attribute still-unmatched refs of surviving headers to the
+    // remaining instances in document order. Only refs whose header has no
+    // instance left are deletions.
+    const freeInstances = new Map<string, ConfigSection[]>();
+    for (const s of cf.sections) {
+      const list = freeInstances.get(s.full_header);
+      if (list) list.push(s);
+      else freeInstances.set(s.full_header, [s]);
+    }
+    type SectionRefSite = {
+      nodeId: string;
+      childIndex?: number;
+      header: string;
+      line?: number;
+      matched?: ConfigSection;
+    };
+    const refSites: SectionRefSite[] = [];
+    for (const n of fileNodes) {
+      const d = n.data as Record<string, unknown>;
+      refSites.push({ nodeId: n.id, header: d.sectionHeader as string, line: d.sectionLineNumber as number | undefined });
+    }
+    for (const n of fileGroups) {
+      const children = (n.data as Record<string, unknown>).children as
+        | Array<{ sectionHeader: string; sectionLineNumber?: number; configFile?: string }>
+        | undefined;
+      if (!children) continue;
+      children.forEach((c, i) => {
+        if ((c.configFile || filename) !== filename) return; // other files' entries are untouched here
+        refSites.push({ nodeId: n.id, childIndex: i, header: c.sectionHeader, line: c.sectionLineNumber });
+      });
+    }
+    // Pass A: exact line identity claims its instance first, so a shifted card
+    // can never steal the section a still-exact card already owns.
+    const unmatchedSites: SectionRefSite[] = [];
+    for (const site of refSites) {
+      const list = freeInstances.get(site.header);
+      const idx = list && site.line != null && site.line !== 0
+        ? list.findIndex((s) => s.line_number === site.line)
+        : -1;
+      if (list && idx >= 0) site.matched = list.splice(idx, 1)[0];
+      else unmatchedSites.push(site);
+    }
+    // Pass B: shifted or dangling (line 0/absent) refs take the remaining
+    // instances in document order — the same FIFO rule removeSection applies
+    // when its line number is stale.
+    unmatchedSites.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
+    for (const site of unmatchedSites) {
+      const list = freeInstances.get(site.header);
+      if (list && list.length > 0) site.matched = list.shift();
+    }
+    // Write the new line numbers back so steps 1–3 see consistent identity
+    // (a line 0/absent ref also resolves here instead of being killed as
+    // dangling by step 1's set comparison).
+    const renumbered = new Map<string, { nodeLine?: number; children: Map<number, number> }>();
+    for (const site of refSites) {
+      if (!site.matched || site.line === site.matched.line_number) continue;
+      let up = renumbered.get(site.nodeId);
+      if (!up) {
+        up = { children: new Map() };
+        renumbered.set(site.nodeId, up);
+      }
+      if (site.childIndex == null) up.nodeLine = site.matched.line_number;
+      else up.children.set(site.childIndex, site.matched.line_number);
+    }
+    if (renumbered.size > 0) {
+      changed = true;
+      updatedNodes = updatedNodes.map((un) => {
+        const up = renumbered.get(un.id);
+        if (!up) return un;
+        const d = un.data as Record<string, unknown>;
+        if (up.nodeLine != null) {
+          const prev = un.data as { section?: ConfigSection } & Record<string, unknown>;
+          return {
+            ...un,
+            data: {
+              ...un.data,
+              sectionLineNumber: up.nodeLine,
+              ...(prev.section ? { section: { ...prev.section, line_number: up.nodeLine } } : {}),
+            },
+          } as AppNode;
+        }
+        const children = (d.children as Array<{ sectionLineNumber?: number }> | undefined) ?? [];
+        return {
+          ...un,
+          data: { ...un.data, children: children.map((c, i) => (up.children.has(i) ? { ...c, sectionLineNumber: up.children.get(i) } : c)) },
+        } as AppNode;
+      });
+      // Step 1 must see the RENUMBERED cards — the stale object references it
+      // captured above would still report the old identities.
+      fileNodes = updatedNodes.filter((n) => {
+        const d = n.data as Record<string, unknown>;
+        return d.configFile === filename && (n.type === 'subComponent' || n.type === 'feature');
+      });
+      fileGroups = updatedNodes.filter((n) => {
+        const d = n.data as Record<string, unknown>;
+        return d.configFile === filename && n.type === 'group';
+      });
     }
 
     // 1. Remove nodes for sections that no longer exist in config
