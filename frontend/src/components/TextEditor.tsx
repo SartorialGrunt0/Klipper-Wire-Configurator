@@ -5,6 +5,7 @@ import { useVisibility } from '../stores/validationSettingsStore';
 import * as api from '../services/api';
 import ConfigReferenceDialog from './dialogs/ConfigReferenceDialog';
 import { buildProjectGraph } from '../utils/graphBuilder';
+import { flushPendingTextDraft } from '../utils/textDraftFlush';
 import { restoreLayoutAfterRebuild } from '../utils/layoutPersistence';
 import { acknowledgeableWarning } from '../utils/warningAcknowledgment';
 import { resolveIssueLine } from '../utils/issueLine';
@@ -230,6 +231,35 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       }
     });
   }, [isActive, activeFile, config, exportConfigText, markFallbackExport]);
+
+  // LEAVING the text view (view switch) or switching files inside it tears
+  // down the debounced live-apply before it fires — anything typed in that
+  // ~800ms window never reached the model, so the graph view, validation,
+  // and Save all read the stale config and the edit looked silently
+  // discarded (Sir 2026-12-26). Flush the buffer mirror through the same
+  // write path the debounce uses; clean/superseded drafts short-circuit.
+  const flushScopeRef = useRef({ isActive, activeFile });
+  useEffect(() => {
+    const prev = flushScopeRef.current;
+    flushScopeRef.current = { isActive, activeFile };
+    if (!prev.isActive) return;
+    if (isActive && activeFile === prev.activeFile) return;
+    void flushPendingTextDraft(prev.activeFile, {
+      parseConfigText: (text, filename) => api.parseConfigText(text, filename),
+      getConfig: () => {
+        const s = useConfigStore.getState();
+        return { configFiles: s.configFiles, liveTexts: s.liveTexts };
+      },
+      pushHistory: () => useGraphStore.getState().pushHistory(),
+      updateConfigFile: (file, cf) => useConfigStore.getState().updateConfigFile(file, cf),
+      syncGraph: (file) => useGraphStore.getState().syncGraphWithConfig(file),
+      setTextParseError: (file, error) => useConfigStore.getState().setTextParseError(file, error),
+    }).then((outcome) => {
+      // Same law as the debounced apply: this store write must not be
+      // echoed back into the textarea on the next activation.
+      if (outcome === 'flushed') applyingRef.current = true;
+    });
+  }, [isActive, activeFile]);
 
   const [showSearch, setShowSearch] = useState(false);
   const [showReplace, setShowReplace] = useState(false);
