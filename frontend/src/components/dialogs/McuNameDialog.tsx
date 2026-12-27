@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
-import Modal from '../Modal';
+import Modal, { DialogHeader } from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
 
 interface McuNameDialogProps {
@@ -73,14 +73,13 @@ export default function McuNameDialog({
       backdropClassName="fixed inset-0 z-[60] flex items-center justify-center bg-black/60"
       panelClassName="bg-[var(--color-bg-secondary)] border border-[var(--color-bg-tertiary)] rounded-lg shadow-xl p-6 w-96 max-w-[90vw]"
     >
-        <div className="flex items-start justify-between gap-2 mb-2">
-          <h3 className="text-lg font-semibold text-[var(--color-text-primary)]">{title}</h3>
-          <button aria-label="Close" onClick={onCancel} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
+        <DialogHeader
+          title={title}
+          onClose={onCancel}
+          className="flex items-start justify-between gap-2 mb-2"
+          titleAs="h3"
+          titleClassName="text-lg font-semibold text-[var(--color-text-primary)]"
+        />
         <p className="text-sm text-[var(--color-text-secondary)] mb-4">{message}</p>
 
         <input

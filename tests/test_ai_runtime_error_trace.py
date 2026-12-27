@@ -20,6 +20,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
 import api.ai_routes as ai_routes  # noqa: E402
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_provider_payload as ai_provider_payload  # noqa: E402 (LF-B1 seam repoint)
 
 TRACE_MACRO = """\
 [printer]
@@ -58,10 +60,10 @@ def _prep(monkeypatch, messages, context_files, mirror=None, env=None):
     monkeypatch.delenv('KWC_NO_SYSTEM', raising=False)
     if env:
         monkeypatch.setenv(env, '1')
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
-    monkeypatch.setattr(ai_routes, '_mirror_user_config_files',
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_provider_payload, '_mirror_user_config_files',
                         mirror or (lambda: {}))
-    return ai_routes._prepare_messages(messages, context_files=context_files)
+    return ai_prompts._prepare_messages(messages, context_files=context_files)
 
 
 def _system_texts(prepared):

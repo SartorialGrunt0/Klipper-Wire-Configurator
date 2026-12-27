@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
 import services.native_services as ns  # noqa: E402
+import services.moonraker_status as moonraker_status  # noqa: E402
 from main import app  # noqa: E402
 
 client = TestClient(app)
@@ -75,8 +76,8 @@ _401 = _Response(401, {'error': {'message': 'API key required'}})
 
 def test_print_stats_happy_path_unchanged(monkeypatch):
     captured = {}
-    monkeypatch.setattr(ns, 'httpx', _fake_httpx(_scripted(_ok('printing'), captured)))
-    status = ns._query_moonraker_print_status()
+    monkeypatch.setattr(moonraker_status, 'httpx', _fake_httpx(_scripted(_ok('printing'), captured)))
+    status = moonraker_status._query_moonraker_print_status()
     assert status['is_printing'] is True
     assert status['print_state'] == 'printing'
     assert status['print_filename'] == 'cube.gcode'
@@ -84,16 +85,16 @@ def test_print_stats_happy_path_unchanged(monkeypatch):
 
 def test_empty_status_reports_unknown_not_fake_not_printing(monkeypatch):
     captured = {}
-    monkeypatch.setattr(ns, 'httpx', _fake_httpx(_scripted(_EMPTY, captured)))
-    status = ns._query_moonraker_print_status()
+    monkeypatch.setattr(moonraker_status, 'httpx', _fake_httpx(_scripted(_EMPTY, captured)))
+    status = moonraker_status._query_moonraker_print_status()
     assert status['is_printing'] is False
     assert status['print_state'] == 'unknown'
 
 
 def test_401_reports_unknown_and_flags_auth_required(monkeypatch):
     captured = {}
-    monkeypatch.setattr(ns, 'httpx', _fake_httpx(_scripted(_401, captured)))
-    status = ns._query_moonraker_print_status()
+    monkeypatch.setattr(moonraker_status, 'httpx', _fake_httpx(_scripted(_401, captured)))
+    status = moonraker_status._query_moonraker_print_status()
     assert status['print_state'] == 'unknown'
     assert status['is_printing'] is False
     assert status['moonraker_auth_required'] is True
@@ -113,8 +114,8 @@ def test_unreachable_moonraker_keeps_not_printing_fallback(monkeypatch):
         def get(self, url, headers=None):
             raise httpx.ConnectError('nope')
 
-    monkeypatch.setattr(ns, 'httpx', _fake_httpx(Dead))
-    status = ns._query_moonraker_print_status()
+    monkeypatch.setattr(moonraker_status, 'httpx', _fake_httpx(Dead))
+    status = moonraker_status._query_moonraker_print_status()
     assert status['is_printing'] is False
     assert status['print_state'] is None
     assert 'moonraker_auth_required' not in status
@@ -125,8 +126,8 @@ def test_configured_key_rides_x_api_key(monkeypatch):
     monkeypatch.setattr(ns, 'load_settings',
                         lambda: {'moonraker_api_key': 'mk-key-123'})
     monkeypatch.delenv('KWC_MOONRAKER_API_KEY', raising=False)
-    monkeypatch.setattr(ns, 'httpx', _fake_httpx(_scripted(_401, captured)))
-    ns._query_moonraker_print_status()
+    monkeypatch.setattr(moonraker_status, 'httpx', _fake_httpx(_scripted(_401, captured)))
+    moonraker_status._query_moonraker_print_status()
     assert captured['headers'].get('X-Api-Key') == 'mk-key-123'
 
 
@@ -135,8 +136,8 @@ def test_env_var_overrides_settings_key(monkeypatch):
     monkeypatch.setattr(ns, 'load_settings',
                         lambda: {'moonraker_api_key': 'from-settings'})
     monkeypatch.setenv('KWC_MOONRAKER_API_KEY', 'from-env')
-    monkeypatch.setattr(ns, 'httpx', _fake_httpx(_scripted(_401, captured)))
-    ns._query_moonraker_print_status()
+    monkeypatch.setattr(moonraker_status, 'httpx', _fake_httpx(_scripted(_401, captured)))
+    moonraker_status._query_moonraker_print_status()
     assert captured['headers'].get('X-Api-Key') == 'from-env'
 
 
@@ -144,8 +145,8 @@ def test_no_key_no_header(monkeypatch):
     captured = {}
     monkeypatch.setattr(ns, 'load_settings', lambda: {})
     monkeypatch.delenv('KWC_MOONRAKER_API_KEY', raising=False)
-    monkeypatch.setattr(ns, 'httpx', _fake_httpx(_scripted(_ok('ready'), captured)))
-    status = ns._query_moonraker_print_status()
+    monkeypatch.setattr(moonraker_status, 'httpx', _fake_httpx(_scripted(_ok('ready'), captured)))
+    status = moonraker_status._query_moonraker_print_status()
     assert captured['headers'] == {}
     assert status['is_printing'] is False
 

@@ -31,6 +31,7 @@ from services.ai_context_overflow import (  # noqa: E402
     is_context_overflow_error,
     preflight_overflow,
 )
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
 
 
 client = TestClient(app)
@@ -172,7 +173,7 @@ def test_does_not_classify_unrelated_errors():
 
 
 def test_chat_proxy_preflight_refuses_before_provider_call(monkeypatch):
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     called = {'hit': False}
 
@@ -196,7 +197,7 @@ def test_chat_proxy_preflight_refuses_before_provider_call(monkeypatch):
 
 
 def test_chat_proxy_without_window_never_blocks(monkeypatch):
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     called = {'hit': False}
 
@@ -218,7 +219,7 @@ def test_chat_proxy_without_window_never_blocks(monkeypatch):
 
 
 def test_chat_proxy_generous_window_does_not_block(monkeypatch):
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     called = {'hit': False}
 
@@ -247,7 +248,7 @@ def body_content(response):
 
 
 def test_provider_http_400_overflow_body_maps_to_actionable_error(monkeypatch):
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     def fake_post(url, headers, payload):
         return DummyResponse(
@@ -271,7 +272,7 @@ def test_provider_http_400_overflow_body_maps_to_actionable_error(monkeypatch):
 def test_provider_200_error_body_overflow_maps(monkeypatch):
     # Some servers answer 200 with an error object (the _extract_api_error_message
     # ValueError path) — mapping must cover that path too, mid-loop included.
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     def fake_post(url, headers, payload):
         return DummyResponse(
@@ -292,7 +293,7 @@ def test_provider_200_error_body_overflow_maps(monkeypatch):
 def test_provider_http_400_unrelated_error_keeps_generic_surface(monkeypatch):
     # Control: the generic passthrough must NOT change shape for anything
     # that isn't a context-length error.
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     def fake_post(url, headers, payload):
         return DummyResponse({}, status_code=400, url=url, text='{"error": {"message": "Rate limit exceeded"}}')
@@ -308,7 +309,7 @@ def test_provider_http_400_unrelated_error_keeps_generic_surface(monkeypatch):
 
 
 def test_provider_200_unrelated_error_body_keeps_api_error_prefix(monkeypatch):
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
 
     def fake_post(url, headers, payload):
         return DummyResponse({'error': {'message': 'model not found: gpt-9'}}, url=url)

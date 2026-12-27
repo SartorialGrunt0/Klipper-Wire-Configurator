@@ -19,15 +19,14 @@ from __future__ import annotations
 import hmac
 import json
 import logging
-import os
 import secrets
-import stat
 import threading
 from datetime import datetime, time, timezone
 from pathlib import Path
 from typing import Any
 
 from services import native_services
+from services.secure_state import write_private_json
 
 logger = logging.getLogger(__name__)
 
@@ -98,40 +97,11 @@ def _write(keys: list[dict]) -> None:
 
     write_text-then-chmod left a world-readable window on every create
     (umask 022 → 0644) and a swallowed chmod failure stranded the file at
-    0644 forever (PR #48 A-05). Creating with the final mode removes both
-    the window and the trust in chmod.
+    0644 forever (PR #48 A-05). The shared writer in services/secure_state
+    creates with the final mode and verifies it — removing both the window
+    and the trust in chmod.
     """
-    path = _keys_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
-                 stat.S_IRUSR | stat.S_IWUSR)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(keys, fh, indent=2)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        raise
-    # The temp file was CREATED 0600; a umask-ignored or chmodless
-    # filesystem (the no-inline-platform-checks law: the MODE is the
-    # OS truth, no platform predicate) may still leave it open —
-    # re-apply and, if the bits persist, say so loudly, never silently.
-    mode = stat.S_IMODE(path.stat().st_mode)
-    if mode & 0o077:
-        try:
-            os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
-            mode = stat.S_IMODE(path.stat().st_mode)
-        except OSError:
-            pass
-    if mode & 0o077:
-        logger.warning(
-            "api_keys.json is group/world-readable (mode %s) and the "
-            "chmod fix failed — plaintext keys on this filesystem are "
-            "readable by other users (NFS/FAT/SMB homes?).", oct(mode))
+    write_private_json(_keys_file(), keys, logger=logger, label="api_keys.json")
 
 
 def _normalize_expiry(value: Any) -> str | None:

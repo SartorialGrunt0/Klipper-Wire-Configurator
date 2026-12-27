@@ -37,6 +37,7 @@ from __future__ import annotations
 import math
 import re
 import shlex
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from parser.macro_render import _is_traditional_gcode
@@ -421,6 +422,542 @@ def _pos_str(pos: dict) -> str:
     return f"({_fmt(pos['x'])}, {_fmt(pos['y'])}, {_fmt(pos['z'])})"
 
 
+class TraceState:
+    """Mutable per-run context shared by the command handlers.
+
+    Bundles the evolving MotionState, the TraceResult being filled, the
+    machine profile and the seen_cartesian bookkeeping so handlers are
+    plain module-level functions (a table lookup, not a closure ladder).
+    ``abort`` is the trace's ONE abort pattern: a line Klipper refuses
+    stops the macro there — later lines never run (virtual-printer law).
+    """
+
+    def __init__(self, state: MotionState, profile: MotionProfile) -> None:
+        self.state = state
+        self.out: TraceResult = TraceResult(state=state)
+        self.profile = profile
+        self.seen_cartesian = False
+
+    def add(self, line: str) -> None:
+        self.out.lines.append(line)
+
+    def abort(self, loc: str, why: str) -> None:
+        self.add(f"{loc}: REFUSED \u2014 {why}")
+        self.add("\u2192 ABORTED at this line: the real printer stops the macro "
+                 "here; later lines do not run")
+        self.out.aborted = True
+
+
+# ── command handlers ────────────────────────────────────────────────────
+# One handler per parsed dispatch token (see _TRACE_HANDLERS). Signature:
+# (ctx, token, raw, params, loc) -> bool.  Returning True means the line
+# ABORTED the macro: the trace loop stops, exactly where abort() was
+# followed by break in the pre-table trace_motion. Every other path —
+# modelled lines, note-and-continue lines, deliberate no-ops (a command
+# whose relevant param is absent) — returns False and the loop continues.
+# Tokens with no table entry are unmodelled and skipped (passthrough).
+
+def _h_move(ctx: "TraceState", token: str, raw: str,
+            params: dict[str, str], loc: str) -> bool:
+    state, profile = ctx.state, ctx.profile
+    refusal = None
+    moved = [a for a in _AXES if a.upper() in params]
+    # homing is checked before limits, like klippy does
+    need = [a for a in moved if a not in state.homed]
+    if need and any(a.upper() in params for a in need):
+        refusal = ("Must home axis first: " + " ".join(need))
+    targets: dict[str, float | None] = {}
+    unresolved: list[str] = []
+    if refusal is None:
+        for a in moved:
+            v = _num(params[a.upper()])
+            if v is None:
+                unresolved.append(a)
+                targets[a] = None
+            elif state.abs_xyz:
+                targets[a] = v
+            else:
+                cur = state.pos[a]
+                if cur is None:
+                    targets[a] = None
+                    unresolved.append(a)
+                else:
+                    targets[a] = cur + v
+        if refusal is None:
+            for a, t in targets.items():
+                span = profile.bounds.get(a)
+                if t is not None and span is not None and \
+                        not (span[0] - 1e-9 <= t <= span[1] + 1e-9):
+                    refusal = (f"{a.upper()}={t:g} beyond machine "
+                               f"limit {span[0]:g}\u2013{span[1]:g} "
+                               "(Klipper: move exceeds maximum "
+                               "soft limit)")
+                    break
+            tx = targets.get("x", state.pos["x"])
+            ty = targets.get("y", state.pos["y"])
+            if refusal is None and profile.radius is not None \
+                    and tx is not None and ty is not None \
+                    and math.hypot(tx, ty) > profile.radius + 1e-9:
+                refusal = (f"target ({_fmt(tx)}, {_fmt(ty)}) is "
+                           f"r={math.hypot(tx, ty):g}, beyond the "
+                           f"print radius {profile.radius:g}")
+    # extruder bookkeeping rides the same line
+    if "R" in params:
+        v = _num(params["R"])
+        state.pos["e"] = (None if v is None or state.pos["e"] is None
+                          else state.pos["e"] + v)
+    elif "E" in params:
+        v = _num(params["E"])
+        if v is None:
+            state.pos["e"] = None
+        elif state.abs_e:
+            state.pos["e"] = v
+        elif state.pos["e"] is None:
+            state.pos["e"] = None
+        else:
+            state.pos["e"] += v
+    if refusal:
+        ctx.abort(loc, refusal)
+        return True
+    if moved:
+        for a in moved:
+            state.pos[a] = targets[a]
+        line = f"{loc}: {raw.strip()} \u2192 pos {_pos_str(state.pos)}"
+        ann, cart = annotate(state.pos, profile)
+        if unresolved:
+            line += (" \u00b7 " + "/".join(a.upper() for a in unresolved)
+                     + " unresolved (coordinate did not render)")
+        elif ann:
+            line += f" \u00b7 {ann}"
+            ctx.seen_cartesian = ctx.seen_cartesian or cart
+        ctx.add(line)
+    elif state.pos["e"] is not None:
+        ctx.add(f"{loc}: {raw.strip()} \u2192 e={_fmt(state.pos['e'])} "
+                "(extruder only \u2014 no homing required)")
+    return False
+
+
+def _h_g28_1(ctx: "TraceState", token: str, raw: str,
+             params: dict[str, str], loc: str) -> bool:
+    # PR #43 review A-F6: klippy registers ONLY G28
+    # (extras/homing.py:306, cmd_G28); gcode.py:210-215 keeps the
+    # dotted suffix as the dispatch token, so "G28.1" matches no
+    # handler and falls to gcode.cmd_default. Marking axes homed
+    # here was a trace untruth: no command ran, nothing moved.
+    # SECOND PASS (T-1): what cmd_default DOES there is
+    # respond_info('Unknown command:"G28.1"') and return
+    # (gcode.py:283-316) — it raises nothing, so
+    # run_script_from_command keeps executing and the macro
+    # CONTINUES. The old abort ("the real printer stops the macro
+    # here") was false in the aborting direction and hid every
+    # later line. It resolves into real homing only when some
+    # OTHER macro claims G28.1 via rename_existing — not knowable
+    # from the rendered body.
+    ctx.add(f"{loc}: {raw.strip()} \u2192 Unknown command \u2014 "
+            'Klipper prints \'Unknown command:"G28.1"\' and CONTINUES '
+            "the macro (later lines still run); no command ran, "
+            "nothing homed, nothing moved")
+    return False
+
+
+def _h_home_g28(ctx: "TraceState", token: str, raw: str,
+                params: dict[str, str], loc: str) -> bool:
+    state, profile = ctx.state, ctx.profile
+    axes = [a for a in _AXES if a.upper() in params] or list(_AXES)
+    state.homed |= set(axes)
+    for a in axes:
+        state.pos[a] = profile.home.get(a)
+    landed = " ".join(a.upper() for a in axes)
+    note = "" if profile.home else \
+        " (home positions not declared \u2014 pos unresolved)"
+    ctx.add(f"{loc}: G28 \u2192 homed {landed}; pos \u2192 "
+            f"{_pos_str(state.pos)}{note}")
+    return False
+
+
+def _h_set_kinematic_position(ctx: "TraceState", token: str, raw: str,
+                              params: dict[str, str], loc: str) -> bool:
+    state = ctx.state
+    # PR #43 review A-F5: Klipper's cmd_SET_KINEMATIC_POSITION
+    # (extras/force_move.py:118-137) sets a position only for the
+    # axes NAMED on the line, but homes whatever SET_HOMED names —
+    # and SET_HOMED DEFAULTS to 'xyz', i.e. all three axes. The old
+    # branch homed just the named axes, so it refused moves the
+    # printer would allow.
+    named = [a for a in _AXES if a.upper() in params]
+    # PR #43 review A-F7: a named-but-empty value ("X=") is a
+    # gcmd.get_float parse failure on the printer — never position 0.
+    bad = [a for a in named if _num(params[a.upper()]) is None]
+    if bad:
+        ctx.abort(loc, "SET_KINEMATIC_POSITION "
+                      + "/".join(f"{a.upper()}={params[a.upper()]!r}"
+                                 for a in bad)
+                      + " \u2014 Klipper: unable to parse, the line "
+                        "fails and the macro stops")
+        return True
+    for a in named:
+        state.pos[a] = _num(params[a.upper()])
+    # PR #43 review A-F5: SET_HOMED decides the homed set, default
+    # 'xyz' (force_move.py:125). An explicit but empty
+    # SET_HOMED= homes nothing, exactly like gcmd.get('') there.
+    set_homed = params.get("SET_HOMED")
+    set_homed = "xyz" if set_homed is None else set_homed
+    homed_now = [a for a in _AXES if a in set_homed.strip().lower()]
+    state.homed |= set(homed_now)
+    homed_str = " ".join(a.upper() for a in homed_now) or "\u2014"
+    # PR #43 review second pass (T-5): force_move.py:127-137 reads
+    # CLEAR_HOMED (alias CLEAR, and the alias is only consulted
+    # when CLEAR_HOMED is absent) and calls clear_homing_state on
+    # those axes AFTER set_position — so a cleared axis ends up NOT
+    # homed, even if SET_HOMED named it too (clear runs last; for
+    # cartesian/corexy the limits are simply reset, no error).
+    # Empty / unnamed axes clear nothing, like gcmd.get('', '').
+    if "CLEAR_HOMED" in params:
+        clear_homed = params["CLEAR_HOMED"]
+    else:
+        clear_homed = params.get("CLEAR", "")
+    cleared = [a for a in _AXES if a in clear_homed.strip().lower()]
+    state.homed -= set(cleared)
+    cleared_str = (", cleared homed "
+                   + " ".join(a.upper() for a in cleared)) \
+        if cleared else ""
+    # PR #43 review A-F5: availability is gated on config —
+    # force_move.py:44-47 registers the command only when
+    # [force_move] enable_force_move is true. Config gating is not
+    # modelled, so the caveat is said out loud instead.
+    ctx.add(f"{loc}: SET_KINEMATIC_POSITION \u2192 pos "
+            f"{_pos_str(state.pos)}, marked homed {homed_str}"
+            f"{cleared_str}"
+            " (SET_HOMED defaults to 'xyz'; available only when "
+            "[force_move] enable_force_move)")
+    return False
+
+
+def _h_g92(ctx: "TraceState", token: str, raw: str,
+            params: dict[str, str], loc: str) -> bool:
+    state = ctx.state
+    named = [a for a in "xyze" if a.upper() in params]
+    # PR #43 review A-F7: "G92 X" (empty rendered value) is a parse
+    # error in Klipper — the macro stops; reading it as 0 silently
+    # moved the trace's position to a coordinate the printer never
+    # reached.
+    bad = [a for a in named if _num(params[a.upper()]) is None]
+    if bad:
+        ctx.abort(loc, "G92 " + "/".join(
+            f"{a.upper()}={params[a.upper()]!r}" for a in bad)
+            + " \u2014 Klipper: unable to parse, the line fails "
+              "and the macro stops")
+        return True
+    touched = []
+    for a in named:
+        state.pos[a] = _num(params[a.upper()])
+        touched.append(a.upper())
+    if touched:
+        ctx.add(f"{loc}: G92 {' '.join(touched)} \u2192 pos "
+                f"{_pos_str(state.pos)} (offset; homing unchanged)")
+    return False
+
+
+def _h_distance_mode(ctx: "TraceState", token: str, raw: str,
+                     params: dict[str, str], loc: str) -> bool:
+    state = ctx.state
+    if token == "G90":
+        state.abs_xyz, state.abs_e = True, True
+        ctx.add(f"{loc}: G90 \u2192 absolute XYZ+E")
+    elif token == "G91":
+        state.abs_xyz, state.abs_e = False, False
+        ctx.add(f"{loc}: G91 \u2192 relative XYZ+E")
+    elif token == "M82":
+        state.abs_e = True
+        ctx.add(f"{loc}: M82 \u2192 absolute extruder")
+    else:
+        state.abs_e = False
+        ctx.add(f"{loc}: M83 \u2192 relative extruder")
+    return False
+
+
+def _h_set_temp_wait(ctx: "TraceState", token: str, raw: str,
+                     params: dict[str, str], loc: str) -> bool:
+    # TARGETS only (D2) — the wait itself is not modelled and no
+    # current temperature is ever claimed.
+    state = ctx.state
+    nm = "extruder" if token in ("M104", "M109") else "heater_bed"
+    if "S" not in params:
+        # M109/M190 without S wait at the CURRENT target — the
+        # no-S form is in the registry snippet.
+        if token in ("M109", "M190") and nm in state.heaters:
+            ctx.add(f"{loc}: {token} \u2192 {nm} target already "
+                    f"{_fmt_temp(state.heaters[nm])} (the wait is not "
+                    "modelled)")
+    else:
+        raw_s = params["S"]
+        v = _num(raw_s)
+        # PR #43 review second pass (T-4): M104/M109 read
+        # get_float('S', 0.) and M140/M190 the same
+        # (kinematics/extruder.py:261-262, heater_bed.py:19-21).
+        # A present-but-unparseable S raises there: the line fails
+        # and the macro STOPS — printing '?' and tracing on
+        # invented a printer that kept running past the error.
+        if v is None:
+            ctx.abort(loc, f"{token} S={raw_s!r} \u2014 Klipper: "
+                           "unable to parse, the line fails and the "
+                           "macro stops")
+            return True
+        old = _before(state.heaters, nm, _fmt_temp)
+        state.heaters[nm] = v
+        ctx.add(f"{loc}: {raw.strip()} \u2192 {nm} target {old} "
+                f"\u2192 {_fmt_temp(v)}")
+    return False
+
+
+def _h_set_heater_temperature(ctx: "TraceState", token: str, raw: str,
+                              params: dict[str, str], loc: str) -> bool:
+    state = ctx.state
+    nm = (params.get("HEATER") or "").strip().lower()
+    if nm:
+        # heaters.py:156-159: temp = get_float('TARGET', 0.).
+        # An ABSENT key is that 0. default (heater off); a
+        # present-but-empty/out-of-range value is a parse error.
+        # PR #43 review second pass (T-4): a parse error stops the
+        # macro — no '?' target and no later lines.
+        # THIRD PASS (own code review): the parameter is TARGET —
+        # a stray TEMPERATURE= is never read by Klipper (unknown
+        # key=value params are simply not fetched), so it must not
+        # set a target either: absent TARGET is the 0. default.
+        v = 0.0
+        if "TARGET" in params:
+            raw_t = params["TARGET"]
+            v = _num(raw_t)
+            if v is None:
+                ctx.abort(loc, "SET_HEATER_TEMPERATURE "
+                               f"TARGET={raw_t!r} \u2014 Klipper: "
+                               "unable to parse, the line fails and the "
+                               "macro stops")
+                return True
+        old = _before(state.heaters, nm, _fmt_temp)
+        state.heaters[nm] = v
+        ctx.add(f"{loc}: {raw.strip()} \u2192 {nm} target {old} "
+                f"\u2192 {_fmt_temp(v)}")
+    return False
+
+
+def _h_turn_off_heaters(ctx: "TraceState", token: str, raw: str,
+                        params: dict[str, str], loc: str) -> bool:
+    state = ctx.state
+    if state.heaters:
+        parts = [f"{n} target {_fmt_temp(v)} \u2192 0\u00b0C"
+                 for n, v in sorted(state.heaters.items())
+                 if v != 0]
+        for n in state.heaters:
+            state.heaters[n] = 0.0
+        ctx.add(f"{loc}: TURN_OFF_HEATERS \u2192 "
+                + (", ".join(parts) if parts else "already all 0\u00b0C"))
+    else:
+        ctx.add(f"{loc}: TURN_OFF_HEATERS \u2192 no heater targets "
+                "known (heaters absent from the trace, not asserted "
+                "off)")
+    return False
+
+
+def _h_fan_mcode(ctx: "TraceState", token: str, raw: str,
+                params: dict[str, str], loc: str) -> bool:
+    state = ctx.state
+    nm = "fan"
+    if token == "M106":
+        v = _num(params.get("S")) if "S" in params else 255.0
+        pct = None if v is None else round(v / 255.0 * 100.0, 1)
+    else:
+        pct = 0.0
+    old = _before(state.fans, nm, _fmt_pct)
+    state.fans[nm] = pct
+    ctx.add(f"{loc}: {raw.strip()} \u2192 {nm} speed {old} "
+            f"\u2192 {_fmt_pct(pct)}")
+    return False
+
+
+def _h_set_fan_speed(ctx: "TraceState", token: str, raw: str,
+                     params: dict[str, str], loc: str) -> bool:
+    state = ctx.state
+    nm = (params.get("FAN") or "").strip().lower()
+    if nm:
+        # fan_generic.py:34-42: speed = get_float('SPEED', None, 0.)
+        # — minval 0., NO maxval — and a missing SPEED is only
+        # legal when TEMPLATE names a template.
+        # PR #43 review second pass (T-4): the parse failure and
+        # the negative value both raise on the printer, so the
+        # macro STOPS; SPEED above 1 is NOT an error (fan.py
+        # _apply_speed clamps to max_power), so it is modelled as
+        # the clamped 100% and said aloud instead of refused.
+        if "SPEED" not in params:
+            if "TEMPLATE" in params:
+                old = _before(state.fans, nm, _fmt_pct)
+                state.fans[nm] = None
+                ctx.add(f"{loc}: {raw.strip()} \u2192 {nm} speed "
+                        f"{old} \u2192 ? (TEMPLATE drives the speed "
+                        "\u2014 not modelled)")
+            else:
+                ctx.abort(loc, "SET_FAN_SPEED without SPEED or "
+                               "TEMPLATE \u2014 Klipper: \"must "
+                               "specify SPEED or TEMPLATE\", the line "
+                               "fails and the macro stops")
+                return True
+        else:
+            raw_v = params["SPEED"]
+            v = _num(raw_v)
+            if v is None:
+                ctx.abort(loc, f"SET_FAN_SPEED SPEED={raw_v!r} "
+                               "\u2014 Klipper: unable to parse, the "
+                               "line fails and the macro stops")
+                return True
+            if v < 0.0:
+                ctx.abort(loc, f"SET_FAN_SPEED SPEED={v:g} "
+                               "\u2014 Klipper: SPEED must have "
+                               "minimum of 0.0 (get_float minval=0), "
+                               "the line fails and the macro stops")
+                return True
+            pct = round(v * 100.0, 1)
+            note = ""
+            if v > 1.0:
+                pct = 100.0
+                note = (" (SPEED is above the 0\u20131 ratio: "
+                        "Klipper clamps to the fan's max_power "
+                        "\u2014 1.0 by default, i.e. 100%)")
+            old = _before(state.fans, nm, _fmt_pct)
+            state.fans[nm] = pct
+            ctx.add(f"{loc}: {raw.strip()} \u2192 {nm} speed {old} "
+                    f"\u2192 {_fmt_pct(pct)}{note}")
+    return False
+
+
+def _h_set_led(ctx: "TraceState", token: str, raw: str,
+               params: dict[str, str], loc: str) -> bool:
+    # led.py:74-83 reads every component with
+    # get_float(<C>, 0., minval=0., maxval=1.). So: an ABSENT key
+    # takes the 0. default (real, modelled colour), while a
+    # present-but-empty value raises on float('') and an
+    # out-of-range value raises on minval/maxval — either way the
+    # line fails and the macro STOPS. PR #43 review second pass
+    # (T-4): the old branch fabricated rgb(0, 0, 0) for `RED=`
+    # (via `or "0"`) and stored rgb(2, ...) verbatim, i.e. modelled
+    # a printer that kept going with a colour it never applied.
+    state = ctx.state
+    nm = (params.get("LED") or "").strip().lower()
+    if nm:
+        comps: list[float] = []
+        bad: list[str] = []
+        for c in ("RED", "GREEN", "BLUE"):
+            if c not in params:
+                comps.append(0.0)      # get_float default 0.
+                continue
+            v = _num(params[c])
+            if v is None:
+                bad.append(f"{c}={params[c]!r} (unable to parse)")
+            elif not 0.0 <= v <= 1.0:
+                bad.append(f"{c}={v:g} (out of range 0\u20131)")
+            else:
+                comps.append(v)
+        white = None
+        if "WHITE" in params:
+            white = _num(params["WHITE"])
+            if white is None:
+                bad.append(f"WHITE={params['WHITE']!r} "
+                           "(unable to parse)")
+            elif not 0.0 <= white <= 1.0:
+                bad.append(f"WHITE={white:g} "
+                           "(out of range 0\u20131)")
+        if bad:
+            ctx.abort(loc, "SET_LED " + ", ".join(bad)
+                      + " \u2014 Klipper: led.py:76-79 takes RED/"
+                        "GREEN/BLUE/WHITE as 0\u20131 floats, the "
+                        "line fails and the macro stops")
+            return True
+        if white is not None:
+            comps.append(white)
+        old = _before(state.leds, nm, _fmt_led)
+        state.leds[nm] = tuple(comps)
+        ctx.add(f"{loc}: {raw.strip()} \u2192 led {nm} {old} "
+                f"\u2192 {_fmt_led(comps)}")
+    return False
+
+
+def _h_set_led_effect(ctx: "TraceState", token: str, raw: str,
+                      params: dict[str, str], loc: str) -> bool:
+    state = ctx.state
+    nm = (params.get("LED") or "").strip().lower()
+    eff = (params.get("EFFECT") or "").strip().lower()
+    stop = (params.get("STOP") or "").strip() == "1"
+    if nm and (eff or stop):
+        old = _before(state.leds, nm, _fmt_led)
+        if stop:
+            state.leds[nm] = "off"
+            ctx.add(f"{loc}: {raw.strip()} \u2192 led {nm} {old} "
+                    "\u2192 stopped")
+        else:
+            state.leds[nm] = f"effect {eff}"
+            ctx.add(f"{loc}: {raw.strip()} \u2192 led {nm} {old} "
+                    f"\u2192 effect {eff} (colour cycles \u2014 not "
+                    "modelled)")
+    return False
+
+
+def _h_stop_led_effects(ctx: "TraceState", token: str, raw: str,
+                        params: dict[str, str], loc: str) -> bool:
+    state = ctx.state
+    nm = (params.get("LED") or "").strip().lower()
+    stopped = []
+    for n, v in list(state.leds.items()):
+        if nm and n != nm:
+            continue
+        if isinstance(v, str) and v.startswith("effect "):
+            stopped.append(f"led {n} {v} \u2192 stopped")
+            state.leds[n] = "off"
+    ctx.add(f"{loc}: STOP_LED_EFFECTS \u2192 "
+            + (", ".join(stopped) if stopped
+               else "no running effects known \u2014 static colours "
+                    "are NOT turned off by this command"))
+    return False
+
+
+def _h_z_mover(ctx: "TraceState", token: str, raw: str,
+               params: dict[str, str], loc: str) -> bool:
+    ctx.state.pos["z"] = None
+    ctx.add(f"{loc}: {token} \u2014 physically moves Z: not modelled, "
+            "pos z unresolved from here")
+    return False
+
+
+# Dispatch table keyed by the parse_command dispatch token. Arms that
+# grouped several tokens in the old if/elif chain share one handler via
+# multiple keys and branch on `token` inside (G0/G1; G90/G91/M82/M83;
+# M104/M109/M140/M190; M106/M107; every Z_MOVERS name). No token ever
+# matched two arms, so table lookup and chain order are equivalent.
+_TRACE_HANDLERS: dict[str, Callable[..., bool]] = {
+    "G0": _h_move,
+    "G1": _h_move,
+    "G28.1": _h_g28_1,
+    "G28": _h_home_g28,
+    "SET_KINEMATIC_POSITION": _h_set_kinematic_position,
+    "G92": _h_g92,
+    "G90": _h_distance_mode,
+    "G91": _h_distance_mode,
+    "M82": _h_distance_mode,
+    "M83": _h_distance_mode,
+    "M104": _h_set_temp_wait,
+    "M109": _h_set_temp_wait,
+    "M140": _h_set_temp_wait,
+    "M190": _h_set_temp_wait,
+    "SET_HEATER_TEMPERATURE": _h_set_heater_temperature,
+    "TURN_OFF_HEATERS": _h_turn_off_heaters,
+    "M106": _h_fan_mcode,
+    "M107": _h_fan_mcode,
+    "SET_FAN_SPEED": _h_set_fan_speed,
+    "SET_LED": _h_set_led,
+    "SET_LED_EFFECT": _h_set_led_effect,
+    "STOP_LED_EFFECTS": _h_stop_led_effects,
+    **{tok: _h_z_mover for tok in Z_MOVERS},
+}
+
+
 def trace_motion(rendered: list[tuple[int | None, str]],
                  profile: MotionProfile,
                  seed: MotionState,
@@ -428,18 +965,12 @@ def trace_motion(rendered: list[tuple[int | None, str]],
     """Execute rendered lines against the declared machine geometry.
 
     ``rendered`` is (source_line, text) per RenderedLine; the trace adds
-    no claims about commands it does not model."""
-    state = seed.copy()
-    out: TraceResult = TraceResult(state=state)
-    add = out.lines.append
-
-    def abort(loc: str, why: str) -> None:
-        """The trace's ONE abort pattern: a line Klipper refuses stops the
-        macro there — later lines never run (virtual-printer law)."""
-        add(f"{loc}: REFUSED \u2014 {why}")
-        add("\u2192 ABORTED at this line: the real printer stops the macro "
-            "here; later lines do not run")
-        out.aborted = True
+    no claims about commands it does not model. Per-line dispatch is the
+    _TRACE_HANDLERS table: a handler returning True aborted the macro,
+    which ends the trace exactly where abort() + break did before."""
+    ctx = TraceState(seed.copy(), profile)
+    state = ctx.state
+    add = ctx.add
 
     ann, _ = annotate(state.pos, profile)
     if all(state.pos[a] is None for a in _AXES) and not state.homed:
@@ -455,436 +986,29 @@ def trace_motion(rendered: list[tuple[int | None, str]],
         start += f" ({start_note})"
     add(start)
 
-    seen_cartesian = False
     for src_line, raw in rendered:
         loc = f"L{src_line}" if src_line else "L?"
         parsed = parse_command(raw)
         if parsed is None:
             continue
         token, params = parsed
-
-        refusal = None
-        if token in ("G0", "G1"):
-            moved = [a for a in _AXES if a.upper() in params]
-            # homing is checked before limits, like klippy does
-            need = [a for a in moved if a not in state.homed]
-            if need and any(a.upper() in params for a in need):
-                refusal = ("Must home axis first: " + " ".join(need))
-            targets: dict[str, float | None] = {}
-            unresolved: list[str] = []
-            if refusal is None:
-                for a in moved:
-                    v = _num(params[a.upper()])
-                    if v is None:
-                        unresolved.append(a)
-                        targets[a] = None
-                    elif state.abs_xyz:
-                        targets[a] = v
-                    else:
-                        cur = state.pos[a]
-                        if cur is None:
-                            targets[a] = None
-                            unresolved.append(a)
-                        else:
-                            targets[a] = cur + v
-                if refusal is None:
-                    for a, t in targets.items():
-                        span = profile.bounds.get(a)
-                        if t is not None and span is not None and \
-                                not (span[0] - 1e-9 <= t <= span[1] + 1e-9):
-                            refusal = (f"{a.upper()}={t:g} beyond machine "
-                                       f"limit {span[0]:g}\u2013{span[1]:g} "
-                                       "(Klipper: move exceeds maximum "
-                                       "soft limit)")
-                            break
-                    tx = targets.get("x", state.pos["x"])
-                    ty = targets.get("y", state.pos["y"])
-                    if refusal is None and profile.radius is not None \
-                            and tx is not None and ty is not None \
-                            and math.hypot(tx, ty) > profile.radius + 1e-9:
-                        refusal = (f"target ({_fmt(tx)}, {_fmt(ty)}) is "
-                                   f"r={math.hypot(tx, ty):g}, beyond the "
-                                   f"print radius {profile.radius:g}")
-            # extruder bookkeeping rides the same line
-            if "R" in params:
-                v = _num(params["R"])
-                state.pos["e"] = (None if v is None or state.pos["e"] is None
-                                  else state.pos["e"] + v)
-            elif "E" in params:
-                v = _num(params["E"])
-                if v is None:
-                    state.pos["e"] = None
-                elif state.abs_e:
-                    state.pos["e"] = v
-                elif state.pos["e"] is None:
-                    state.pos["e"] = None
-                else:
-                    state.pos["e"] += v
-            if refusal:
-                abort(loc, refusal)
-                break
-            if moved:
-                for a in moved:
-                    state.pos[a] = targets[a]
-                line = f"{loc}: {raw.strip()} \u2192 pos {_pos_str(state.pos)}"
-                ann, cart = annotate(state.pos, profile)
-                if unresolved:
-                    line += (" \u00b7 " + "/".join(a.upper() for a in unresolved)
-                             + " unresolved (coordinate did not render)")
-                elif ann:
-                    line += f" \u00b7 {ann}"
-                    seen_cartesian = seen_cartesian or cart
-                add(line)
-            elif state.pos["e"] is not None:
-                add(f"{loc}: {raw.strip()} \u2192 e={_fmt(state.pos['e'])} "
-                    "(extruder only \u2014 no homing required)")
-
-        elif token == "G28.1":
-            # PR #43 review A-F6: klippy registers ONLY G28
-            # (extras/homing.py:306, cmd_G28); gcode.py:210-215 keeps the
-            # dotted suffix as the dispatch token, so "G28.1" matches no
-            # handler and falls to gcode.cmd_default. Marking axes homed
-            # here was a trace untruth: no command ran, nothing moved.
-            # SECOND PASS (T-1): what cmd_default DOES there is
-            # respond_info('Unknown command:"G28.1"') and return
-            # (gcode.py:283-316) — it raises nothing, so
-            # run_script_from_command keeps executing and the macro
-            # CONTINUES. The old abort ("the real printer stops the macro
-            # here") was false in the aborting direction and hid every
-            # later line. It resolves into real homing only when some
-            # OTHER macro claims G28.1 via rename_existing — not knowable
-            # from the rendered body.
-            add(f"{loc}: {raw.strip()} \u2192 Unknown command \u2014 "
-                'Klipper prints \'Unknown command:"G28.1"\' and CONTINUES '
-                "the macro (later lines still run); no command ran, "
-                "nothing homed, nothing moved")
-
-        elif token == "G28":
-            axes = [a for a in _AXES if a.upper() in params] or list(_AXES)
-            state.homed |= set(axes)
-            for a in axes:
-                state.pos[a] = profile.home.get(a)
-            landed = " ".join(a.upper() for a in axes)
-            note = "" if profile.home else \
-                " (home positions not declared \u2014 pos unresolved)"
-            add(f"{loc}: G28 \u2192 homed {landed}; pos \u2192 "
-                f"{_pos_str(state.pos)}{note}")
-
-        elif token == "SET_KINEMATIC_POSITION":
-            # PR #43 review A-F5: Klipper's cmd_SET_KINEMATIC_POSITION
-            # (extras/force_move.py:118-137) sets a position only for the
-            # axes NAMED on the line, but homes whatever SET_HOMED names —
-            # and SET_HOMED DEFAULTS to 'xyz', i.e. all three axes. The old
-            # branch homed just the named axes, so it refused moves the
-            # printer would allow.
-            named = [a for a in _AXES if a.upper() in params]
-            # PR #43 review A-F7: a named-but-empty value ("X=") is a
-            # gcmd.get_float parse failure on the printer — never position 0.
-            bad = [a for a in named if _num(params[a.upper()]) is None]
-            if bad:
-                abort(loc, "SET_KINEMATIC_POSITION "
-                           + "/".join(f"{a.upper()}={params[a.upper()]!r}"
-                                      for a in bad)
-                           + " \u2014 Klipper: unable to parse, the line "
-                             "fails and the macro stops")
-                break
-            for a in named:
-                state.pos[a] = _num(params[a.upper()])
-            # PR #43 review A-F5: SET_HOMED decides the homed set, default
-            # 'xyz' (force_move.py:125). An explicit but empty
-            # SET_HOMED= homes nothing, exactly like gcmd.get('') there.
-            set_homed = params.get("SET_HOMED")
-            set_homed = "xyz" if set_homed is None else set_homed
-            homed_now = [a for a in _AXES if a in set_homed.strip().lower()]
-            state.homed |= set(homed_now)
-            homed_str = " ".join(a.upper() for a in homed_now) or "\u2014"
-            # PR #43 review second pass (T-5): force_move.py:127-137 reads
-            # CLEAR_HOMED (alias CLEAR, and the alias is only consulted
-            # when CLEAR_HOMED is absent) and calls clear_homing_state on
-            # those axes AFTER set_position — so a cleared axis ends up NOT
-            # homed, even if SET_HOMED named it too (clear runs last; for
-            # cartesian/corexy the limits are simply reset, no error).
-            # Empty / unnamed axes clear nothing, like gcmd.get('', '').
-            if "CLEAR_HOMED" in params:
-                clear_homed = params["CLEAR_HOMED"]
-            else:
-                clear_homed = params.get("CLEAR", "")
-            cleared = [a for a in _AXES if a in clear_homed.strip().lower()]
-            state.homed -= set(cleared)
-            cleared_str = (", cleared homed "
-                           + " ".join(a.upper() for a in cleared)) \
-                if cleared else ""
-            # PR #43 review A-F5: availability is gated on config —
-            # force_move.py:44-47 registers the command only when
-            # [force_move] enable_force_move is true. Config gating is not
-            # modelled, so the caveat is said out loud instead.
-            add(f"{loc}: SET_KINEMATIC_POSITION \u2192 pos "
-                f"{_pos_str(state.pos)}, marked homed {homed_str}"
-                f"{cleared_str}"
-                " (SET_HOMED defaults to 'xyz'; available only when "
-                "[force_move] enable_force_move)")
-
-        elif token == "G92":
-            named = [a for a in "xyze" if a.upper() in params]
-            # PR #43 review A-F7: "G92 X" (empty rendered value) is a parse
-            # error in Klipper — the macro stops; reading it as 0 silently
-            # moved the trace's position to a coordinate the printer never
-            # reached.
-            bad = [a for a in named if _num(params[a.upper()]) is None]
-            if bad:
-                abort(loc, "G92 " + "/".join(
-                    f"{a.upper()}={params[a.upper()]!r}" for a in bad)
-                    + " \u2014 Klipper: unable to parse, the line fails "
-                      "and the macro stops")
-                break
-            touched = []
-            for a in named:
-                state.pos[a] = _num(params[a.upper()])
-                touched.append(a.upper())
-            if touched:
-                add(f"{loc}: G92 {' '.join(touched)} \u2192 pos "
-                    f"{_pos_str(state.pos)} (offset; homing unchanged)")
-
-        elif token in ("G90", "G91", "M82", "M83"):
-            if token == "G90":
-                state.abs_xyz, state.abs_e = True, True
-                add(f"{loc}: G90 \u2192 absolute XYZ+E")
-            elif token == "G91":
-                state.abs_xyz, state.abs_e = False, False
-                add(f"{loc}: G91 \u2192 relative XYZ+E")
-            elif token == "M82":
-                state.abs_e = True
-                add(f"{loc}: M82 \u2192 absolute extruder")
-            else:
-                state.abs_e = False
-                add(f"{loc}: M83 \u2192 relative extruder")
-
-        elif token in ("M104", "M109", "M140", "M190"):
-            # TARGETS only (D2) — the wait itself is not modelled and no
-            # current temperature is ever claimed.
-            nm = "extruder" if token in ("M104", "M109") else "heater_bed"
-            if "S" not in params:
-                # M109/M190 without S wait at the CURRENT target — the
-                # no-S form is in the registry snippet.
-                if token in ("M109", "M190") and nm in state.heaters:
-                    add(f"{loc}: {token} \u2192 {nm} target already "
-                        f"{_fmt_temp(state.heaters[nm])} (the wait is not "
-                        "modelled)")
-            else:
-                raw_s = params["S"]
-                v = _num(raw_s)
-                # PR #43 review second pass (T-4): M104/M109 read
-                # get_float('S', 0.) and M140/M190 the same
-                # (kinematics/extruder.py:261-262, heater_bed.py:19-21).
-                # A present-but-unparseable S raises there: the line fails
-                # and the macro STOPS — printing '?' and tracing on
-                # invented a printer that kept running past the error.
-                if v is None:
-                    abort(loc, f"{token} S={raw_s!r} \u2014 Klipper: "
-                               "unable to parse, the line fails and the "
-                               "macro stops")
-                    break
-                old = _before(state.heaters, nm, _fmt_temp)
-                state.heaters[nm] = v
-                add(f"{loc}: {raw.strip()} \u2192 {nm} target {old} "
-                    f"\u2192 {_fmt_temp(v)}")
-
-        elif token == "SET_HEATER_TEMPERATURE":
-            nm = (params.get("HEATER") or "").strip().lower()
-            if nm:
-                # heaters.py:156-159: temp = get_float('TARGET', 0.).
-                # An ABSENT key is that 0. default (heater off); a
-                # present-but-empty/out-of-range value is a parse error.
-                # PR #43 review second pass (T-4): a parse error stops the
-                # macro — no '?' target and no later lines.
-                # THIRD PASS (own code review): the parameter is TARGET —
-                # a stray TEMPERATURE= is never read by Klipper (unknown
-                # key=value params are simply not fetched), so it must not
-                # set a target either: absent TARGET is the 0. default.
-                v = 0.0
-                if "TARGET" in params:
-                    raw_t = params["TARGET"]
-                    v = _num(raw_t)
-                    if v is None:
-                        abort(loc, "SET_HEATER_TEMPERATURE "
-                                   f"TARGET={raw_t!r} \u2014 Klipper: "
-                                   "unable to parse, the line fails and the "
-                                   "macro stops")
-                        break
-                old = _before(state.heaters, nm, _fmt_temp)
-                state.heaters[nm] = v
-                add(f"{loc}: {raw.strip()} \u2192 {nm} target {old} "
-                    f"\u2192 {_fmt_temp(v)}")
-
-        elif token == "TURN_OFF_HEATERS":
-            if state.heaters:
-                parts = [f"{n} target {_fmt_temp(v)} \u2192 0\u00b0C"
-                         for n, v in sorted(state.heaters.items())
-                         if v != 0]
-                for n in state.heaters:
-                    state.heaters[n] = 0.0
-                add(f"{loc}: TURN_OFF_HEATERS \u2192 "
-                    + (", ".join(parts) if parts else "already all 0\u00b0C"))
-            else:
-                add(f"{loc}: TURN_OFF_HEATERS \u2192 no heater targets "
-                    "known (heaters absent from the trace, not asserted "
-                    "off)")
-
-        elif token in ("M106", "M107"):
-            nm = "fan"
-            if token == "M106":
-                v = _num(params.get("S")) if "S" in params else 255.0
-                pct = None if v is None else round(v / 255.0 * 100.0, 1)
-            else:
-                pct = 0.0
-            old = _before(state.fans, nm, _fmt_pct)
-            state.fans[nm] = pct
-            add(f"{loc}: {raw.strip()} \u2192 {nm} speed {old} "
-                f"\u2192 {_fmt_pct(pct)}")
-
-        elif token == "SET_FAN_SPEED":
-            nm = (params.get("FAN") or "").strip().lower()
-            if nm:
-                # fan_generic.py:34-42: speed = get_float('SPEED', None, 0.)
-                # — minval 0., NO maxval — and a missing SPEED is only
-                # legal when TEMPLATE names a template.
-                # PR #43 review second pass (T-4): the parse failure and
-                # the negative value both raise on the printer, so the
-                # macro STOPS; SPEED above 1 is NOT an error (fan.py
-                # _apply_speed clamps to max_power), so it is modelled as
-                # the clamped 100% and said aloud instead of refused.
-                if "SPEED" not in params:
-                    if "TEMPLATE" in params:
-                        old = _before(state.fans, nm, _fmt_pct)
-                        state.fans[nm] = None
-                        add(f"{loc}: {raw.strip()} \u2192 {nm} speed "
-                            f"{old} \u2192 ? (TEMPLATE drives the speed "
-                            "\u2014 not modelled)")
-                    else:
-                        abort(loc, "SET_FAN_SPEED without SPEED or "
-                                   "TEMPLATE \u2014 Klipper: \"must "
-                                   "specify SPEED or TEMPLATE\", the line "
-                                   "fails and the macro stops")
-                        break
-                else:
-                    raw_v = params["SPEED"]
-                    v = _num(raw_v)
-                    if v is None:
-                        abort(loc, f"SET_FAN_SPEED SPEED={raw_v!r} "
-                                   "\u2014 Klipper: unable to parse, the "
-                                   "line fails and the macro stops")
-                        break
-                    if v < 0.0:
-                        abort(loc, f"SET_FAN_SPEED SPEED={v:g} "
-                                   "\u2014 Klipper: SPEED must have "
-                                   "minimum of 0.0 (get_float minval=0), "
-                                   "the line fails and the macro stops")
-                        break
-                    pct = round(v * 100.0, 1)
-                    note = ""
-                    if v > 1.0:
-                        pct = 100.0
-                        note = (" (SPEED is above the 0\u20131 ratio: "
-                                "Klipper clamps to the fan's max_power "
-                                "\u2014 1.0 by default, i.e. 100%)")
-                    old = _before(state.fans, nm, _fmt_pct)
-                    state.fans[nm] = pct
-                    add(f"{loc}: {raw.strip()} \u2192 {nm} speed {old} "
-                        f"\u2192 {_fmt_pct(pct)}{note}")
-
-        elif token == "SET_LED":
-            # led.py:74-83 reads every component with
-            # get_float(<C>, 0., minval=0., maxval=1.). So: an ABSENT key
-            # takes the 0. default (real, modelled colour), while a
-            # present-but-empty value raises on float('') and an
-            # out-of-range value raises on minval/maxval — either way the
-            # line fails and the macro STOPS. PR #43 review second pass
-            # (T-4): the old branch fabricated rgb(0, 0, 0) for `RED=`
-            # (via `or "0"`) and stored rgb(2, ...) verbatim, i.e. modelled
-            # a printer that kept going with a colour it never applied.
-            nm = (params.get("LED") or "").strip().lower()
-            if nm:
-                comps: list[float] = []
-                bad: list[str] = []
-                for c in ("RED", "GREEN", "BLUE"):
-                    if c not in params:
-                        comps.append(0.0)      # get_float default 0.
-                        continue
-                    v = _num(params[c])
-                    if v is None:
-                        bad.append(f"{c}={params[c]!r} (unable to parse)")
-                    elif not 0.0 <= v <= 1.0:
-                        bad.append(f"{c}={v:g} (out of range 0\u20131)")
-                    else:
-                        comps.append(v)
-                white = None
-                if "WHITE" in params:
-                    white = _num(params["WHITE"])
-                    if white is None:
-                        bad.append(f"WHITE={params['WHITE']!r} "
-                                   "(unable to parse)")
-                    elif not 0.0 <= white <= 1.0:
-                        bad.append(f"WHITE={white:g} "
-                                   "(out of range 0\u20131)")
-                if bad:
-                    abort(loc, "SET_LED " + ", ".join(bad)
-                          + " \u2014 Klipper: led.py:76-79 takes RED/"
-                            "GREEN/BLUE/WHITE as 0\u20131 floats, the "
-                            "line fails and the macro stops")
-                    break
-                if white is not None:
-                    comps.append(white)
-                old = _before(state.leds, nm, _fmt_led)
-                state.leds[nm] = tuple(comps)
-                add(f"{loc}: {raw.strip()} \u2192 led {nm} {old} "
-                    f"\u2192 {_fmt_led(comps)}")
-
-        elif token == "SET_LED_EFFECT":
-            nm = (params.get("LED") or "").strip().lower()
-            eff = (params.get("EFFECT") or "").strip().lower()
-            stop = (params.get("STOP") or "").strip() == "1"
-            if nm and (eff or stop):
-                old = _before(state.leds, nm, _fmt_led)
-                if stop:
-                    state.leds[nm] = "off"
-                    add(f"{loc}: {raw.strip()} \u2192 led {nm} {old} "
-                        "\u2192 stopped")
-                else:
-                    state.leds[nm] = f"effect {eff}"
-                    add(f"{loc}: {raw.strip()} \u2192 led {nm} {old} "
-                        f"\u2192 effect {eff} (colour cycles \u2014 not "
-                        "modelled)")
-
-        elif token == "STOP_LED_EFFECTS":
-            nm = (params.get("LED") or "").strip().lower()
-            stopped = []
-            for n, v in list(state.leds.items()):
-                if nm and n != nm:
-                    continue
-                if isinstance(v, str) and v.startswith("effect "):
-                    stopped.append(f"led {n} {v} \u2192 stopped")
-                    state.leds[n] = "off"
-            add(f"{loc}: STOP_LED_EFFECTS \u2192 "
-                + (", ".join(stopped) if stopped
-                   else "no running effects known \u2014 static colours "
-                        "are NOT turned off by this command"))
-
-        elif token in Z_MOVERS:
-            state.pos["z"] = None
-            add(f"{loc}: {token} \u2014 physically moves Z: not modelled, "
-                "pos z unresolved from here")
+        handler = _TRACE_HANDLERS.get(token)
+        if handler is None:
+            continue
+        if handler(ctx, token, raw, params, loc):
+            break
 
     ann, cart = annotate(state.pos, profile)
     homed = " ".join(a.upper() for a in _AXES if a in state.homed) or "\u2014"
-    final = (f"Final state{' at refusal' if out.aborted else ''}: pos "
+    final = (f"Final state{' at refusal' if ctx.out.aborted else ''}: pos "
              f"{_pos_str(state.pos)} \u00b7 homed {homed}")
     if state.pos["e"] is not None:
         final += f" \u00b7 e={_fmt(state.pos['e'])}"
     if ann:
         final += f" \u00b7 {ann}"
     final += _state_suffix(state)
-    if seen_cartesian or cart:
+    if ctx.seen_cartesian or cart:
         final += (" \u00b7 (X0=left, Y0=front \u2014 conventions; verify "
                   "against your config)")
     add(final)
-    return out
+    return ctx.out

@@ -908,15 +908,20 @@ def test_duplicate_type_ack_roundtrip_comments_and_removal(monkeypatch, tmp_path
     assert wa.load_acknowledged_duplicate_section_types() == {'fan'}
 
 
-def test_atomic_write_creates_preserves_mode_and_cleans_temp_on_failure(monkeypatch, tmp_path):
+def test_atomic_write_creates_owner_only_upgrades_legacy_mode_and_cleans_temp(
+    monkeypatch, tmp_path,
+):
     target = tmp_path / 'store.txt'
     wa._atomic_write(target, 'hello\n')
     assert target.read_text(encoding='utf-8') == 'hello\n'
+    assert (os.stat(target).st_mode & 0o777) == 0o600
 
+    # A legacy group/world-readable file must UPGRADE on rewrite — the
+    # shared writer forces owner-only (D-03), never inherits disk mode.
     os.chmod(target, 0o640)
     wa._atomic_write(target, 'updated\n')
     assert target.read_text(encoding='utf-8') == 'updated\n'
-    assert (os.stat(target).st_mode & 0o777) == 0o640
+    assert (os.stat(target).st_mode & 0o777) == 0o600
 
     def fail_replace(src, dst):
         raise RuntimeError('replace failed')
@@ -929,6 +934,19 @@ def test_atomic_write_creates_preserves_mode_and_cleans_temp_on_failure(monkeypa
     leftovers = [p for p in tmp_path.iterdir() if p.name.startswith('store.txt.')]
     assert leftovers == []
     assert target.read_text(encoding='utf-8') == 'updated\n'
+
+
+def test_append_store_creates_and_upgrades_owner_only(tmp_path, monkeypatch):
+    """D-03: the append paths write the same private stores, so creation
+    starts 0600 and a legacy 0644 file is upgraded on the next append."""
+    monkeypatch.setenv('KWC_LAYOUT_DIR', str(tmp_path))
+    wa.acknowledge_duplicate_section_type('fan')
+    path = tmp_path / 'acknowledged_duplicate_sections.txt'
+    assert path.exists()
+    assert (os.stat(path).st_mode & 0o777) == 0o600
+    os.chmod(path, 0o644)
+    wa.acknowledge_duplicate_section_type('virtual_sdcard')
+    assert (os.stat(path).st_mode & 0o777) == 0o600
 
 
 def test_rewrite_lines_filters_entries_and_handles_missing_files(monkeypatch, tmp_path):

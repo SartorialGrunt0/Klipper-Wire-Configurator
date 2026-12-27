@@ -37,13 +37,8 @@ class MoveBounds:
     max_x: float = 200.0
     min_y: float = 0.0
     max_y: float = 200.0
-    min_z: float = 0.0
     max_z: float = 200.0
     zones: list[NoGoZone] = field(default_factory=list)
-
-
-def is_point_in_move_bounds(bounds: MoveBounds, x: float, y: float) -> bool:
-    return bounds.min_x <= x <= bounds.max_x and bounds.min_y <= y <= bounds.max_y
 
 
 def find_zone_hit(bounds: MoveBounds, x: float, y: float) -> NoGoZone | None:

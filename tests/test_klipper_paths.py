@@ -1,5 +1,5 @@
 """Tests for the Klipper config-path resolution shared by native mode,
-the AI user-config tools (mcp_server.SYSTEM_CONFIG_PATH), and the docs
+the AI user-config tools (mcp_server._system_config_path), and the docs
 native-deploy marker (klipper_paths.DEPLOYMENT_CONFIG_PATH).
 
 Priority: KLIPPER_CONFIG_PATH env override > modern ~/printer_data/config

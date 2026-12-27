@@ -27,6 +27,7 @@ import {
   undetectedSavedProfiles,
 } from '@/utils/flashWizard';
 import type { NativeFlashArtifact, NativeFlashField, NativeFlashJobStatus, NativeFlashProfileSummary } from '@/services/api';
+import { flashProfileSummary as makeProfile } from '@/test-utils/factories';
 
 function makeStatus(overrides: Partial<NativeFlashJobStatus>): NativeFlashJobStatus {
   return {
@@ -36,20 +37,6 @@ function makeStatus(overrides: Partial<NativeFlashJobStatus>): NativeFlashJobSta
     kind: 'flash',
     log_tail: [],
     result: null,
-    ...overrides,
-  };
-}
-
-function makeProfile(overrides: Partial<NativeFlashProfileSummary>): NativeFlashProfileSummary {
-  return {
-    name: 'Profile',
-    target: 'klipper',
-    checkout_path: '/home/pi/klipper',
-    flash_device: '',
-    flash_method: 'make_flash',
-    assignment_count: 0,
-    created: 0,
-    modified: 0,
     ...overrides,
   };
 }

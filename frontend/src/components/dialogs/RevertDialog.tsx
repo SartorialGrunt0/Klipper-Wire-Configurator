@@ -7,9 +7,10 @@ import * as api from '../../services/api';
 import { buildProjectGraph } from '../../utils/graphBuilder';
 import { buildLayoutPayload, restoreLayoutAfterRebuild } from '../../utils/layoutPersistence';
 import { discardReview } from '../../services/changeSetReview';
-import type { ConfigFile, ValidationResult } from '../../types/config';
-import Modal from '../Modal';
+import { loadProjectIntoStores } from '../../services/graphSync';
+import Modal, { DialogHeader } from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
+import { errorMessage } from '../../utils/errorMessage';
 
 interface RevertDialogProps {
   /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
@@ -63,19 +64,7 @@ export default function RevertDialog({ onClose, motion }: RevertDialogProps) {
 
       const result = await api.readNativeConfigFiles(filenames, configPath);
 
-      const allConfigs: Record<string, ConfigFile> = {};
-      const allValidations: Record<string, ValidationResult> = {};
-
-      for (const [filename, fileResult] of Object.entries(result.files)) {
-        configStore.setConfigFile(filename, fileResult.config);
-        configStore.setValidation(filename, fileResult.validation);
-        allConfigs[filename] = fileResult.config;
-        allValidations[filename] = fileResult.validation;
-
-        if (fileResult.raw_text) {
-          configStore.setOriginalText(filename, fileResult.raw_text);
-        }
-      }
+      const { allConfigs, allValidations } = loadProjectIntoStores(result);
 
       // Rebuild graph
       const graphStore = useGraphStore.getState();
@@ -97,7 +86,7 @@ export default function RevertDialog({ onClose, motion }: RevertDialogProps) {
       setTimeout(onClose, 800);
     } catch (err) {
       setStatus('error');
-      setMessage(err instanceof Error ? err.message : 'Revert failed');
+      setMessage(errorMessage(err, 'Revert failed'));
     }
   }, [clearMacroDesignerState, configPath, onClose, persistClearedMacroDesignerState]);
 
@@ -106,18 +95,10 @@ export default function RevertDialog({ onClose, motion }: RevertDialogProps) {
       motion={motion}
       onClose={onClose}
       label="Revert Changes"
-      backdropClassName="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl shadow-2xl w-[420px] flex flex-col border border-[var(--color-bg-tertiary)]"
     >
         {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
-          <h2 className="text-base font-semibold text-[var(--color-text-primary)]">Revert Changes</h2>
-          <button aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
+        <DialogHeader title="Revert Changes" onClose={onClose} titleClassName="text-base font-semibold text-[var(--color-text-primary)]" />
 
         {/* Content */}
         <div className="p-4">

@@ -121,7 +121,7 @@ export const COMM_DESCRIPTIONS: Record<string, string> = {
  * Hardware type → fixed hex edge color (used when stamping edge data at
  * creation time, so the color survives graph rebuilds without node lookup).
  */
-export const HARDWARE_HEX_COLORS: Record<string, string> = {
+const HARDWARE_HEX_COLORS: Record<string, string> = {
   sbc: 'var(--color-graph-hue-green)',
   mainboard: 'var(--color-graph-hue-sky-light)',
   toolhead: 'var(--color-graph-hue-pink-light)',

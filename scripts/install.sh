@@ -75,7 +75,6 @@ if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root"
     # fails open otherwise.
     kwc_env=("KWC_PORT=${KWC_PORT:-8099}" "KWC_GIT_REF=${KWC_GIT_REF:-}" "LOG_FILE=$LOG_FILE" \
              "KWC_SUDO_KEEPALIVE_INTERVAL=${KWC_SUDO_KEEPALIVE_INTERVAL:-}")
-    [ -n "${KWC_PROJECTS_DIR:-}" ] && kwc_env+=("KWC_PROJECTS_DIR=$KWC_PROJECTS_DIR")
     exec env -u SUDO_USER sudo -u "$SUDO_USER" \
         env "HOME=$real_home" "USER=$SUDO_USER" "${kwc_env[@]}" \
         bash "${BASH_SOURCE[0]}" "$@"
@@ -1029,9 +1028,6 @@ fi
 
 cd "$INSTALL_DIR"
 
-# --- Create data directory for projects ---
-mkdir -p "$INSTALL_DIR/data/projects"
-
 # --- Install systemd service ---
 info "Setting up systemd service..."
 
@@ -1057,7 +1053,6 @@ User=${USER}
 WorkingDirectory=${INSTALL_DIR}/backend
 Environment=HOME=${HOME}
 Environment=KWC_PORT=${KWC_PORT}
-Environment=KWC_PROJECTS_DIR=${INSTALL_DIR}/data/projects
 ExecStart=/usr/bin/env bash ${INSTALL_DIR}/scripts/run-service.sh
 Restart=on-failure
 RestartSec=5
@@ -1179,6 +1174,4 @@ echo -e "    Logs:    ${YELLOW}sudo journalctl -u ${SERVICE_NAME} -f${NC}"
 echo ""
 echo -e "  Update:    ${YELLOW}cd ${INSTALL_DIR} && bash scripts/install.sh${NC}"
 echo -e "  Uninstall: ${YELLOW}bash ${INSTALL_DIR}/scripts/install.sh --uninstall${NC}"
-echo ""
-echo -e "  Project files are stored in: ${INSTALL_DIR}/data/projects"
 echo ""

@@ -16,7 +16,6 @@ from backend.services.gcode_registry import (
     STATUS_CONDITIONAL_OUT,
     STATUS_VALID,
     ProjectGcodeContext,
-    available_commands,
     build_project_context,
     classify_command,
 )
@@ -111,13 +110,13 @@ def test_context_ignores_commented_out_flag():
     assert "force_move.enable_force_move" not in ctx.flag_values
 
 
-# ── available_commands honours the flag too ─────────────────────────────
+# ── classify_command honours the flag too ───────────────────────────────
 
 
-def test_available_commands_hides_force_move_until_enabled():
-    assert "FORCE_MOVE" not in available_commands(
-        {"printer.cfg": _config_with_force_move(None)})
-    assert "FORCE_MOVE" not in available_commands(
-        {"printer.cfg": _config_with_force_move("false")})
-    assert "FORCE_MOVE" in available_commands(
-        {"printer.cfg": _config_with_force_move("true")})
+def test_force_move_hidden_until_enabled():
+    for value in (None, "false"):
+        ctx = build_project_context(
+            {"printer.cfg": _config_with_force_move(value)})
+        assert classify_command("FORCE_MOVE", ctx).status == STATUS_CONDITIONAL_OUT
+    ctx = build_project_context({"printer.cfg": _config_with_force_move("true")})
+    assert classify_command("FORCE_MOVE", ctx).status == STATUS_VALID

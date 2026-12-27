@@ -17,14 +17,13 @@ from backend.services.macro_sim import (
     _line_segment_intersects_rect,
     find_path_zone_hit,
     find_zone_hit,
-    is_point_in_move_bounds,
 )
 
 
 @pytest.fixture
 def bounds() -> MoveBounds:
     return MoveBounds(
-        min_x=0, max_x=200, min_y=0, max_y=200, min_z=0, max_z=200,
+        min_x=0, max_x=200, min_y=0, max_y=200, max_z=200,
         zones=[
             NoGoZone(x=10, y=10, width=20, height=20),
             NoGoZone(x=100, y=100, width=10, height=10),
@@ -35,24 +34,6 @@ def bounds() -> MoveBounds:
 @pytest.fixture
 def empty_bounds() -> MoveBounds:
     return MoveBounds(min_x=0, max_x=200, min_y=0, max_y=200)
-
-
-# ── is_point_in_move_bounds ────────────────────────────────────────────
-
-@pytest.mark.parametrize(
-    "x,y,expected",
-    [
-        (100, 100, True),
-        (0, 0, True),
-        (200, 200, True),
-        (200.1, 100, False),
-        (-1, 100, False),
-        (100, -0.01, False),
-        (100, 200.01, False),
-    ],
-)
-def test_is_point_in_move_bounds(bounds, x, y, expected):
-    assert is_point_in_move_bounds(bounds, x, y) is expected
 
 
 # ── find_zone_hit ──────────────────────────────────────────────────────

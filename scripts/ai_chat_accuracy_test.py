@@ -4600,7 +4600,7 @@ def criterion_ok(kind: str, value: str, content: str,
         if _backend not in _sys.path:
             _sys.path.insert(0, _backend)
         from parser.config_parser import parse_config
-        from parser.validator import (_TEMPLATE_SECTION_BODIES,
+        from parser.gcode_scan import (_TEMPLATE_SECTION_BODIES,
                                       _compile_macro_template,
                                       _strip_inline_comments)
         from parser.macro_render import simulate_macro

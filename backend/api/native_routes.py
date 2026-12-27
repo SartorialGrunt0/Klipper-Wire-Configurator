@@ -11,8 +11,6 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from parser.config_parser import parse_config
-from parser.config_writer import smart_export
 from parser.validator import validate_project_configs
 from services import api_keys, path_containment
 from services.board_detector import detect_board_from_config
@@ -22,7 +20,6 @@ from services.native_services import (
     collect_live_mcu_versions,
     delete_flash_profile,
     load_project_with_glob_includes,
-    firmware_restart_klipper,
     get_all_devices,
     get_default_config_path,
     get_klippy_log_excerpt,
@@ -42,15 +39,9 @@ from services.native_services import (
     resolve_checkout_version,
     save_settings,
 )
-from services.klipper_firmware import (
-    build_klipper_firmware,
-    flash_klipper_firmware,
-    get_klipper_firmware_artifact_path,
-    get_klipper_firmware_state,
-    preview_klipper_menuconfig,
-    save_klipper_menuconfig,
-)
+from services import klipper_rpc
 from services.flash_jobs import FlashJobRunner
+from services.project_summary import build_project_summary
 from services.firmware_status import build_firmware_status, enumerate_config_mcus
 from services.flash_targets import (
     delete_flash_target_artifact,
@@ -282,42 +273,11 @@ def read_config_files(data: dict):
         for filename, config in configs.items()
     }
 
-    # Discover MCUs
-    mcus = []
-    for filename, config in configs.items():
-        for sec in config.sections:
-            if sec.section_type == "mcu":
-                mcus.append({
-                    "name": sec.section_name or "",
-                    "file": filename,
-                    "params": {p.key: p.value for p in sec.params if not p.is_commented_out},
-                })
-
-    # Detect main file
-    main_file = "printer.cfg" if "printer.cfg" in configs else None
-    if not main_file and configs:
-        main_file = max(configs.keys(), key=lambda fn: len(configs[fn].includes))
-
-    # Resolve includes
-    resolved_includes = []
-    if main_file and main_file in configs:
-        for inc in configs[main_file].includes:
-            inc_basename = inc.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
-            matched = inc_basename in configs
-            resolved_includes.append({
-                "path": inc,
-                "resolved": matched,
-                "filename": inc_basename if matched else None,
-            })
+    project = build_project_summary(configs)
 
     return {
         "files": results,
-        "project": {
-            "main_file": main_file,
-            "mcus": mcus,
-            "includes": resolved_includes,
-            "file_count": len(results),
-        },
+        "project": project,
     }
 
 
@@ -457,7 +417,7 @@ def apply_config(data: ApplyRequest):
 def klipper_firmware_restart():
     """Send FIRMWARE_RESTART to Klipper via its Unix socket API."""
     try:
-        return firmware_restart_klipper()
+        return klipper_rpc.firmware_restart_klipper()
     except FileNotFoundError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -497,15 +457,6 @@ def klipper_log_excerpt(data: KlippyLogExcerptRequest):
 class FirmwareAssignment(BaseModel):
     symbol: str
     value: str
-
-
-class FirmwareConfigUpdate(BaseModel):
-    klipper_path: str | None = None
-    assignments: list[FirmwareAssignment] = []
-
-
-class FirmwareBuildRequest(BaseModel):
-    klipper_path: str | None = None
 
 
 class FlashTargetConfigUpdate(BaseModel):
@@ -830,55 +781,6 @@ async def delete_saved_flash_profile_api(target: str, name: str):
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Flash profile not found: {name}")
     return {"status": "deleted", "name": name}
-
-
-@router.get("/firmware")
-def klipper_firmware_state(klipper_path: str | None = None):
-    """Return Klipper menuconfig options and current firmware artifacts."""
-    return get_klipper_firmware_state(klipper_path)
-
-
-@router.put("/firmware")
-def update_klipper_firmware_config(data: FirmwareConfigUpdate):
-    """Persist menuconfig selections to Klipper's active .config file."""
-    assignments = [(item.symbol, item.value) for item in data.assignments]
-    return save_klipper_menuconfig(assignments, data.klipper_path)
-
-
-@router.post("/firmware/preview")
-def preview_klipper_firmware_config(data: FirmwareConfigUpdate):
-    """Preview Klipper menuconfig changes without writing `.config`."""
-    assignments = [(item.symbol, item.value) for item in data.assignments]
-    return preview_klipper_menuconfig(assignments, data.klipper_path)
-
-
-@router.post("/firmware/build")
-def build_klipper_firmware_api(data: FirmwareBuildRequest):
-    """Run Klipper's firmware build using the active local checkout."""
-    return build_klipper_firmware(data.klipper_path)
-
-
-@router.post("/firmware/flash")
-def flash_klipper_firmware_api(data: FlashTargetCommandRequest):
-    """Run the selected flash method in the active Klipper checkout."""
-    return flash_klipper_firmware(data.checkout_path, data.flash_device, data.flash_method)
-
-
-@router.get("/firmware/artifacts/{filename}")
-async def download_klipper_firmware_artifact(filename: str, klipper_path: str | None = None):
-    """Download a generated firmware artifact from Klipper's out directory."""
-    try:
-        artifact_path = get_klipper_firmware_artifact_path(filename, klipper_path)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    return FileResponse(
-        artifact_path,
-        media_type="application/octet-stream",
-        filename=Path(artifact_path).name,
-    )
 
 
 # ── Layout persistence ─────────────────────────────────────────

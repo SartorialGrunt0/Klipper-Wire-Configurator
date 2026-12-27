@@ -31,7 +31,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from services.flash_targets import normalize_flash_device_key
+from services.device_scan import normalize_flash_device_key  # LF-B4 owner module
 
 # by-id spelling: ``<transport>-<vendor>_<product>_<serial...>`` — the ONLY
 # structural form whose vendor token swaps between app and bootloader

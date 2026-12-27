@@ -23,14 +23,6 @@ export interface FlashPanelStateLike {
   flashState: NativeFlashState | null;
 }
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-export function isFlashTargetKey(value: unknown): value is 'klipper' | 'katapult' {
-  return value === 'klipper' || value === 'katapult';
-}
-
 export function normalizeProfileAssignments(assignments: NativeFlashProfileAssignment[]): NativeFlashProfileAssignment[] {
   const normalized: NativeFlashProfileAssignment[] = [];
   for (const assignment of assignments) {
@@ -192,28 +184,6 @@ export function buildAssignments(
     }
   }
   return assignments;
-}
-
-export function applyFieldValue(fields: NativeFlashField[], fieldId: string, value: string): NativeFlashField[] {
-  return fields.map((field) => {
-    if (field.id !== fieldId) {
-      return field;
-    }
-    if (field.kind === 'choice') {
-      return {
-        ...field,
-        value,
-        options: field.options?.map((option) => ({
-          ...option,
-          selected: option.symbol === value,
-        })),
-      };
-    }
-    return {
-      ...field,
-      value,
-    };
-  });
 }
 
 export function formatBytes(size: number): string {

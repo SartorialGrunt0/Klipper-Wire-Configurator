@@ -20,7 +20,6 @@ class ConfigParam:
     is_commented_out: bool = False
     line_number: int = 0
     separator: str = ":"  # original separator used (: or =)
-    raw_comment_suffix: str = ""  # e.g. "\t\t\t#Max 15 for ..." — full original suffix
     raw_line: str = ""  # full original line text for perfect reproduction
 
 
@@ -33,7 +32,6 @@ class ConfigSection:
     header_comments: list[str] = field(default_factory=list)
     line_number: int = 0
     trailing_comments: list[str] = field(default_factory=list)  # comments after last param
-    trailing_blank_lines: int = 0  # number of blank lines after section
     is_commented_out: bool = False  # True when header was #[header] (suppressed)
 
     @property
@@ -105,9 +103,6 @@ class ConfigFile:
             if s.full_header == full_header:
                 return s
         return None
-
-    def get_sections_by_type(self, section_type: str) -> list[ConfigSection]:
-        return [s for s in self.sections if s.section_type == section_type]
 
     def to_dict(self) -> dict:
         return {

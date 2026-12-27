@@ -20,6 +20,7 @@
  *    reference-add).
  */
 import { useConfigStore } from '../stores/configStore';
+import type { ConfigFile, ValidationResult } from '../types/config';
 import { useGraphStore } from '../stores/graphStore';
 import { buildProjectGraph } from '../utils/graphBuilder';
 import { restoreLayoutAfterRebuild } from '../utils/layoutPersistence';
@@ -42,6 +43,44 @@ export function rebuildProjectGraph(): Promise<void> {
   // Pass the STATE GETTER, not a snapshot: the nodes must be the rebuilt ones
   // (see restoreLayoutAfterRebuild's contract in utils/layoutPersistence).
   return restoreLayoutAfterRebuild(useGraphStore.getState);
+}
+
+/** Result shape shared by readNativeConfigFiles and importProject. */
+interface LoadedProjectFiles {
+  files: Record<string, {
+    config: ConfigFile;
+    validation: ValidationResult;
+    raw_text?: string;
+  }>;
+}
+
+/**
+ * Project-load pipeline shared by App boot, Revert, Open-from-Pi and Import
+ * (D-13): write each file's model + validation into the config store,
+ * optionally seeding the diff baseline (`originalTexts`) from the host text,
+ * and return the maps the graph rebuild consumes.
+ *
+ * Import passes `setBaseline: false`: imported files stage as unsaved
+ * changes, so the baseline must stay whatever the host load established.
+ */
+export function loadProjectIntoStores(
+  result: LoadedProjectFiles,
+  options: { setBaseline?: boolean } = {},
+): { allConfigs: Record<string, ConfigFile>; allValidations: Record<string, ValidationResult> } {
+  const setBaseline = options.setBaseline !== false;
+  const configStore = useConfigStore.getState();
+  const allConfigs: Record<string, ConfigFile> = {};
+  const allValidations: Record<string, ValidationResult> = {};
+  for (const [filename, fileResult] of Object.entries(result.files)) {
+    configStore.setConfigFile(filename, fileResult.config);
+    configStore.setValidation(filename, fileResult.validation);
+    allConfigs[filename] = fileResult.config;
+    allValidations[filename] = fileResult.validation;
+    if (setBaseline && fileResult.raw_text) {
+      configStore.setOriginalText(filename, fileResult.raw_text);
+    }
+  }
+  return { allConfigs, allValidations };
 }
 
 /** True when some hardware node represents `file` (exact or basename —

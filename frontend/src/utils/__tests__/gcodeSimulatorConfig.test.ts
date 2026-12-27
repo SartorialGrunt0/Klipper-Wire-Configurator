@@ -8,60 +8,7 @@ import {
   executeStandaloneCommand,
   parseGcodeLine,
 } from '@/utils/gcodeSimulator';
-
-function makeProfile(overrides: Partial<MachineProfile> = {}): MachineProfile {
-  return {
-    shape: 'rect',
-    kinematics: 'corexy',
-    minX: 0,
-    maxX: 300,
-    minY: 0,
-    maxY: 300,
-    minZ: 0,
-    maxZ: 250,
-    moveMinX: -5,
-    moveMaxX: 305,
-    moveMinY: -5,
-    moveMaxY: 305,
-    centerX: 150,
-    centerY: 150,
-    radius: null,
-    homeX: 0,
-    homeY: 0,
-    homeZ: 0,
-    hasProbe: true,
-    probeOffsetX: 5,
-    probeOffsetY: -2,
-    probeSamples: 3,
-    probeSpeed: 5,
-    probeLiftSpeed: 10,
-    probeSampleRetractDist: 2,
-    horizontalMoveZ: 5,
-    nozzleMaxTemp: 260,
-    bedMaxTemp: 120,
-    maxExtrudeCrossSection: 100,
-    maxVelocity: 500,
-    maxAccel: 3000,
-    noGoZones: [],
-    dockPosition: null,
-    homingOverride: null,
-    featurePoints: {},
-    ...overrides,
-  };
-}
-
-function makeMacro(gcode: string, overrides: Partial<MacroSourceItem> = {}): MacroSourceItem {
-  return {
-    key: 'test',
-    source: 'draft',
-    title: 'TEST',
-    renameExisting: '',
-    description: '',
-    variables: '',
-    gcode,
-    ...overrides,
-  };
-}
+import { machineProfile, macroSource as makeMacro } from '@/test-utils/factories';
 
 function p(key: string, value: string, overrides: Partial<ConfigParam> = {}): ConfigParam {
   return { key, value, comment: '', is_commented_out: false, separator: ':', ...overrides };
@@ -100,6 +47,10 @@ const homedState = (profile: MachineProfile) => ({
   ...createInitialRuntimeState(profile, 'TEST'),
   homedAxes: ['X', 'Y', 'Z'],
 });
+
+function makeProfile(overrides: Partial<MachineProfile> = {}): MachineProfile {
+  return machineProfile({ probeOffsetX: 5, probeOffsetY: -2, ...overrides });
+}
 
 describe('SET_KINEMATIC_POSITION force_move gating', () => {
   const profile = makeProfile();
@@ -761,5 +712,28 @@ describe('probe step execution warnings', () => {
       lineNumber: 1,
     }, profile);
     expect(zoned.warnings).toEqual(['Move through path crosses no-go zone "Blocked".']);
+  });
+});
+
+describe('BED_MESH_CALIBRATE coordinate rounding (D-16)', () => {
+  it('rounds mesh coordinates to 3 decimals on the simulator path', () => {
+    const config = files(
+      sec('bed_mesh', [
+        p('mesh_min', '0, 0'),
+        p('mesh_max', '100, 100'),
+        p('probe_count', '4'),
+        p('horizontal_move_z', '6'),
+      ]),
+    );
+    const profile = makeProfile();
+    const macro = makeMacro('BED_MESH_CALIBRATE');
+    const plan = buildSimulationSteps(macro, [macro], profile, config);
+    const probe = plan.steps
+      .filter((step) => step.kind === 'probe')
+      .find((step) => step.label === 'Probe 2,1 sample 1/3');
+    expect(probe).toBeDefined();
+    // exact 100/3 is 33.333333…; simulator rounds to 3 decimals (33.333).
+    expect(probe!.x).toBe(33.333);
+    expect(probe!.y).toBe(0);
   });
 });

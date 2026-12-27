@@ -32,6 +32,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import api.ai_routes as ai_routes  # noqa: E402
 from main import app  # noqa: E402
+import api.ai_chat_proxy as ai_chat_proxy  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
+import api.ai_provider_payload as ai_provider_payload  # noqa: E402 (LF-B1 seam repoint)
 
 client = TestClient(app)
 
@@ -100,11 +103,11 @@ def install(monkeypatch):
     from api.printer_memory_routes import PrinterMemory
     monkeypatch.delenv('KWC_MINIMAL_PROMPT', raising=False)
     monkeypatch.delenv('KWC_NO_SYSTEM', raising=False)
-    monkeypatch.setattr(ai_routes, 'load_printer_memory', lambda: PrinterMemory())
+    monkeypatch.setattr(ai_prompts, 'load_printer_memory', lambda: PrinterMemory())
     # The delta probe must never fire (or spawn) inside route tests that
     # script httpx.AsyncClient — same discipline as the reasoning-levels
     # declaration-cache snapshot tests.
-    monkeypatch.setattr(ai_routes, '_spawn_native_tools_probe',
+    monkeypatch.setattr(ai_chat_proxy, '_spawn_native_tools_probe',
                         lambda *a, **k: None)
 
     def _install(replies):
@@ -122,15 +125,15 @@ def verdicts():
     (= no verdict recorded). Tests that need a verdict set it through the
     writer helper — an unseeded gate reads healthy, mirroring the
     declaration-cache lesson."""
-    saved = dict(ai_routes._NATIVE_TOOLS_BLIND)
-    ai_routes._NATIVE_TOOLS_BLIND.clear()
-    yield ai_routes._NATIVE_TOOLS_BLIND
-    ai_routes._NATIVE_TOOLS_BLIND.clear()
-    ai_routes._NATIVE_TOOLS_BLIND.update(saved)
+    saved = dict(ai_provider_payload._NATIVE_TOOLS_BLIND)
+    ai_provider_payload._NATIVE_TOOLS_BLIND.clear()
+    yield ai_provider_payload._NATIVE_TOOLS_BLIND
+    ai_provider_payload._NATIVE_TOOLS_BLIND.clear()
+    ai_provider_payload._NATIVE_TOOLS_BLIND.update(saved)
 
 
 def _url_model():
-    return ai_routes._url_model_key('https://api.example.com/v1/chat/completions',
+    return ai_provider_payload._url_model_key('https://api.example.com/v1/chat/completions',
                                     'test-model')
 
 
@@ -156,7 +159,7 @@ LAW_MARKERS = (
 # ── Builder unit ─────────────────────────────────────────────────────────────
 
 def test_builder_tools_catalog_false_drops_catalog_keeps_laws():
-    ctx = ai_routes._build_mcp_tool_context(native_mode=True, tools_catalog=False)
+    ctx = ai_prompts._build_mcp_tool_context(native_mode=True, tools_catalog=False)
     for marker in CATALOG_MARKERS:
         assert marker not in ctx, f"catalog marker {marker!r} must be gone"
     for law in LAW_MARKERS:
@@ -166,10 +169,10 @@ def test_builder_tools_catalog_false_drops_catalog_keeps_laws():
 def test_builder_default_still_ships_catalog():
     # Default (text arm / explicit catalog=True) is UNCHANGED — the
     # substitute law: text turns keep their only channel.
-    ctx = ai_routes._build_mcp_tool_context()
+    ctx = ai_prompts._build_mcp_tool_context()
     for marker in CATALOG_MARKERS:
         assert marker in ctx
-    ctx_native = ai_routes._build_mcp_tool_context(native_mode=True,
+    ctx_native = ai_prompts._build_mcp_tool_context(native_mode=True,
                                                    tools_catalog=True)
     for marker in CATALOG_MARKERS:
         assert marker in ctx_native
@@ -183,7 +186,7 @@ def test_builder_edit_snippets_gone_but_skill_signpost_survives():
     # skill loads; the array's load_skill enum says 'name from
     # <available_skills>' — a dangling pointer without this block). They
     # are LAWS and ride every arm while any gate is closed.
-    armed = ai_routes._build_mcp_tool_context(
+    armed = ai_prompts._build_mcp_tool_context(
         edit_capable=True, skill_active=True, macro_skill_active=False,
         native_mode=True, tools_catalog=False)
     assert '- config_edit:' not in armed          # schema: array's job
@@ -191,7 +194,7 @@ def test_builder_edit_snippets_gone_but_skill_signpost_survives():
     assert '<available_skills>' in armed          # signpost: LAW
     assert 'macro-authoring' in armed
     assert 'simulate_macro' in armed              # names the unlockable
-    closed = ai_routes._build_mcp_tool_context(
+    closed = ai_prompts._build_mcp_tool_context(
         edit_capable=True, skill_active=False, macro_skill_active=False,
         native_mode=True, tools_catalog=False)
     assert '<available_skills>' in closed
@@ -202,7 +205,7 @@ def test_builder_signpost_gone_when_every_gate_armed():
     # All skills loaded = no locked surface to advertise: the block goes
     # quiet on the trimmed arm (lock-step with the gate rule the catalog
     # arm already follows).
-    ctx = ai_routes._build_mcp_tool_context(
+    ctx = ai_prompts._build_mcp_tool_context(
         edit_capable=True, skill_active=True, macro_skill_active=True,
         native_mode=True, tools_catalog=False)
     assert '<available_skills>' not in ctx
@@ -213,18 +216,18 @@ def test_builder_signpost_identical_across_arms():
     # signpost is not a per-channel translation.
     kwargs = dict(edit_capable=True, skill_active=False,
                   macro_skill_active=False, native_mode=True)
-    cat = ai_routes._build_mcp_tool_context(tools_catalog=True, **kwargs)
-    trim = ai_routes._build_mcp_tool_context(tools_catalog=False, **kwargs)
-    block = ai_routes._SKILL_INDEX_BLOCK  # RAW: a per-arm strip/whitespace
+    cat = ai_prompts._build_mcp_tool_context(tools_catalog=True, **kwargs)
+    trim = ai_prompts._build_mcp_tool_context(tools_catalog=False, **kwargs)
+    block = ai_prompts._SKILL_INDEX_BLOCK  # RAW: a per-arm strip/whitespace
     assert block in cat and block in trim  # translation would break this
 
 
 def test_builder_catalog_with_macro_gate_still_locksteps():
     # When the catalog DOES ride (catalog=True), the macro lazy gate keeps
     # its lock-step semantics on the head too.
-    closed = ai_routes._build_mcp_tool_context(
+    closed = ai_prompts._build_mcp_tool_context(
         native_mode=True, tools_catalog=True, macro_skill_active=False)
-    armed = ai_routes._build_mcp_tool_context(
+    armed = ai_prompts._build_mcp_tool_context(
         native_mode=True, tools_catalog=True, macro_skill_active=True)
     assert '- validate_macro:' not in closed
     assert '- validate_macro:' in armed
@@ -249,7 +252,7 @@ def test_route_auto_native_head_trimmed_array_carries_surface(install, verdicts)
 
 
 def test_route_native_blind_verdict_restores_catalog(install, verdicts):
-    ai_routes._record_native_tools_blind(
+    ai_provider_payload._record_native_tools_blind(
         _url_model(), True, reason='prompt-token delta equal')
     scripted = install([_final_reply('ok')])
     r = client.post('/ai/chat', json=_chat_payload(
@@ -261,7 +264,7 @@ def test_route_native_blind_verdict_restores_catalog(install, verdicts):
 
 
 def test_route_native_notblind_verdict_stays_trimmed(install, verdicts):
-    ai_routes._record_native_tools_blind(
+    ai_provider_payload._record_native_tools_blind(
         _url_model(), False, reason='delta grew')
     scripted = install([_final_reply('ok')])
     client.post('/ai/chat', json=_chat_payload(
@@ -272,7 +275,7 @@ def test_route_native_notblind_verdict_stays_trimmed(install, verdicts):
 
 def test_route_native_catalog_override_off_and_always(install, verdicts):
     # nativeCatalog=False -> trimmed even with a blind verdict (A/B off arm)
-    ai_routes._record_native_tools_blind(_url_model(), True, reason='blind')
+    ai_provider_payload._record_native_tools_blind(_url_model(), True, reason='blind')
     scripted = install([_final_reply('ok')])
     client.post('/ai/chat', json=_chat_payload(
         [{'role': 'user', 'content': 'q'}], nativeCatalog=False))
@@ -289,7 +292,7 @@ def test_route_native_catalog_override_off_and_always(install, verdicts):
 
 def test_route_text_arm_unchanged_regardless_of_verdict(install, verdicts):
     # The substitute law: text turns always carry the catalog.
-    ai_routes._record_native_tools_blind(_url_model(), False, reason='delta grew')
+    ai_provider_payload._record_native_tools_blind(_url_model(), False, reason='delta grew')
     scripted = install([_final_reply('ok')])
     client.post('/ai/chat', json=_chat_payload(
         [{'role': 'user', 'content': 'q'}], toolProtocol='text'))
@@ -315,7 +318,7 @@ def test_route_edit_armed_native_head_keeps_law_free_of_catalog(install, verdict
 def test_route_spawns_probe_once_for_local_auto_arm(install, verdicts, monkeypatch):
     spawned = []
     monkeypatch.setattr(
-        ai_routes, '_spawn_native_tools_probe',
+        ai_chat_proxy, '_spawn_native_tools_probe',
         lambda key, api_url, model, api_key: spawned.append((key, api_url, model)))
     # provider=openai-compatible + auto + no verdict -> the route asks for a
     # probe EVERY request while the verdict is unknown; the spawn function's
@@ -327,7 +330,7 @@ def test_route_spawns_probe_once_for_local_auto_arm(install, verdicts, monkeypat
         apiUrl='http://192.0.2.7:8080/v1/chat/completions'))
     assert len(spawned) == 1
     key, url, model = spawned[0]
-    assert key == ai_routes._url_model_key(
+    assert key == ai_provider_payload._url_model_key(
         'http://192.0.2.7:8080/v1/chat/completions', 'test-model')
     scripted = install([_final_reply('ok')])
     client.post('/ai/chat', json=_chat_payload(
@@ -336,7 +339,7 @@ def test_route_spawns_probe_once_for_local_auto_arm(install, verdicts, monkeypat
         apiUrl='http://192.0.2.7:8080/v1/chat/completions'))
     assert len(spawned) == 2
     # recorded verdict -> no further spawn requests
-    ai_routes._record_native_tools_blind(key, False, reason='delta grew')
+    ai_provider_payload._record_native_tools_blind(key, False, reason='delta grew')
     scripted = install([_final_reply('ok')])
     client.post('/ai/chat', json=_chat_payload(
         [{'role': 'user', 'content': 'q3'}],
@@ -357,22 +360,22 @@ def test_spawn_dedupes_per_key(monkeypatch, verdicts):
         # The suite-wide conftest no-ops the spawn — this test exercises
         # the REAL one: restore it, then swap the probe underneath it.
         monkeypatch.undo()
-        monkeypatch.setattr(ai_routes, '_probe_native_tools_support', _fake_probe)
-        key = ai_routes._url_model_key('http://192.0.2.7:8080/v1', 'm')
-        ai_routes._spawn_native_tools_probe(key, 'http://192.0.2.7:8080/v1', 'm', '')
-        ai_routes._spawn_native_tools_probe(key, 'http://192.0.2.7:8080/v1', 'm', '')
+        monkeypatch.setattr(ai_provider_payload, '_probe_native_tools_support', _fake_probe)
+        key = ai_provider_payload._url_model_key('http://192.0.2.7:8080/v1', 'm')
+        ai_chat_proxy._spawn_native_tools_probe(key, 'http://192.0.2.7:8080/v1', 'm', '')
+        ai_chat_proxy._spawn_native_tools_probe(key, 'http://192.0.2.7:8080/v1', 'm', '')
         import asyncio as _a
         await _a.sleep(0)  # let the task run
         await _a.sleep(0)
 
     asyncio.run(_scenario())
-    assert ran == [ai_routes._url_model_key('http://192.0.2.7:8080/v1', 'm')]
+    assert ran == [ai_provider_payload._url_model_key('http://192.0.2.7:8080/v1', 'm')]
 
 
 def test_route_no_probe_for_cloud_or_pinned_arms(install, verdicts, monkeypatch):
     spawned = []
     monkeypatch.setattr(
-        ai_routes, '_spawn_native_tools_probe',
+        ai_chat_proxy, '_spawn_native_tools_probe',
         lambda *a, **k: spawned.append(a))
     # cloud chatgpt native: always delivers, never probe
     scripted = install([_final_reply('ok')])
@@ -431,33 +434,33 @@ class _UsageClient:
 def test_probe_equal_delta_records_blind(monkeypatch, verdicts):
     scripted = _UsageClient(131, 131)
     monkeypatch.setattr(ai_routes.httpx, 'AsyncClient', lambda *a, **k: scripted)
-    key = ai_routes._url_model_key('http://192.0.2.7:8080/v1/chat/completions',
+    key = ai_provider_payload._url_model_key('http://192.0.2.7:8080/v1/chat/completions',
                                    'm')
-    asyncio.run(ai_routes._probe_native_tools_support(
+    asyncio.run(ai_provider_payload._probe_native_tools_support(
         key, 'http://192.0.2.7:8080/v1/chat/completions', 'm', ''))
-    assert ai_routes._NATIVE_TOOLS_BLIND[key] is True
+    assert ai_provider_payload._NATIVE_TOOLS_BLIND[key] is True
 
 
 def test_probe_growth_records_not_blind(monkeypatch, verdicts):
     scripted = _UsageClient(257, 131)
     monkeypatch.setattr(ai_routes.httpx, 'AsyncClient', lambda *a, **k: scripted)
-    key = ai_routes._url_model_key('http://192.0.2.7:8080/v1/chat/completions',
+    key = ai_provider_payload._url_model_key('http://192.0.2.7:8080/v1/chat/completions',
                                    'm')
-    asyncio.run(ai_routes._probe_native_tools_support(
+    asyncio.run(ai_provider_payload._probe_native_tools_support(
         key, 'http://192.0.2.7:8080/v1/chat/completions', 'm', ''))
-    assert ai_routes._NATIVE_TOOLS_BLIND[key] is False
+    assert ai_provider_payload._NATIVE_TOOLS_BLIND[key] is False
 
 
 def test_probe_failure_records_not_blind_and_logs(monkeypatch, verdicts,
                                                   caplog):
     scripted = _UsageClient(0, 0, fail=True)
     monkeypatch.setattr(ai_routes.httpx, 'AsyncClient', lambda *a, **k: scripted)
-    key = ai_routes._url_model_key('http://192.0.2.7:8080/v1/chat/completions',
+    key = ai_provider_payload._url_model_key('http://192.0.2.7:8080/v1/chat/completions',
                                    'm')
     with caplog.at_level(logging.WARNING):
-        asyncio.run(ai_routes._probe_native_tools_support(
+        asyncio.run(ai_provider_payload._probe_native_tools_support(
             key, 'http://192.0.2.7:8080/v1/chat/completions', 'm', ''))
     # fail-healthy: never declare blind on a probe that could not run
-    assert ai_routes._NATIVE_TOOLS_BLIND[key] is False
+    assert ai_provider_payload._NATIVE_TOOLS_BLIND[key] is False
     assert any('probe' in rec.getMessage().lower()
                for rec in caplog.records if rec.levelno >= logging.WARNING)

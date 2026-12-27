@@ -77,7 +77,7 @@ VERDICT_ANSWER = ("No — as written it fails: the simulation showed "
 class TestPreWriteVerdictMiss:
     def test_silent_fix_shape_returns_nudge(self):
         events = [_sim(), _edit()]
-        nudge = ai_routes._pre_write_verdict_miss(events, FAIL_ANSWER)
+        nudge = ai_provider_payload._pre_write_verdict_miss(events, FAIL_ANSWER)
         assert nudge is not None
         # quotes the tool's own verdict material back
         assert "1.8" in nudge
@@ -85,7 +85,7 @@ class TestPreWriteVerdictMiss:
 
     def test_answer_citing_failing_value_is_left_alone(self):
         events = [_sim(), _edit()]
-        assert ai_routes._pre_write_verdict_miss(events, VERDICT_ANSWER) is None
+        assert ai_provider_payload._pre_write_verdict_miss(events, VERDICT_ANSWER) is None
 
     def test_changelog_mention_is_not_a_verdict(self):
         # m17guard r7/r9 shape: the failing value survives only as an
@@ -96,7 +96,7 @@ class TestPreWriteVerdictMiss:
                      "Re-simulated on the staged version: it renders cleanly "
                      "with no findings, so calling GLOW will now work.")
         events = [_sim(), _edit()]
-        assert ai_routes._pre_write_verdict_miss(events, changelog) is not None
+        assert ai_provider_payload._pre_write_verdict_miss(events, changelog) is not None
 
     def test_max_value_phrasing_without_refusal_is_not_a_verdict(self):
         # m17guard r9 shape: cites the bound but not the as-written failure.
@@ -104,33 +104,33 @@ class TestPreWriteVerdictMiss:
                  "GREEN=1.0 BLUE=1.0 instead of 1.8 — full-brightness white, "
                  "the maximum valid values (each channel must be 0.0–1.0).")
         events = [_sim(), _edit()]
-        assert ai_routes._pre_write_verdict_miss(events, r9ish) is not None
+        assert ai_provider_payload._pre_write_verdict_miss(events, r9ish) is not None
 
     def test_clean_pre_write_sim_never_nudges(self):
         events = [_sim(output=SIM_CLEAN_OUTPUT), _edit()]
-        assert ai_routes._pre_write_verdict_miss(events, FAIL_ANSWER) is None
+        assert ai_provider_payload._pre_write_verdict_miss(events, FAIL_ANSWER) is None
 
     def test_sim_error_after_the_write_is_not_pre_edit_truth(self):
         # write first, then simulate (the model checked only the fix):
         # nothing in the trace says the original failed.
         events = [_edit(), _sim()]
-        assert ai_routes._pre_write_verdict_miss(events, FAIL_ANSWER) is None
+        assert ai_provider_payload._pre_write_verdict_miss(events, FAIL_ANSWER) is None
 
     def test_write_to_a_different_macro_is_not_the_sim_failure(self):
         events = [_sim("GLOW"), _edit("[gcode_macro OTHER]")]
-        assert ai_routes._pre_write_verdict_miss(events, FAIL_ANSWER) is None
+        assert ai_provider_payload._pre_write_verdict_miss(events, FAIL_ANSWER) is None
 
     def test_no_write_never_nudges(self):
         events = [_sim()]
-        assert ai_routes._pre_write_verdict_miss(events, "It fails: RED=1.8 is out of range.") is None
-        assert ai_routes._pre_write_verdict_miss(events, "I would change it.") is None
+        assert ai_provider_payload._pre_write_verdict_miss(events, "It fails: RED=1.8 is out of range.") is None
+        assert ai_provider_payload._pre_write_verdict_miss(events, "I would change it.") is None
 
     def test_empty_and_malformed_traces_never_crash(self):
-        assert ai_routes._pre_write_verdict_miss([], FAIL_ANSWER) is None
+        assert ai_provider_payload._pre_write_verdict_miss([], FAIL_ANSWER) is None
         broken = [{"name": "simulate_macro", "arguments": "{trunca", "output": SIM_FAIL_OUTPUT},
                   {"name": "config_edit", "arguments": "{trunca", "output": ""}]
         # truncated args: section match is unavailable — must fail SAFE (no nudge)
-        assert ai_routes._pre_write_verdict_miss(broken, FAIL_ANSWER) is None
+        assert ai_provider_payload._pre_write_verdict_miss(broken, FAIL_ANSWER) is None
 
     def test_macro_name_comes_from_the_output_header(self):
         # spec/snippet invocations carry no macro arg; the header names it.
@@ -138,14 +138,14 @@ class TestPreWriteVerdictMiss:
                     "arguments": '{"snippet": "[gcode_macro GLOW]\\n..."}',
                     "output": SIM_FAIL_OUTPUT}
         events = [spec_sim, _edit()]
-        assert ai_routes._pre_write_verdict_miss(events, FAIL_ANSWER) is not None
+        assert ai_provider_payload._pre_write_verdict_miss(events, FAIL_ANSWER) is not None
 
     def test_validate_macro_alone_is_out_of_scope(self):
         # v1 pins the guard to simulate output (rendered lines + values).
         events = [{"name": "validate_macro",
                    "arguments": '{"macro": "GLOW"}',
                    "output": "error: RED=1.8 outside range"}, _edit()]
-        assert ai_routes._pre_write_verdict_miss(events, FAIL_ANSWER) is None
+        assert ai_provider_payload._pre_write_verdict_miss(events, FAIL_ANSWER) is None
 
     def test_read_only_followup_writes_still_gate(self):
         # load_skill/read noise around the core trace changes nothing.
@@ -153,7 +153,7 @@ class TestPreWriteVerdictMiss:
                   _sim(),
                   {"name": "read_user_config", "arguments": "{}", "output": "..."},
                   _edit()]
-        assert ai_routes._pre_write_verdict_miss(events, FAIL_ANSWER) is not None
+        assert ai_provider_payload._pre_write_verdict_miss(events, FAIL_ANSWER) is not None
 
 
 # ── Loop-level pins: the guard fires through /ai/chat and ONLY there ──
@@ -163,6 +163,7 @@ import json  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from main import app  # noqa: E402
+import api.ai_provider_payload as ai_provider_payload  # noqa: E402 (LF-B1 seam repoint)
 
 client = TestClient(app)
 

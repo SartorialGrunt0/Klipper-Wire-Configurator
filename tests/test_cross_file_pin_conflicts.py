@@ -151,3 +151,59 @@ def test_distinct_pins_across_files_clean():
         "extra.cfg": STEPPER_Y,
     })
     assert not _shared_pin_warnings(results), "no shared pins here — no warnings"
+
+
+def test_cross_file_conflict_anchor_is_independent_of_file_insertion_order():
+    """D-07 review fix: the usage-tracking pass must walk files in sorted
+    name order, not configs-dict insertion order — otherwise the same
+    project anchors the shared_pin finding (and orders the labels in its
+    message) differently depending on how the caller built the dict."""
+    files = {
+        "printer.cfg": "[include extra.cfg]\n" + STEPPER_X,
+        "extra.cfg": _y_conflicting_pin("PB0"),
+    }
+    forward = _project(files)
+    backward = _project(dict(reversed(list(files.items()))))
+
+    def signature(results):
+        found = []
+        for filename, file_result in results.items():
+            for err in file_result.errors:
+                if err.code == "shared_pin":
+                    found.append(
+                        (filename, err.section, err.line_number, err.message)
+                    )
+        return sorted(found)
+
+    assert signature(forward) == signature(backward)
+    pb0 = [s for s in signature(forward) if "PB0" in s[3]]
+    assert pb0 and pb0[0][0] == "extra.cfg"
+
+
+def test_tmc_microsteps_attribution_is_independent_of_file_insertion_order():
+    """Determinism law (D-07 review): when a closure holds two copies of
+    the same stepper header with different microsteps, the driver check
+    must pick the same closure copy regardless of the configs dict
+    insertion order (_check_tmc_stepper_references walks closure files
+    sorted)."""
+    valid = STEPPER_X
+    invalid = STEPPER_X.replace("microsteps: 16", "microsteps: 13")
+    driver = "[tmc2208 stepper_x]\nrun_current: 0.8\n"
+    files = {
+        "printer.cfg": "[include extra.cfg]\n" + valid + driver,
+        "extra.cfg": invalid,
+    }
+    forward = _project(files)
+    backward = _project(dict(reversed(list(files.items()))))
+
+    def micro_signature(results):
+        return sorted(
+            (filename, err.section, err.line_number, err.message)
+            for filename, file_result in results.items()
+            for err in file_result.errors
+            if err.param == "microsteps"
+        )
+
+    assert micro_signature(forward)
+    assert micro_signature(forward) == micro_signature(backward)
+

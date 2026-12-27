@@ -1,36 +1,41 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useMemo } from 'react';
 import {
-  BaseEdge,
-  useNodes,
   useEdges,
   type EdgeProps,
-  type Node,
 } from '@xyflow/react';
-import { type NodeRect } from '../../utils/edgeRouting';
-import { useBendPath } from '../../utils/edgeBend';
-import EdgeBendHandles from './EdgeBendHandles';
+import { useEdgeGeometry } from '../../hooks/useEdgeGeometry';
+import BendableEdgeChrome from './BendableEdgeChrome';
 import { COMM_COLORS, COMM_LABELS, COMM_DESCRIPTIONS } from '../../constants/graphColors';
-
-function rectForNode(n: Node): NodeRect {
-  return {
-    x: n.position.x,
-    y: n.position.y,
-    w: (n.style?.width as number) ?? 400,
-    h: (n.style?.height as number) ?? 160,
-  };
-}
 
 function CommunicationEdge(props: EdgeProps) {
   const { id, sourceX, sourceY, targetX, targetY, data, source, target, sourcePosition, targetPosition } = props;
-  const [isHovered, setIsHovered] = useState(false);
-  const [isDragging, setIsDragging] = useState(false);
-  const showHandles = isHovered || isDragging;
   const edgeData = data as { commType?: string; isNotIncluded?: boolean; customMiddlePoints?: Array<{ x: number; y: number }> } | undefined;
   const commType = edgeData?.commType || 'usb';
 
   // Build obstacle list from all hardware nodes except source/target
-  const allNodes = useNodes();
   const allEdges = useEdges();
+  const {
+    allNodes,
+    path,
+    labelX,
+    labelY,
+    handles,
+    onHandlePointerDown,
+    onHandlePointerMove,
+    onHandlePointerUp,
+    onEdgeDoubleClick,
+  } = useEdgeGeometry({
+    id,
+    source,
+    target,
+    sourceX,
+    sourceY,
+    targetX,
+    targetY,
+    sourcePosition,
+    targetPosition,
+    customMiddlePoints: edgeData?.customMiddlePoints,
+  });
 
   // Dynamically compute whether the target MCU is reachable from the primary hardware
   // node via a configuration (trace) edge. Reacts to user adding/removing trace lines.
@@ -72,134 +77,85 @@ function CommunicationEdge(props: EdgeProps) {
   const label = COMM_LABELS[commType] || 'USB';
   const description = COMM_DESCRIPTIONS[commType] || '';
 
-  const { obstacles, sourceRect, targetRect } = useMemo<{
-    obstacles: NodeRect[];
-    sourceRect?: NodeRect;
-    targetRect?: NodeRect;
-  }>(() => {
-    const sourceNode = allNodes.find((n) => n.id === source);
-    const targetNode = allNodes.find((n) => n.id === target);
-    return {
-      obstacles: allNodes
-        .filter((n) => n.type === 'hardware' && n.id !== source && n.id !== target && !n.parentId)
-        .map(rectForNode),
-      sourceRect: sourceNode && sourceNode.type === 'hardware' ? rectForNode(sourceNode) : undefined,
-      targetRect: targetNode && targetNode.type === 'hardware' ? rectForNode(targetNode) : undefined,
-    };
-  }, [allNodes, source, target]);
-
-  const {
-    path,
-    labelX,
-    labelY,
-    handles,
-    onHandlePointerDown,
-    onHandlePointerMove,
-    onHandlePointerUp,
-    onEdgeDoubleClick,
-  } = useBendPath(
-    id,
-    sourceX, sourceY, targetX, targetY,
-    sourcePosition, targetPosition,
-    obstacles,
-    sourceRect,
-    targetRect,
-    edgeData?.customMiddlePoints,
-  );
-
   return (
-    <g
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => { if (!isDragging) setIsHovered(false); }}
+    <BendableEdgeChrome
+      edgeId={id}
+      path={path}
+      color={color}
+      edgeStyle={{
+        stroke: color,
+        strokeWidth: isNotIncluded ? 1.5 : 2.5,
+        strokeDasharray: isNotIncluded ? '4 8' : '8 4',
+        opacity: isNotIncluded ? 0.5 : 1,
+      }}
+      onDoubleClick={onEdgeDoubleClick}
+      handles={handles}
+      onHandlePointerDown={onHandlePointerDown}
+      onHandlePointerMove={onHandlePointerMove}
+      onHandlePointerUp={onHandlePointerUp}
     >
-      {/* Wide invisible path for easier hover detection */}
-      <path
-        d={path}
-        stroke="transparent"
-        strokeWidth={20}
-        fill="none"
-        style={{ pointerEvents: 'stroke' }}
-      />
-      <BaseEdge
-        id={props.id}
-        path={path}
-        style={{
-          stroke: color,
-          strokeWidth: isNotIncluded ? 1.5 : 2.5,
-          strokeDasharray: isNotIncluded ? '4 8' : '8 4',
-          opacity: isNotIncluded ? 0.5 : 1,
-        }}
-        onDoubleClick={onEdgeDoubleClick}
-      />
-      {/* Label badge */}
-      <foreignObject
-        x={labelX - 32}
-        y={labelY - 10}
-        width={64}
-        height={20}
-        requiredExtensions="http://www.w3.org/1999/xhtml"
-      >
-        <div
-          style={{
-            background: isNotIncluded ? 'var(--color-bg-secondary)' : color,
-            color: isNotIncluded ? 'var(--color-text-secondary)' : 'var(--color-on-accent)',
-            fontSize: 9,
-            fontWeight: 700,
-            padding: '2px 6px',
-            borderRadius: 4,
-            textAlign: 'center',
-            lineHeight: '14px',
-            border: isNotIncluded ? '1px dashed var(--color-edge-inactive)' : 'none',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 3,
-          }}
-        >
-          <span title={description}>{label}</span>
-        </div>
-      </foreignObject>
-      {/* Tooltip shown on hover when the comm line is inactive */}
-      {isNotIncluded && isHovered && (
-        <foreignObject
-          x={labelX - 120}
-          y={labelY + 14}
-          width={240}
-          height={44}
-          requiredExtensions="http://www.w3.org/1999/xhtml"
-          style={{ pointerEvents: 'none', overflow: 'visible' }}
-        >
-          <div
-            style={{
-              background: 'var(--color-on-accent)',
-              border: '1px solid var(--color-danger)',
-              borderRadius: 6,
-              padding: '5px 8px',
-              fontSize: 10,
-              color: 'var(--color-danger-text-soft)',
-              lineHeight: '14px',
-              textAlign: 'center',
-              boxShadow: '0 4px 12px rgba(0,0,0,0.5)',
-              whiteSpace: 'normal',
-            }}
+      {({ isHovered }) => (
+        <>
+          {/* Label badge */}
+          <foreignObject
+            x={labelX - 32}
+            y={labelY - 10}
+            width={64}
+            height={20}
+            requiredExtensions="http://www.w3.org/1999/xhtml"
           >
-            <strong style={{ color: 'var(--color-danger-text)' }}>Not active</strong> — no trace line to primary config.<br />
-            Draw a trace line to activate this {label} link.
-          </div>
-        </foreignObject>
+            <div
+              style={{
+                background: isNotIncluded ? 'var(--color-bg-secondary)' : color,
+                color: isNotIncluded ? 'var(--color-text-secondary)' : 'var(--color-on-accent)',
+                fontSize: 9,
+                fontWeight: 700,
+                padding: '2px 6px',
+                borderRadius: 4,
+                textAlign: 'center',
+                lineHeight: '14px',
+                border: isNotIncluded ? '1px dashed var(--color-edge-inactive)' : 'none',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 3,
+              }}
+            >
+              <span title={description}>{label}</span>
+            </div>
+          </foreignObject>
+          {/* Tooltip shown on hover when the comm line is inactive */}
+          {isNotIncluded && isHovered && (
+            <foreignObject
+              x={labelX - 120}
+              y={labelY + 14}
+              width={240}
+              height={44}
+              requiredExtensions="http://www.w3.org/1999/xhtml"
+              style={{ pointerEvents: 'none', overflow: 'visible' }}
+            >
+              <div
+                style={{
+                  background: 'var(--color-on-accent)',
+                  border: '1px solid var(--color-danger)',
+                  borderRadius: 6,
+                  padding: '5px 8px',
+                  fontSize: 10,
+                  color: 'var(--color-danger-text-soft)',
+                  lineHeight: '14px',
+                  textAlign: 'center',
+                  boxShadow: '0 4px 12px rgba(0,0,0,0.5)',
+                  whiteSpace: 'normal',
+                }}
+              >
+                <strong style={{ color: 'var(--color-danger-text)' }}>Not active</strong> — no trace line to primary config.<br />
+                Draw a trace line to activate this {label} link.
+              </div>
+            </foreignObject>
+          )}
+        </>
       )}
-      {/* Segment drag handles — rendered last so they sit on top of the label badge */}
-      <EdgeBendHandles
-        handles={handles}
-        color={color}
-        visible={showHandles}
-        onPointerDown={onHandlePointerDown}
-        onPointerMove={onHandlePointerMove}
-        onPointerUp={onHandlePointerUp}
-        onDragStart={() => setIsDragging(true)}
-        onDragEnd={() => setIsDragging(false)}
-      />
-    </g>
+    </BendableEdgeChrome>
   );
 }
 

@@ -12,97 +12,15 @@ import type { HardwareType, CommunicationType } from '../types/config';
 import { getBoardTypeMarker } from './boardTypeMarker';
 import { filterValidationMap } from './validationVisibility';
 import { useValidationSettingsStore } from '../stores/validationSettingsStore';
+import {
+  FEATURE_TYPES,
+  GROUP_DISPLAY_NAMES,
+  SUB_COMPONENT_TYPES,
+  getComponentGroup,
+  isDynamicSubComponentType,
+} from '../constants/sectionGroups';
 
-const STEPPER_SECTION_RE = /^stepper_[a-z]+(\d+)?$/;
-const EXTRUDER_SECTION_RE = /^extruder(\d+)?$/;
-
-// Section types that are sub-components (attached to hardware)
-const SUB_COMPONENT_TYPES = new Set([
-  'stepper_a', 'stepper_b', 'stepper_c', 'manual_stepper', 'extruder_stepper',
-  'dual_carriage',
-  'tmc2209', 'tmc2208', 'tmc2130', 'tmc2240', 'tmc5160', 'tmc2660',
-  'heater_bed', 'heater_generic',
-  'fan', 'heater_fan', 'controller_fan', 'temperature_fan', 'fan_generic',
-  'temperature_sensor',
-  'probe', 'bltouch', 'smart_effector', 'probe_eddy_current',
-  'neopixel', 'dotstar', 'led', 'pca9533', 'pca9632',
-  'display', 'servo', 'output_pin', 'gcode_button', 'pwm_tool',
-  'filament_switch_sensor', 'filament_motion_sensor',
-  'adxl345', 'lis2dw', 'lis3dh', 'bmi160', 'mpu9250', 'icm20948',
-  'printer', 'mcu',
-]);
-
-function isDynamicSubComponentType(sectionType: string): boolean {
-  return STEPPER_SECTION_RE.test(sectionType) || EXTRUDER_SECTION_RE.test(sectionType);
-}
-
-// Section types that are features
-const FEATURE_TYPES = new Set([
-  'bed_mesh', 'z_tilt', 'quad_gantry_level', 'screws_tilt_adjust',
-  'bed_screws', 'bed_tilt', 'skew_correction', 'axis_twist_compensation',
-  'safe_z_home', 'homing_override', 'endstop_phase',
-  'input_shaper', 'resonance_tester',
-  'virtual_sdcard', 'pause_resume', 'firmware_retraction', 'force_move',
-  'idle_timeout', 'gcode_macro', 'delayed_gcode', 'gcode_arcs',
-  'respond', 'exclude_object', 'save_variables', 'display_status',
-]);
 const TWO_ITEM_FEATURE_GROUPS = new Set(['bed_leveling', 'homing', 'resonance']);
-
-// Map section types to component groups (for grouping)
-const COMPONENT_GROUP_MAP: Record<string, string> = {
-  stepper_a: 'stepper', stepper_b: 'stepper', stepper_c: 'stepper',
-  manual_stepper: 'stepper', extruder_stepper: 'stepper', dual_carriage: 'stepper',
-  tmc2209: 'stepper_driver', tmc2208: 'stepper_driver', tmc2130: 'stepper_driver',
-  tmc2240: 'stepper_driver', tmc5160: 'stepper_driver', tmc2660: 'stepper_driver',
-  heater_bed: 'heater', heater_generic: 'heater',
-  fan: 'fan', heater_fan: 'fan', controller_fan: 'fan', temperature_fan: 'fan', fan_generic: 'fan',
-  temperature_sensor: 'temperature',
-  probe: 'probe', bltouch: 'probe', smart_effector: 'probe', probe_eddy_current: 'probe',
-  neopixel: 'led', dotstar: 'led', led: 'led', pca9533: 'led', pca9632: 'led',
-  display: 'display', servo: 'servo',
-  output_pin: 'pin', gcode_button: 'pin', pwm_tool: 'pin',
-  filament_switch_sensor: 'filament_sensor', filament_motion_sensor: 'filament_sensor',
-  adxl345: 'accelerometer', lis2dw: 'accelerometer', lis3dh: 'accelerometer',
-  bmi160: 'accelerometer', mpu9250: 'accelerometer', icm20948: 'accelerometer',
-  printer: 'printer',
-  mcu: 'mcu',
-  // Feature types
-  gcode_macro: 'gcode_macro', delayed_gcode: 'gcode_macro',
-  bed_mesh: 'bed_leveling', z_tilt: 'bed_leveling', quad_gantry_level: 'bed_leveling',
-  screws_tilt_adjust: 'bed_leveling', bed_screws: 'bed_leveling', bed_tilt: 'bed_leveling',
-  skew_correction: 'bed_leveling', axis_twist_compensation: 'bed_leveling',
-  safe_z_home: 'homing', homing_override: 'homing', endstop_phase: 'homing',
-  input_shaper: 'resonance', resonance_tester: 'resonance',
-};
-
-function getComponentGroup(sectionType: string, isFeature: boolean): string {
-  if (STEPPER_SECTION_RE.test(sectionType)) return 'stepper';
-  if (EXTRUDER_SECTION_RE.test(sectionType)) return 'extruder';
-  return COMPONENT_GROUP_MAP[sectionType] || (isFeature ? sectionType : 'other');
-}
-
-// Human-readable group names
-const GROUP_DISPLAY_NAMES: Record<string, string> = {
-  stepper: 'Steppers',
-  stepper_driver: 'Stepper Drivers',
-  extruder: 'Extruders',
-  heater: 'Heaters',
-  fan: 'Fans',
-  temperature: 'Temperature Sensors',
-  probe: 'Probes',
-  led: 'LEDs',
-  display: 'Displays',
-  servo: 'Servos',
-  pin: 'Output Pins',
-  filament_sensor: 'Filament Sensors',
-  accelerometer: 'Accelerometers',
-  gcode_macro: 'G-Code Macros',
-  bed_leveling: 'Bed Leveling',
-  homing: 'Homing',
-  resonance: 'Resonance',
-  mcu: 'MCU',
-  other: 'Other',
-};
 
 interface GroupChildData {
   sectionType: string;

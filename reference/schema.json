@@ -7248,7 +7248,7 @@
           "type": "enum",
           "required": false,
           "default": "pid",
-          "description": "Heater control algorithm (pid or watermark)",
+          "description": "Control algorithm",
           "enum_values": [
             "watermark",
             "pid"
@@ -7740,7 +7740,7 @@
           "type": "enum",
           "required": false,
           "default": "pid",
-          "description": "Heater control algorithm (pid or watermark)",
+          "description": "Control algorithm",
           "enum_values": [
             "watermark",
             "pid"
@@ -8232,7 +8232,7 @@
           "type": "enum",
           "required": false,
           "default": "pid",
-          "description": "Heater control algorithm (pid or watermark)",
+          "description": "Control algorithm",
           "enum_values": [
             "watermark",
             "pid"
@@ -8724,7 +8724,7 @@
           "type": "enum",
           "required": false,
           "default": "pid",
-          "description": "Heater control algorithm (pid or watermark)",
+          "description": "Control algorithm",
           "enum_values": [
             "watermark",
             "pid"
@@ -9216,7 +9216,7 @@
           "type": "enum",
           "required": false,
           "default": "pid",
-          "description": "Heater control algorithm (pid or watermark)",
+          "description": "Control algorithm",
           "enum_values": [
             "watermark",
             "pid"
@@ -9708,7 +9708,7 @@
           "type": "enum",
           "required": false,
           "default": "pid",
-          "description": "Heater control algorithm (pid or watermark)",
+          "description": "Control algorithm",
           "enum_values": [
             "watermark",
             "pid"
@@ -10200,7 +10200,7 @@
           "type": "enum",
           "required": false,
           "default": "pid",
-          "description": "Heater control algorithm (pid or watermark)",
+          "description": "Control algorithm",
           "enum_values": [
             "watermark",
             "pid"
@@ -10692,7 +10692,7 @@
           "type": "enum",
           "required": false,
           "default": "pid",
-          "description": "Heater control algorithm (pid or watermark)",
+          "description": "Control algorithm",
           "enum_values": [
             "watermark",
             "pid"
@@ -11030,6 +11030,15 @@
           "unit": ""
         },
         {
+          "name": "max_delta",
+          "type": "float",
+          "required": false,
+          "default": "2.0",
+          "description": "Max temperature delta for watermark control",
+          "enum_values": [],
+          "unit": ""
+        },
+        {
           "name": "min_temp",
           "type": "float",
           "required": false,
@@ -11053,15 +11062,6 @@
           "required": false,
           "default": "1.0",
           "description": "Maximum heater power",
-          "enum_values": [],
-          "unit": ""
-        },
-        {
-          "name": "max_delta",
-          "type": "float",
-          "required": false,
-          "default": "2.0",
-          "description": "Max temperature delta for watermark control",
           "enum_values": [],
           "unit": ""
         },
@@ -11378,6 +11378,15 @@
           "unit": ""
         },
         {
+          "name": "max_delta",
+          "type": "float",
+          "required": false,
+          "default": "2.0",
+          "description": "Max temperature delta for watermark control",
+          "enum_values": [],
+          "unit": ""
+        },
+        {
           "name": "min_temp",
           "type": "float",
           "required": false,
@@ -11401,15 +11410,6 @@
           "required": false,
           "default": "1.0",
           "description": "Maximum heater power",
-          "enum_values": [],
-          "unit": ""
-        },
-        {
-          "name": "max_delta",
-          "type": "float",
-          "required": false,
-          "default": "2.0",
-          "description": "Max temperature delta for watermark control",
           "enum_values": [],
           "unit": ""
         },
@@ -13034,7 +13034,7 @@
           "default": "0.010",
           "description": "PWM cycle time",
           "enum_values": [],
-          "unit": ""
+          "unit": "s"
         },
         {
           "name": "hardware_pwm",
@@ -13052,7 +13052,7 @@
           "default": "0.100",
           "description": "Kick start time",
           "enum_values": [],
-          "unit": ""
+          "unit": "s"
         },
         {
           "name": "off_below",
@@ -13172,7 +13172,7 @@
           "default": "0.010",
           "description": "PWM cycle time",
           "enum_values": [],
-          "unit": ""
+          "unit": "s"
         },
         {
           "name": "hardware_pwm",
@@ -13190,7 +13190,7 @@
           "default": "0.100",
           "description": "Kick start time",
           "enum_values": [],
-          "unit": ""
+          "unit": "s"
         },
         {
           "name": "off_below",
@@ -13328,7 +13328,7 @@
           "default": "0.010",
           "description": "PWM cycle time",
           "enum_values": [],
-          "unit": ""
+          "unit": "s"
         },
         {
           "name": "hardware_pwm",
@@ -13346,7 +13346,7 @@
           "default": "0.100",
           "description": "Kick start time",
           "enum_values": [],
-          "unit": ""
+          "unit": "s"
         },
         {
           "name": "off_below",
@@ -13475,7 +13475,7 @@
           "default": "0",
           "description": "Minimum temperature",
           "enum_values": [],
-          "unit": ""
+          "unit": "\u00b0C"
         },
         {
           "name": "max_temp",
@@ -13484,7 +13484,7 @@
           "default": null,
           "description": "Maximum temperature",
           "enum_values": [],
-          "unit": ""
+          "unit": "\u00b0C"
         },
         {
           "name": "target_temp",
@@ -13526,15 +13526,6 @@
           "unit": ""
         },
         {
-          "name": "max_delta",
-          "type": "float",
-          "required": false,
-          "default": "2.0",
-          "description": "Max temp delta for watermark control",
-          "enum_values": [],
-          "unit": ""
-        },
-        {
           "name": "pid_Kp",
           "type": "float",
           "required": false,
@@ -13558,6 +13549,15 @@
           "required": false,
           "default": null,
           "description": "PID derivative",
+          "enum_values": [],
+          "unit": ""
+        },
+        {
+          "name": "max_delta",
+          "type": "float",
+          "required": false,
+          "default": "2.0",
+          "description": "Max temperature delta for watermark control",
           "enum_values": [],
           "unit": ""
         },
@@ -13757,7 +13757,7 @@
           "default": "0.010",
           "description": "PWM cycle time",
           "enum_values": [],
-          "unit": ""
+          "unit": "s"
         },
         {
           "name": "hardware_pwm",
@@ -13775,7 +13775,7 @@
           "default": "0.100",
           "description": "Kick start time",
           "enum_values": [],
-          "unit": ""
+          "unit": "s"
         },
         {
           "name": "off_below",

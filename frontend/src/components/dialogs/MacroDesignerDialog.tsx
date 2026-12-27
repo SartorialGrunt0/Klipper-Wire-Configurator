@@ -7,11 +7,8 @@ import * as api from '../../services/api';
 import type { ConfigFile } from '../../types/config';
 import type {
   MacroDraft,
-  MachineProfile,
   MacroRuntimeState,
   MacroSourceItem,
-  SimulationStep,
-  SimulationTickResult,
 } from '../../types/macroDesigner';
 import {
   areEquivalentMacroItems,
@@ -21,62 +18,52 @@ import {
   deriveAvailableBuiltInMacros,
   deriveCurrentMacroItems,
   findMatchingTargetMacroSection,
-  findPathZoneHit,
-  findZoneHit,
   fuzzyFilterItems,
   getSectionParamValue,
   isMacroItemUnchangedInSection,
-  isPointInMoveBounds,
   normalizeMacroGcodeForConfig,
   normalizePlainText,
   parseMacroGcodeFromEditorView,
-  sanitizeMacroName,
   serializeMacroVariables,
 } from '../../utils/macroDesigner';
 import {
   buildSimulationSteps,
-  computeTrapezoidalProfile,
   createInitialRuntimeState,
   executeSimulationStep,
   executeStandaloneCommand,
   parseParams,
-  trapezoidalPositionAtTime,
 } from '../../utils/gcodeSimulator';
 import { logMacroDesignerEvent } from '../../utils/macroDesignerLog';
 import type { TrapezoidalProfile } from '../../utils/gcodeSimulator';
-import Modal from '../Modal';
+import Modal, { DialogHeader } from '../Modal';
 import { useDialogMotion } from '../../hooks/useDialogMotion';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
+import {
+  clamp,
+  createSimulationLogEntry,
+  formatCoordinate,
+  formatNumber,
+  getRotatedBounds,
+  getStepSource,
+  rotatePoint,
+} from '../../utils/macroCanvas';
+import type {
+  DragState,
+  ExactPositionDialogState,
+  MoveAnimationState,
+  MovementTrace,
+  SimulationLogEntry,
+  SimulationTimelineState,
+  ToolheadPosition,
+} from '../../types/macroDesignerDialog';
+import { useMacroPlayback } from '../../hooks/useMacroPlayback';
+import { useMacroLibraryActions } from '../../hooks/useMacroLibraryActions';
+import { useSvgCanvasDrag } from '../../hooks/useSvgCanvasDrag';
 
 interface MacroDesignerDialogProps {
   /** Parent's useDialogMotion result; omitted = today's snap (unwired). */
   motion?: DialogMotion;
   onClose: () => void;
-}
-
-interface ToolheadPosition {
-  x: number;
-  y: number;
-  z: number;
-}
-
-interface MovementTrace {
-  fromX: number;
-  fromY: number;
-  toX: number;
-  toY: number;
-}
-
-interface MoveAnimationState {
-  fromX: number;
-  fromY: number;
-  toX: number;
-  toY: number;
-  fromZ: number;
-  toZ: number;
-  profile: TrapezoidalProfile;
-  startTime: number;
-  onComplete: () => void;
 }
 
 interface ContextMenuState {
@@ -94,45 +81,10 @@ interface CanvasContextMenuState {
   zoneId?: string;
 }
 
-interface ExactPositionDialogState {
-  target: 'dock' | 'zone';
-  zoneId?: string;
-  x: string;
-  y: string;
-  width: string;
-  height: string;
-}
-
-interface DragState {
-  type: 'toolhead' | 'dock' | 'zone' | 'zone-resize';
-  zoneId?: string;
-  fixedCornerX?: number;
-  fixedCornerY?: number;
-  offsetX: number;
-  offsetY: number;
-}
-
-interface SimulationLogEntry {
-  id: string;
-  raw: string;
-  sourceName: string;
-  lineNumber: number;
-  timelineStepIndex: number;
-  summary: string;
-  warnings: string[];
-}
-
 interface SupportedGcodeCommand {
   command: string;
   format: string;
   description: string;
-}
-
-interface SimulationTimelineState {
-  states: MacroRuntimeState[];
-  logs: SimulationLogEntry[];
-  lastTraceByStep: Array<MovementTrace | null>;
-  zIndicatorByStep: Array<'up' | 'down' | null>;
 }
 
 const AXIS_LABELS: Record<number, { tl: string; tr: string; bl: string; br: string }> = {
@@ -175,8 +127,6 @@ const SUPPORTED_GCODE_COMMANDS: SupportedGcodeCommand[] = [
   { command: 'RESTART', format: 'RESTART', description: 'Restart host and firmware.' },
 ];
 
-const PLAYBACK_ITEM_KEY = 'playback:loaded';
-
 function createStandaloneDraftItem(draft: MacroDraft): MacroSourceItem {
   return {
     key: `draft:${draft.id}`,
@@ -206,112 +156,6 @@ function getMacroItemBadges(item: MacroSourceItem): string[] {
     }
   }
   return badges;
-}
-
-function formatNumber(value: number): string {
-  if (value == null || !Number.isFinite(value)) return '0';
-  return Number.isInteger(value) ? `${value}` : value.toFixed(2);
-}
-
-function formatCoordinate(value: number): string {
-  if (value == null || !Number.isFinite(value)) return '0.00';
-  const normalized = Math.abs(value) < 0.005 ? 0 : value;
-  return normalized.toFixed(2);
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
-
-function rotatePoint(x: number, y: number, profile: MachineProfile, rotation: 0 | 90 | 180 | 270) {
-  const dx = x - profile.centerX;
-  const dy = y - profile.centerY;
-  switch (rotation) {
-    case 90:
-      return { x: profile.centerX - dy, y: profile.centerY + dx };
-    case 180:
-      return { x: profile.centerX - dx, y: profile.centerY - dy };
-    case 270:
-      return { x: profile.centerX + dy, y: profile.centerY - dx };
-    default:
-      return { x, y };
-  }
-}
-
-function unrotatePoint(x: number, y: number, profile: MachineProfile, rotation: 0 | 90 | 180 | 270) {
-  const reverse = rotation === 90 ? 270 : rotation === 270 ? 90 : rotation;
-  return rotatePoint(x, y, profile, reverse);
-}
-
-function getRotatedBounds(
-  rMinX: number, rMaxX: number, rMinY: number, rMaxY: number,
-  profile: MachineProfile, rotation: 0 | 90 | 180 | 270,
-) {
-  const corners = [
-    rotatePoint(rMinX, rMinY, profile, rotation),
-    rotatePoint(rMaxX, rMinY, profile, rotation),
-    rotatePoint(rMaxX, rMaxY, profile, rotation),
-    rotatePoint(rMinX, rMaxY, profile, rotation),
-  ];
-  return {
-    minX: Math.min(...corners.map(c => c.x)),
-    maxX: Math.max(...corners.map(c => c.x)),
-    minY: Math.min(...corners.map(c => c.y)),
-    maxY: Math.max(...corners.map(c => c.y)),
-  };
-}
-
-function clientToMachine(
-  event: { clientX: number; clientY: number },
-  svgEl: SVGSVGElement,
-  profile: MachineProfile,
-  rotation: 0 | 90 | 180 | 270,
-  viewMaxY: number,
-): { x: number; y: number } {
-  const pt = svgEl.createSVGPoint();
-  pt.x = event.clientX;
-  pt.y = event.clientY;
-  const ctm = svgEl.getScreenCTM();
-  if (!ctm) return { x: 0, y: 0 };
-  const svgPt = pt.matrixTransform(ctm.inverse());
-  const rotatedX = svgPt.x;
-  const rotatedY = viewMaxY - svgPt.y;
-  return unrotatePoint(rotatedX, rotatedY, profile, rotation);
-}
-
-function getStepSource(step: SimulationStep): { raw: string; sourceName: string; lineNumber: number } {
-  if (step.kind === 'command') {
-    return {
-      raw: step.command.raw,
-      sourceName: step.command.sourceName,
-      lineNumber: step.command.lineNumber,
-    };
-  }
-  return {
-    raw: step.raw,
-    sourceName: step.sourceName,
-    lineNumber: step.lineNumber,
-  };
-}
-
-function createSimulationLogEntry(
-  step: SimulationStep,
-  currentStepIndex: number,
-  result: SimulationTickResult,
-): SimulationLogEntry | null {
-  if (step.kind === 'move' && /^(travel to|sample retract|sample return)/i.test(step.raw)) {
-    return null;
-  }
-  const source = getStepSource(step);
-  return {
-    id: `${currentStepIndex}-${source.sourceName}-${source.lineNumber}`,
-    raw: source.raw,
-    sourceName: source.sourceName,
-    lineNumber: source.lineNumber,
-    timelineStepIndex: currentStepIndex + 1,
-    summary: result.eventSummary,
-    warnings: result.warnings,
-  };
 }
 
 export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDialogProps) {
@@ -598,212 +442,48 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
     };
   }, [machineProfile, selectedItem, seededRuntime, simulationPlan.steps]);
 
-  const cancelAnimation = useCallback((skipCompletion = false) => {
-    if (animFrameRef.current !== null) {
-      cancelAnimationFrame(animFrameRef.current);
-      animFrameRef.current = null;
-    }
-    const anim = moveAnimationRef.current;
-    if (anim) {
-      moveAnimationRef.current = null;
-      setIsAnimating(false);
-      if (!skipCompletion) {
-        anim.onComplete();
-      }
-    }
-  }, []);
-
-  const syncSimulationPosition = useCallback((requestedStepIndex: number) => {
-    cancelAnimation(true);
-    setIsRunning(false);
-    setToolheadDragPos(null);
-    setSelectedLogWarning(null);
-
-    if (!selectedItem || simulationTimeline.states.length === 0) {
-      setRuntime(null);
-      setRuntimeHistory([]);
-      setSimulationLog([]);
-      setLastMovementTrace(null);
-      setSimulationZIndicator(null);
-      setStepIndex(0);
-      return;
-    }
-
-    const boundedStepIndex = Math.max(0, Math.min(simulationPlan.steps.length, Math.round(requestedStepIndex)));
-    setRuntime(simulationTimeline.states[boundedStepIndex] || simulationTimeline.states[0] || null);
-    setRuntimeHistory(simulationTimeline.states.slice(0, boundedStepIndex));
-    setSimulationLog(simulationTimeline.logs.slice(0, boundedStepIndex));
-    setLastMovementTrace(simulationTimeline.lastTraceByStep[boundedStepIndex] || null);
-    setSimulationZIndicator(simulationTimeline.zIndicatorByStep[boundedStepIndex] || null);
-    setStepIndex(boundedStepIndex);
-  }, [cancelAnimation, selectedItem, simulationPlan.steps.length, simulationTimeline]);
-
-  useEffect(() => {
-    cancelAnimation(true);
-    setPlanWarnings(simulationPlan.warnings);
-    setRuntime(selectedItem ? (simulationTimeline.states[0] || createInitialRuntimeState(machineProfile, selectedItem.title)) : null);
-    setRuntimeHistory([]);
-    setSimulationLog([]);
-    setLastMovementTrace(null);
-    setSimulationZIndicator(null);
-    setSelectedLogWarning(null);
-    setStepIndex(0);
-    setIsRunning(false);
-  }, [cancelAnimation, machineProfile, selectedItem, simulationPlan.warnings, simulationTimeline.states]);
-
-  useEffect(() => {
-    setToolheadDragPos(null);
-    setEditMode(false);
-    setEditDraft(null);
-    setSeededRuntime(null);
-  }, [selectedKey]);
-
-  useEffect(() => {
-    if (editMode && selectedItem && !editDraft) {
-      setEditDraft({ ...selectedItem });
-    }
-  }, [editDraft, editMode, selectedItem]);
-
-  useEffect(() => {
-    toolheadPositionRef.current = toolheadDragPos || (runtime ? { x: runtime.x, y: runtime.y, z: runtime.z } : null);
-  }, [runtime, toolheadDragPos]);
-
-  useEffect(() => {
-    if (!selectedZoneId || noGoZones.some((zone) => zone.id === selectedZoneId)) return;
-    setSelectedZoneId(noGoZones[0]?.id || null);
-  }, [noGoZones, selectedZoneId]);
-
-  useEffect(() => {
-    const output = executionOutputRef.current;
-    if (!output) return;
-    output.scrollTop = output.scrollHeight;
-  }, [simulationLog]);
-
-  useEffect(() => {
-    if (selectedZoneId) {
-      setIsDockSelected(false);
-    }
-  }, [selectedZoneId]);
-
-  useEffect(() => {
-    if (!exactPositionDialog) {
-      return;
-    }
-    if (exactPositionDialog.target === 'dock' && !dockPosition) {
-      setExactPositionDialog(null);
-      return;
-    }
-    if (exactPositionDialog.target === 'zone' && !noGoZones.some((zone) => zone.id === exactPositionDialog.zoneId)) {
-      setExactPositionDialog(null);
-    }
-  }, [dockPosition, exactPositionDialog, noGoZones]);
-
-  useEffect(() => () => {
-    if (zWheelTimeoutRef.current !== null) {
-      window.clearTimeout(zWheelTimeoutRef.current);
-    }
-    if (animFrameRef.current !== null) {
-      cancelAnimationFrame(animFrameRef.current);
-    }
-  }, []);
-
-  const animateTick = useCallback(() => {
-    const anim = moveAnimationRef.current;
-    if (!anim) return;
-    const elapsed = (performance.now() - anim.startTime) / 1000;
-    if (elapsed >= anim.profile.totalTime) {
-      moveAnimationRef.current = null;
-      animFrameRef.current = null;
-      setIsAnimating(false);
-      anim.onComplete();
-      return;
-    }
-    const distanceCovered = trapezoidalPositionAtTime(anim.profile, elapsed);
-    const fraction = anim.profile.totalDist > 0 ? distanceCovered / anim.profile.totalDist : 1;
-    const x = anim.fromX + (anim.toX - anim.fromX) * fraction;
-    const y = anim.fromY + (anim.toY - anim.fromY) * fraction;
-    const z = anim.fromZ + (anim.toZ - anim.fromZ) * fraction;
-    setToolheadDragPos({ x, y, z });
-    animFrameRef.current = requestAnimationFrame(animateTick);
-  }, []);
-
-  const executeStepWithAnimation = useCallback((currentRuntime: MacroRuntimeState, currentStepIndex: number) => {
-    const step = simulationPlan.steps[currentStepIndex];
-    if (!step) {
-      setIsRunning(false);
-      return;
-    }
-    const result = executeSimulationStep(currentRuntime, step, machineProfile, configFiles);
-    const xyMoved = Math.abs(result.nextState.x - currentRuntime.x) > 1e-6 || Math.abs(result.nextState.y - currentRuntime.y) > 1e-6;
-    const zDelta = result.nextState.z - currentRuntime.z;
-    const zIndicator: 'up' | 'down' | null = zDelta > 1e-6 ? 'up' : zDelta < -1e-6 ? 'down' : null;
-    const logEntry = createSimulationLogEntry(step, currentStepIndex, result);
-    const trace: MovementTrace | null = xyMoved ? {
-      fromX: currentRuntime.x,
-      fromY: currentRuntime.y,
-      toX: result.nextState.x,
-      toY: result.nextState.y,
-    } : null;
-
-    const applyFinalState = () => {
-      setRuntimeHistory((prev) => [...prev, currentRuntime]);
-      setRuntime(result.nextState);
-      if (logEntry) {
-        setSimulationLog((prev) => [...prev, logEntry]);
-      }
-      if (trace) setLastMovementTrace(trace);
-      setSimulationZIndicator(zIndicator);
-      setStepIndex(currentStepIndex + 1);
-      setToolheadDragPos(null);
-    };
-
-    const distance = Math.sqrt(
-      (result.nextState.x - currentRuntime.x) ** 2
-      + (result.nextState.y - currentRuntime.y) ** 2
-      + (result.nextState.z - currentRuntime.z) ** 2,
-    );
-
-    if (xyMoved && distance > 0.5) {
-      const profile = computeTrapezoidalProfile(
-        distance,
-        result.nextState.feedRate,
-        machineProfile.maxVelocity,
-        machineProfile.maxAccel,
-      );
-      if (profile.totalTime > 0.016) {
-        if (trace) setLastMovementTrace(trace);
-        setSimulationZIndicator(zIndicator);
-        setIsAnimating(true);
-        moveAnimationRef.current = {
-          fromX: currentRuntime.x,
-          fromY: currentRuntime.y,
-          toX: result.nextState.x,
-          toY: result.nextState.y,
-          fromZ: currentRuntime.z,
-          toZ: result.nextState.z,
-          profile,
-          startTime: performance.now(),
-          onComplete: applyFinalState,
-        };
-        animFrameRef.current = requestAnimationFrame(animateTick);
-        return;
-      }
-    }
-    applyFinalState();
-  }, [animateTick, machineProfile, simulationPlan.steps]);
-
-  // Auto-play: chain steps via animation-aware effect
-  useEffect(() => {
-    if (!isRunning || !runtime || isAnimating) return;
-    if (stepIndex >= simulationPlan.steps.length) {
-      setIsRunning(false);
-      return;
-    }
-    const id = window.setTimeout(() => {
-      executeStepWithAnimation(runtime, stepIndex);
-    }, 50);
-    return () => window.clearTimeout(id);
-  }, [isRunning, runtime, stepIndex, isAnimating, executeStepWithAnimation, simulationPlan.steps.length]);
+  const { cancelAnimation, syncSimulationPosition, executeStepWithAnimation } = useMacroPlayback({
+    animFrameRef,
+    configFiles,
+    dockPosition,
+    editDraft,
+    editMode,
+    exactPositionDialog,
+    executionOutputRef,
+    isAnimating,
+    isRunning,
+    machineProfile,
+    moveAnimationRef,
+    noGoZones,
+    runtime,
+    selectedItem,
+    selectedKey,
+    selectedZoneId,
+    simulationLog,
+    simulationPlan,
+    simulationTimeline,
+    stepIndex,
+    toolheadDragPos,
+    toolheadPositionRef,
+    zWheelTimeoutRef,
+    setEditDraft,
+    setEditMode,
+    setExactPositionDialog,
+    setIsAnimating,
+    setIsDockSelected,
+    setIsRunning,
+    setLastMovementTrace,
+    setPlanWarnings,
+    setRuntime,
+    setRuntimeHistory,
+    setSeededRuntime,
+    setSelectedLogWarning,
+    setSelectedZoneId,
+    setSimulationLog,
+    setSimulationZIndicator,
+    setStepIndex,
+    setToolheadDragPos,
+  });
 
   useEffect(() => {
     if (selectedItem?.source === 'config' && selectedItem.sourceFile && configFiles[selectedItem.sourceFile]) {
@@ -1089,256 +769,65 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
     setEditDraft((current) => (current ? { ...current, ...updates } : current));
   };
 
-  const handleSaveEdit = () => {
-    persistCurrentEditDraft();
-  };
-
-  const handleCancelEdit = () => {
-    setEditMode(false);
-    setEditDraft(null);
-    setMessage(null);
-  };
-
-  const handleToggleEdit = () => {
-    if (!selectedItem) return;
-    if (selectedItem.source === 'playback') {
-      setMessage('Loaded G-code files are playback-only. Copy them to a draft if you want to edit them.');
-      return;
-    }
-    if (editMode) {
-      handleSaveEdit();
-      return;
-    }
-    setMoveMode(runtimeMoveMode);
-    setEditDraft({ ...selectedItem });
-    setEditMode(true);
-    setMessage(null);
-  };
-
-  const handleCloseRequest = useCallback(() => {
-    if (editMode) {
-      persistCurrentEditDraft();
-    }
-
-    if (useMacroDesignerStore.getState().drafts.length > 0) {
-      setShowExitDialog(true);
-      return;
-    }
-
-    onClose();
-  }, [editMode, onClose, persistCurrentEditDraft]);
-
-  const handleSetMoveMode = (nextMode: 'absolute' | 'relative') => {
-    if (!editMode || !displayedItem) {
-      return;
-    }
-    appendGcode(nextMode === 'absolute' ? 'G90' : 'G91');
-    setMoveMode(nextMode);
-  };
-
-  const appendGcodeLines = (lines: string[]) => {
-    if (!editMode || !editDraft) return;
-    const prefix = editDraft.gcode.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
-    const nextBlock = lines.filter(Boolean).join('\n');
-    updateEditedItem({
-      gcode: prefix ? `${prefix}\n${nextBlock}` : nextBlock,
-    });
-  };
-
-  const appendGcode = (line: string) => {
-    appendGcodeLines([line]);
-  };
-
-  const appendExtrusionCommand = (direction: 1 | -1) => {
-    const distance = Number(extrudeDistance);
-    const feed = Number(extrudeFeedRate);
-    if (!Number.isFinite(distance) || distance <= 0) {
-      setMessage(`${direction > 0 ? 'Extruder' : 'Retract'} distance must be greater than 0.`);
-      return;
-    }
-    const signedDistance = direction > 0 ? distance : -distance;
-    appendGcode(`G1 E${formatNumber(signedDistance)}${Number.isFinite(feed) && feed > 0 ? ` F${formatNumber(feed)}` : ''}`);
-  };
-
-  const getCurrentToolheadPosition = (): ToolheadPosition | null => toolheadPositionRef.current;
-
-  const validateToolheadMove = (from: ToolheadPosition, to: ToolheadPosition): string | null => {
-    if (!isPointInMoveBounds(machineProfile, to.x, to.y)) {
-      return 'That move exceeds the configured moveable area.';
-    }
-    const endZone = findZoneHit(machineProfile, to.x, to.y);
-    if (endZone) {
-      return `That move enters no-go zone ${endZone.name}.`;
-    }
-    const pathZone = findPathZoneHit(machineProfile, from.x, from.y, to.x, to.y);
-    if (pathZone) {
-      return `That move passes through no-go zone ${pathZone.name}.`;
-    }
-    if (to.z < machineProfile.minZ || to.z > machineProfile.maxZ) {
-      return 'That move exceeds the configured Z range.';
-    }
-    return null;
-  };
-
-  const buildMoveLines = (
-    from: ToolheadPosition,
-    to: ToolheadPosition,
-    mode: 'absolute' | 'relative',
-  ): string[] => {
-    const feedRate = Number(moveFeedRate.trim());
-    const feedSuffix = Number.isFinite(feedRate) && feedRate > 0 ? ` F${formatNumber(feedRate)}` : '';
-    const isChanged = (left: number, right: number) => Math.abs(left - right) > 1e-6;
-    if (mode === 'relative') {
-      const deltas = [
-        isChanged(from.x, to.x) ? `X${formatNumber(to.x - from.x)}` : null,
-        isChanged(from.y, to.y) ? `Y${formatNumber(to.y - from.y)}` : null,
-        isChanged(from.z, to.z) ? `Z${formatNumber(to.z - from.z)}` : null,
-      ].filter(Boolean);
-      if (!deltas.length) return [];
-      return [`G0 ${deltas.join(' ')}${feedSuffix}`];
-    }
-
-    const axes = [
-      isChanged(from.x, to.x) ? `X${formatNumber(to.x)}` : null,
-      isChanged(from.y, to.y) ? `Y${formatNumber(to.y)}` : null,
-      isChanged(from.z, to.z) ? `Z${formatNumber(to.z)}` : null,
-    ].filter(Boolean);
-    if (!axes.length) return [];
-    return [`G0 ${axes.join(' ')}${feedSuffix}`];
-  };
-
-  const handleCreateDraft = () => {
-    const draft = createDraft('NEW_MACRO', {
-      title: 'NEW_MACRO',
-      renameExisting: '',
-      description: '',
-      variables: '',
-      gcode: '',
-    });
-    setSelectedKey(`draft:${draft.id}`);
-    setEditMode(true);
-    setEditDraft({
-      key: `draft:${draft.id}`,
-      source: 'draft',
-      title: draft.title,
-      renameExisting: draft.renameExisting,
-      description: draft.description,
-      variables: draft.variables,
-      gcode: draft.gcode,
-      draftId: draft.id,
-      isDraft: true,
-    });
-  };
-
-  const handleCopy = (itemKey?: string) => {
-    const item = itemKey ? allMacroItems.find(i => i.key === itemKey) || selectedItem : selectedItem;
-    if (!item) return;
-    const draftId = item.source === 'draft' ? item.key.replace(/^draft:/, '') : null;
-    if (item.source === 'draft' && draftId) {
-      const duplicate = duplicateDraft(draftId);
-      if (duplicate) {
-        setSelectedKey(`draft:${duplicate.id}`);
-        setEditMode(true);
-      }
-      return;
-    }
-    const draft = createDraft(`${sanitizeMacroName(item.title)}_COPY`, {
-      renameExisting: item.renameExisting,
-      description: item.description,
-      variables: item.variables,
-      gcode: item.gcode,
-    });
-    setSelectedKey(`draft:${draft.id}`);
-    setEditMode(true);
-  };
-
-  const handleDelete = (draftId?: string) => {
-    const id = draftId || selectedDraftId;
-    if (!id) return;
-    deleteDraft(id);
-    if (selectedDraftId === id && selectedItem?.source === 'draft') {
-      setSelectedKey(null);
-    }
-  };
-
-  const handleRename = (itemKey?: string) => {
-    const key = itemKey || selectedKey;
-    if (!key) return;
-    const item = allMacroItems.find((entry) => entry.key === key);
-    if (item?.source === 'playback') {
-      setMessage('Loaded G-code files are playback-only.');
-      return;
-    }
-    setSelectedKey(key);
-    setEditMode(true);
-  };
-
-  const handleLoadPlaybackClick = () => {
-    playbackFileInputRef.current?.click();
-  };
-
-  const handleLoadPlaybackFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    try {
-      const rawText = await file.text();
-      const normalizedText = rawText.replace(/\r\n?/g, '\n').trim();
-      if (!normalizedText) {
-        setMessage(`${file.name} is empty.`);
-        return;
-      }
-
-      setPlaybackItem({
-        key: PLAYBACK_ITEM_KEY,
-        source: 'playback',
-        title: file.name.replace(/\.[^.]+$/, '') || file.name,
-        renameExisting: '',
-        description: `Loaded from ${file.name} for playback only.`,
-        variables: '',
-        gcode: normalizedText,
-        readOnly: true,
-      });
-      setSelectedKey(PLAYBACK_ITEM_KEY);
-      setEditMode(false);
-      setEditDraft(null);
-      setMessage(`Loaded ${file.name} for playback.`);
-    } catch {
-      setMessage(`Failed to read ${file.name}.`);
-    } finally {
-      event.target.value = '';
-    }
-  };
-
-  const handleRemovePlayback = () => {
-    setPlaybackItem(null);
-    setSelectedKey((current) => (current === PLAYBACK_ITEM_KEY ? null : current));
-    setEditMode(false);
-    setEditDraft(null);
-    setMessage('Playback file removed.');
-  };
-
-  const handleStep = () => {
-    if (!runtime || isAnimating) return;
-    setToolheadDragPos(null);
-    const step = simulationPlan.steps[stepIndex];
-    if (!step) return;
-    executeStepWithAnimation(runtime, stepIndex);
-  };
-
-  const handleStepBack = () => {
-    if (stepIndex === 0) return;
-    syncSimulationPosition(stepIndex - 1);
-  };
-
-  const handleReset = () => {
-    if (!selectedItem) return;
-    syncSimulationPosition(0);
-  };
-
-  const handleTimelineScrub = (event: React.ChangeEvent<HTMLInputElement>) => {
-    syncSimulationPosition(Number(event.target.value));
-  };
+  const {
+    appendExtrusionCommand,
+    appendGcode,
+    appendGcodeLines,
+    buildMoveLines,
+    getCurrentToolheadPosition,
+    handleCancelEdit,
+    handleCloseRequest,
+    handleCopy,
+    handleCreateDraft,
+    handleDelete,
+    handleLoadPlaybackClick,
+    handleLoadPlaybackFile,
+    handleRemovePlayback,
+    handleRename,
+    handleReset,
+    handleSaveEdit,
+    handleSetMoveMode,
+    handleStep,
+    handleStepBack,
+    handleTimelineScrub,
+    handleToggleEdit,
+    validateToolheadMove,
+  } = useMacroLibraryActions({
+    allMacroItems,
+    createDraft,
+    deleteDraft,
+    displayedItem,
+    duplicateDraft,
+    editDraft,
+    editMode,
+    executeStepWithAnimation,
+    extrudeDistance,
+    extrudeFeedRate,
+    isAnimating,
+    machineProfile,
+    moveFeedRate,
+    onClose,
+    persistCurrentEditDraft,
+    playbackFileInputRef,
+    runtime,
+    runtimeMoveMode,
+    selectedDraftId,
+    selectedItem,
+    selectedKey,
+    setMessage,
+    setEditDraft,
+    setEditMode,
+    setMoveMode,
+    setPlaybackItem,
+    setSelectedKey,
+    setShowExitDialog,
+    setToolheadDragPos,
+    simulationPlan,
+    stepIndex,
+    syncSimulationPosition,
+    toolheadPositionRef,
+    updateEditedItem,
+  });
 
   const handleSeedCommand = useCallback(() => {
     const line = seedInput.trim();
@@ -1638,158 +1127,32 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleDeleteSelectedCanvasItem]);
 
-  // --- SVG drag handlers ---
-  const handleSvgPointerDown = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!svgRef.current) return;
-    const target = event.target as SVGElement;
-    const dragType = target.closest('[data-drag]')?.getAttribute('data-drag');
-
-    if (dragType === 'toolhead' && editMode && selectedItem) {
-      event.preventDefault();
-      setSelectedZoneId(null);
-      const machine = clientToMachine(event, svgRef.current, machineProfile, rotation, viewBounds.viewMaxY);
-      setDragState({ type: 'toolhead', offsetX: 0, offsetY: 0 });
-      setToolheadDragPos({ x: machine.x, y: machine.y, z: toolheadDragPos?.z ?? runtime?.z ?? Math.max(machineProfile.minZ, 0) });
-      svgRef.current.setPointerCapture(event.pointerId);
-      return;
-    }
-
-    if (dragType === 'dock') {
-      event.preventDefault();
-      setIsDockSelected(true);
-      setSelectedZoneId(null);
-      const machine = clientToMachine(event, svgRef.current, machineProfile, rotation, viewBounds.viewMaxY);
-      setDragState({ type: 'dock', offsetX: (dockPosition?.x ?? 0) - machine.x, offsetY: (dockPosition?.y ?? 0) - machine.y });
-      svgRef.current.setPointerCapture(event.pointerId);
-      return;
-    }
-
-    const zoneResizeEl = target.closest('[data-zone-resize]');
-    if (zoneResizeEl) {
-      event.preventDefault();
-      const zoneId = zoneResizeEl.getAttribute('data-zone-id')!;
-      setSelectedZoneId(zoneId);
-      const fixX = Number(zoneResizeEl.getAttribute('data-fix-x'));
-      const fixY = Number(zoneResizeEl.getAttribute('data-fix-y'));
-      setDragState({ type: 'zone-resize', zoneId, fixedCornerX: fixX, fixedCornerY: fixY, offsetX: 0, offsetY: 0 });
-      svgRef.current.setPointerCapture(event.pointerId);
-      return;
-    }
-
-    const zoneEl = target.closest('[data-zone-id]');
-    if (zoneEl) {
-      event.preventDefault();
-      const zoneId = zoneEl.getAttribute('data-zone-id')!;
-      setIsDockSelected(false);
-      setSelectedZoneId(zoneId);
-      const zone = noGoZones.find(z => z.id === zoneId);
-      if (zone) {
-        const machine = clientToMachine(event, svgRef.current, machineProfile, rotation, viewBounds.viewMaxY);
-        setDragState({ type: 'zone', zoneId, offsetX: zone.x - machine.x, offsetY: zone.y - machine.y });
-        svgRef.current.setPointerCapture(event.pointerId);
-      }
-      return;
-    }
-
-    // Click on the grid to add a move (only if in edit mode and not dragging)
-    if (editMode && selectedItem) {
-      setIsDockSelected(false);
-      setSelectedZoneId(null);
-      const machine = clientToMachine(event, svgRef.current, machineProfile, rotation, viewBounds.viewMaxY);
-      const x = clamp(machine.x, machineProfile.moveMinX, machineProfile.moveMaxX);
-      const y = clamp(machine.y, machineProfile.moveMinY, machineProfile.moveMaxY);
-      const currentPosition = getCurrentToolheadPosition();
-      if (!currentPosition) {
-        setMessage('No toolhead position is available yet.');
-        return;
-      }
-      const nextPosition = { x, y, z: toolheadDragPos?.z ?? runtime?.z ?? Math.max(machineProfile.minZ, 0) };
-      const moveValidation = validateToolheadMove(currentPosition, nextPosition);
-      if (moveValidation) {
-        setMessage(moveValidation);
-        return;
-      }
-      const moveLines = buildMoveLines(currentPosition, nextPosition, activeMoveMode);
-      if (!moveLines.length) return;
-      appendGcodeLines(moveLines);
-      setToolheadDragPos(nextPosition);
-      setMessage(`Added move to X${formatNumber(x)} Y${formatNumber(y)}.`);
-    }
-  };
-
-  const handleSvgPointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragState || !svgRef.current) return;
-    const machine = clientToMachine(event, svgRef.current, machineProfile, rotation, viewBounds.viewMaxY);
-
-    if (dragState.type === 'toolhead') {
-      const x = clamp(machine.x, machineProfile.moveMinX, machineProfile.moveMaxX);
-      const y = clamp(machine.y, machineProfile.moveMinY, machineProfile.moveMaxY);
-      setToolheadDragPos({ x, y, z: toolheadDragPos?.z ?? runtime?.z ?? Math.max(machineProfile.minZ, 0) });
-      return;
-    }
-
-    if (dragState.type === 'dock') {
-      const x = clamp(machine.x + dragState.offsetX, machineProfile.moveMinX, machineProfile.moveMaxX);
-      const y = clamp(machine.y + dragState.offsetY, machineProfile.moveMinY, machineProfile.moveMaxY);
-      setDockPosition({ x, y });
-      return;
-    }
-
-    if (dragState.type === 'zone' && dragState.zoneId) {
-      const zone = noGoZones.find((z) => z.id === dragState.zoneId);
-      if (!zone) return;
-      const x = clamp(machine.x + dragState.offsetX, machineProfile.moveMinX, machineProfile.moveMaxX - zone.width);
-      const y = clamp(machine.y + dragState.offsetY, machineProfile.moveMinY, machineProfile.moveMaxY - zone.height);
-      updateNoGoZone(dragState.zoneId, { x, y });
-      return;
-    }
-
-    if (dragState.type === 'zone-resize' && dragState.zoneId && dragState.fixedCornerX != null && dragState.fixedCornerY != null) {
-      const fixX = dragState.fixedCornerX;
-      const fixY = dragState.fixedCornerY;
-      const rawX = Math.min(machine.x, fixX);
-      const rawY = Math.min(machine.y, fixY);
-      const rawW = Math.max(1, Math.abs(machine.x - fixX));
-      const rawH = Math.max(1, Math.abs(machine.y - fixY));
-      const newX = clamp(rawX, machineProfile.moveMinX, machineProfile.moveMaxX - rawW);
-      const newY = clamp(rawY, machineProfile.moveMinY, machineProfile.moveMaxY - rawH);
-      const newW = Math.min(rawW, machineProfile.moveMaxX - newX);
-      const newH = Math.min(rawH, machineProfile.moveMaxY - newY);
-      updateNoGoZone(dragState.zoneId, { x: newX, y: newY, width: newW, height: newH });
-    }
-  };
-
-  const handleSvgPointerUp = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (!dragState) return;
-    if (svgRef.current) {
-      svgRef.current.releasePointerCapture(event.pointerId);
-    }
-
-    if (dragState.type === 'toolhead' && toolheadDragPos && selectedItem) {
-      const currentPosition = runtime ? { x: runtime.x, y: runtime.y, z: runtime.z } : toolheadPositionRef.current;
-      if (!currentPosition) {
-        setDragState(null);
-        return;
-      }
-      const x = clamp(toolheadDragPos.x, machineProfile.moveMinX, machineProfile.moveMaxX);
-      const y = clamp(toolheadDragPos.y, machineProfile.moveMinY, machineProfile.moveMaxY);
-      const nextPosition = { x, y, z: toolheadDragPos.z };
-      const moveValidation = validateToolheadMove(currentPosition, nextPosition);
-      if (moveValidation) {
-        setMessage(moveValidation);
-        setDragState(null);
-        return;
-      }
-      const moveLines = buildMoveLines(currentPosition, nextPosition, activeMoveMode);
-      if (moveLines.length) {
-        appendGcodeLines(moveLines);
-      }
-      setToolheadDragPos(nextPosition);
-      setMessage(`Added move to X${formatNumber(x)} Y${formatNumber(y)}.`);
-    }
-
-    setDragState(null);
-  };
+  const { handleSvgPointerDown, handleSvgPointerMove, handleSvgPointerUp } = useSvgCanvasDrag({
+    activeMoveMode,
+    appendGcodeLines,
+    buildMoveLines,
+    dockPosition,
+    dragState,
+    editMode,
+    getCurrentToolheadPosition,
+    machineProfile,
+    noGoZones,
+    rotation,
+    runtime,
+    selectedItem,
+    setMessage,
+    setDockPosition,
+    setDragState,
+    setIsDockSelected,
+    setSelectedZoneId,
+    setToolheadDragPos,
+    svgRef,
+    toolheadDragPos,
+    toolheadPositionRef,
+    updateNoGoZone,
+    validateToolheadMove,
+    viewBounds,
+  });
 
   // --- Computed SVG elements ---
   const currentRuntime = runtime || (selectedItem ? createInitialRuntimeState(machineProfile, selectedItem.title) : null);
@@ -1949,25 +1312,24 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
           onChange={handleLoadPlaybackFile}
           className="hidden"
         />
-        <div className="flex items-center justify-between border-b border-[var(--color-bg-tertiary)] px-5 py-4">
-          <div>
-            <h2 className="text-sm font-semibold text-[var(--color-text-primary)]">G-Code Macro Designer</h2>
-            <p className="text-xs text-[var(--color-text-secondary)]">Design, simulate, and add macros to your Klipper configuration.</p>
-          </div>
-          <div className="flex items-center gap-2">
-            <select value={targetFile} onChange={(event) => setTargetFile(event.target.value)} className="rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-3 py-1.5 text-xs text-[var(--color-text-primary)]">
-              {Object.keys(configFiles).map((filename) => (
-                <option key={filename} value={filename}>{filename}</option>
-              ))}
-            </select>
-            <button onClick={handleAddToConfiguration} disabled={addToConfigurationState.disabled} className="rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-40">{addToConfigurationState.label}</button>
-            <button aria-label="Close" onClick={handleCloseRequest} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-            </button>
-          </div>
-        </div>
+        <DialogHeader
+          title="G-Code Macro Designer"
+          subtitle="Design, simulate, and add macros to your Klipper configuration."
+          onClose={handleCloseRequest}
+          className="flex items-center justify-between border-b border-[var(--color-bg-tertiary)] px-5 py-4"
+          titleClassName="text-sm font-semibold text-[var(--color-text-primary)]"
+          subtitleClassName="text-xs text-[var(--color-text-secondary)]"
+          actions={(
+            <>
+              <select value={targetFile} onChange={(event) => setTargetFile(event.target.value)} className="rounded-md border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-primary)] px-3 py-1.5 text-xs text-[var(--color-text-primary)]">
+                {Object.keys(configFiles).map((filename) => (
+                  <option key={filename} value={filename}>{filename}</option>
+                ))}
+              </select>
+              <button onClick={handleAddToConfiguration} disabled={addToConfigurationState.disabled} className="rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--color-on-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-40">{addToConfigurationState.label}</button>
+            </>
+          )}
+        />
 
         <div className="grid h-[calc(100%-69px)] grid-cols-[260px_minmax(0,1fr)_minmax(380px,30rem)]">
           {/* ==================== LEFT SIDEBAR ==================== */}
@@ -2763,14 +2125,13 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
             backdropClassName="fixed inset-0 z-[70] flex items-center justify-center bg-black/45"
             panelClassName="w-[720px] max-w-[95vw] rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] p-4 shadow-2xl"
           >
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <div className="text-sm font-semibold text-[var(--color-text-primary)]">Supported gcode commands</div>
-                <button aria-label="Close" onClick={() => setShowCommandPicker(false)} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                    <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                  </svg>
-                </button>
-              </div>
+              <DialogHeader
+                title="Supported gcode commands"
+                onClose={() => setShowCommandPicker(false)}
+                className="mb-3 flex items-center justify-between gap-2"
+                titleAs="div"
+                titleClassName="text-sm font-semibold text-[var(--color-text-primary)]"
+              />
               <input
                 value={commandSearch}
                 onChange={(event) => setCommandSearch(event.target.value)}
@@ -2811,17 +2172,16 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
               className="w-[360px] max-w-[95vw] rounded-xl border border-[var(--color-bg-tertiary)] bg-[var(--color-bg-secondary)] p-4 shadow-2xl"
               onClick={(event) => event.stopPropagation()}
             >
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-sm font-semibold text-[var(--color-text-primary)]">Set exact position</div>
-                  <div className="text-[11px] text-[var(--color-text-secondary)]">{exactPositionDialog.target === 'dock' ? 'Dock position' : 'No-go zone bounds'}</div>
-                </div>
-                <button type="button" aria-label="Close" onClick={() => setExactPositionDialog(null)} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                    <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                  </svg>
-                </button>
-              </div>
+              <DialogHeader
+                onClose={() => setExactPositionDialog(null)}
+                className="mb-3 flex items-center justify-between gap-2"
+                leading={(
+                  <div>
+                    <div className="text-sm font-semibold text-[var(--color-text-primary)]">Set exact position</div>
+                    <div className="text-[11px] text-[var(--color-text-secondary)]">{exactPositionDialog.target === 'dock' ? 'Dock position' : 'No-go zone bounds'}</div>
+                  </div>
+                )}
+              />
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <label>
                   <span className="mb-1 block text-[var(--color-text-secondary)]">X</span>

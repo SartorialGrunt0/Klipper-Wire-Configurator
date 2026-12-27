@@ -66,7 +66,7 @@ def resolve_config_path() -> Path:
 
 
 # The native deployment marker: this dir only exists when KWC is natively
-# installed alongside Klipper (same resolution as mcp_server.SYSTEM_CONFIG_PATH).
+# installed alongside Klipper (same resolution as mcp_server._system_config_path).
 DEPLOYMENT_CONFIG_PATH = resolve_config_path()
 
 

@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
 from api import ai_routes  # noqa: E402
 from main import app  # noqa: E402
+import api.ai_state_history as ai_state_history  # noqa: E402 (LF-B1 seam repoint)
 
 client = TestClient(app)
 
@@ -43,8 +44,8 @@ def _conversation(cid, ts=1, messages=None, settings=None):
 
 
 def test_default_get_returns_metadata_only(tmp_path, monkeypatch):
-    monkeypatch.setattr(ai_routes, "AI_DATA_DIR", tmp_path, raising=False)
-    monkeypatch.setattr(ai_routes, "AI_HISTORY_FILE", tmp_path / "history.json")
+    monkeypatch.setattr(ai_state_history, "AI_DATA_DIR", tmp_path, raising=False)
+    monkeypatch.setattr(ai_state_history, "AI_HISTORY_FILE", tmp_path / "history.json")
     body_marker = "SECRET-MESSAGE-CONTENT-SHOULD-NOT-TRAVEL"
     client.post("/ai/history", json={"conversations": [
         _conversation("chat_a", ts=1, messages=[
@@ -72,8 +73,8 @@ def test_default_get_returns_metadata_only(tmp_path, monkeypatch):
 
 
 def test_full_param_returns_the_legacy_whole_file(tmp_path, monkeypatch):
-    monkeypatch.setattr(ai_routes, "AI_DATA_DIR", tmp_path, raising=False)
-    monkeypatch.setattr(ai_routes, "AI_HISTORY_FILE", tmp_path / "history.json")
+    monkeypatch.setattr(ai_state_history, "AI_DATA_DIR", tmp_path, raising=False)
+    monkeypatch.setattr(ai_state_history, "AI_HISTORY_FILE", tmp_path / "history.json")
     entry = _conversation("chat_a")
     client.post("/ai/history", json={"conversations": [entry]})
 
@@ -85,8 +86,8 @@ def test_full_param_returns_the_legacy_whole_file(tmp_path, monkeypatch):
 
 
 def test_get_by_id_lazily_returns_one_body_masked(tmp_path, monkeypatch):
-    monkeypatch.setattr(ai_routes, "AI_DATA_DIR", tmp_path, raising=False)
-    monkeypatch.setattr(ai_routes, "AI_HISTORY_FILE", tmp_path / "history.json")
+    monkeypatch.setattr(ai_state_history, "AI_DATA_DIR", tmp_path, raising=False)
+    monkeypatch.setattr(ai_state_history, "AI_HISTORY_FILE", tmp_path / "history.json")
     secret = "sk-" + "real-secret"
     client.post("/ai/history", json={"conversations": [
         _conversation("chat_a", messages=[_msg("user", "hello")],
@@ -100,15 +101,15 @@ def test_get_by_id_lazily_returns_one_body_masked(tmp_path, monkeypatch):
     assert conv["id"] == "chat_a"
     assert conv["messages"][0]["content"] == "hello"
     # The body route is a settings-snapshot channel — same masking law.
-    assert conv["settings"]["apiKey"] == ai_routes.API_KEY_STORED_SENTINEL
+    assert conv["settings"]["apiKey"] == ai_state_history.API_KEY_STORED_SENTINEL
     assert secret not in resp.text
 
     assert client.get("/ai/history/chat_missing").status_code == 404
 
 
 def test_append_prepends_and_trims_server_side(tmp_path, monkeypatch):
-    monkeypatch.setattr(ai_routes, "AI_DATA_DIR", tmp_path, raising=False)
-    monkeypatch.setattr(ai_routes, "AI_HISTORY_FILE", tmp_path / "history.json")
+    monkeypatch.setattr(ai_state_history, "AI_DATA_DIR", tmp_path, raising=False)
+    monkeypatch.setattr(ai_state_history, "AI_HISTORY_FILE", tmp_path / "history.json")
     existing = [_conversation(f"chat_{i}", ts=i) for i in range(3)]
     client.post("/ai/history", json={"conversations": existing})
 
@@ -123,20 +124,20 @@ def test_append_prepends_and_trims_server_side(tmp_path, monkeypatch):
     for i in range(60):
         client.post("/ai/history/append", json={"conversation": _conversation(f"cap_{i}", ts=200 + i)})
     data = client.get("/ai/history", params={"full": "1"}).json()
-    assert len(data["conversations"]) == ai_routes.HISTORY_MAX_CONVERSATIONS == 50
+    assert len(data["conversations"]) == ai_state_history.HISTORY_MAX_CONVERSATIONS == 50
     assert data["conversations"][0]["id"] == "cap_59"
 
 
 def test_append_rejects_a_malformed_conversation(tmp_path, monkeypatch):
-    monkeypatch.setattr(ai_routes, "AI_DATA_DIR", tmp_path, raising=False)
-    monkeypatch.setattr(ai_routes, "AI_HISTORY_FILE", tmp_path / "history.json")
+    monkeypatch.setattr(ai_state_history, "AI_DATA_DIR", tmp_path, raising=False)
+    monkeypatch.setattr(ai_state_history, "AI_HISTORY_FILE", tmp_path / "history.json")
     assert client.post("/ai/history/append", json={"conversation": {"id": 1}}).status_code == 400
     assert client.post("/ai/history/append", json={}).status_code == 400
 
 
 def test_delete_and_clear_are_server_side(tmp_path, monkeypatch):
-    monkeypatch.setattr(ai_routes, "AI_DATA_DIR", tmp_path, raising=False)
-    monkeypatch.setattr(ai_routes, "AI_HISTORY_FILE", tmp_path / "history.json")
+    monkeypatch.setattr(ai_state_history, "AI_DATA_DIR", tmp_path, raising=False)
+    monkeypatch.setattr(ai_state_history, "AI_HISTORY_FILE", tmp_path / "history.json")
     client.post("/ai/history", json={"conversations": [_conversation("chat_a"), _conversation("chat_b")]})
 
     assert client.post("/ai/history/delete", json={"id": "chat_a"}).status_code == 200

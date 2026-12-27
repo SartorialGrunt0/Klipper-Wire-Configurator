@@ -71,7 +71,6 @@ class ProjectGcodeContext:
     """Per-project command availability inputs."""
     section_types: frozenset[str]
     user_macros: frozenset[str]
-    registry_alias_collisions: frozenset[str] = field(default_factory=frozenset)
     # "section_type.param" for params set truthy in the project — the
     # runtime gates a section's mere existence cannot express
     # (force_move.py:42-57 registers FORCE_MOVE only when
@@ -207,9 +206,6 @@ def classify_command(
 
 # ── per-project resolver ────────────────────────────────────────────────
 
-# gcode body params: the `gcode` param of [gcode_macro]/[delayed_gcode], plus
-# display/other multiline values we must NOT scan for commands.
-_GCODE_PARAM_KEYS = {"gcode", "gcode_on_error"}
 # section types whose bodies are real gcode executed by the printer
 _GCODE_SECTION_TYPES = {"gcode_macro", "delayed_gcode"}
 
@@ -256,33 +252,10 @@ def build_project_context(configs: dict) -> ProjectGcodeContext:
         flag_values=frozenset(flag_values))
 
 
-def available_commands(configs: dict) -> set[str]:
-    """All command names valid for this project: registry names whose gates
-    are satisfied, plus user macros."""
-    reg = load_registry()
-    ctx = build_project_context(configs)
-    names = set(ctx.user_macros) | set(ALWAYS_OK)
-    for name, entry in reg["commands"].items():
-        required = entry.get("requires_sections", [])
-        if required and not ctx.section_types.intersection(required):
-            continue
-        flags = entry.get("requires_flags") or {}
-        if any(f"{sec}.{param}".casefold() not in ctx.flag_values
-               for sec, param in flags.items()):
-            continue
-        names.add(name)
-    return names
-
-
 # ── gcode body token scan ───────────────────────────────────────────────
 
-_JINJA_BLOCK_RE = re.compile(r"^\s*\{%.*%\}\s*$")
 _COMMENT_RE = re.compile(r";.*$")
 _CMD_TOKEN_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
-# Lines that are macro definition/param plumbing, not executed commands:
-#   {% macro ... %} handled by block regex; `output +=` etc handled by
-#   token regex (has spaces / symbols).
-_PARAM_CONT_RE = re.compile(r"^(\w+):\s*(.*)$")  # key: value continuation start
 
 # Extended-GCode statement keywords (Klipper's SET/ADD commands and Jinja
 # flow words when bare at line start). Never command tokens.
@@ -306,7 +279,6 @@ def _strip_jinja_inline(line: str) -> str:
 _JINJA_IF_RE = re.compile(r"^\s*\{%-?\s*(?:el)?if\b(.*?)%}", re.S)
 _JINJA_ELIF_RE = re.compile(r"^\s*\{%-?\s*elif\b")
 _JINJA_ENDIF_RE = re.compile(r"^\s*\{%-?\s*endif\b.*%}")
-_JINJA_ENDFOR_RE = re.compile(r"^\s*\{%-?\s*end(for|while)\b.*%}")
 # {% set NAME = ... %} — alias tracking for the mainsail idiom
 #   {% set use_fw_retract = ... and (printer.firmware_retraction is defined) %}
 #   {% if use_fw_retract %} G10 {% endif %}
@@ -355,39 +327,6 @@ def _logical_lines(text: str):
             opens += raw[i].count("{%") - raw[i].count("%}")
             i += 1
         yield start, " ".join(p for p in parts if p)
-
-
-def iter_gcode_command_tokens(text: str):
-    """Yield (line_no, token) for command tokens in gcode body text.
-
-    Handles Klipper's two execution shapes inside config files:
-      1. [gcode_macro]/[delayed_gcode] bodies: the `gcode:` param, whose
-         value lines are INDENTED continuation lines.
-      2. single-line `gcode: <commands>` and `;`-separated / multi-statement
-         values are not valid Klipper — one statement per line.
-    Jinja control-flow lines, jinja expression spans, comments, blank
-    lines, and non-token text are skipped.
-    """
-    for i, raw in enumerate(text.splitlines(), start=1):
-        line = _COMMENT_RE.sub("", raw).strip()
-        if not line:
-            continue
-        if _JINJA_BLOCK_RE.match(raw):
-            continue
-        line = _strip_jinja_inline(line)
-        if not line.strip():
-            continue
-        # first token; a `key:`-shaped token (trailing colon) is a config
-        # param line, not a command (e.g. `variable_foo: 1` when scanning
-        # a whole section).
-        token = line.split()[0]
-        if token.endswith(":"):
-            continue
-        if not token or not _CMD_TOKEN_RE.match(token):
-            continue
-        if token.upper() in NON_COMMAND_TOKENS:
-            continue
-        yield i, token.upper()
 
 
 def scan_gcode_body(text: str, context: ProjectGcodeContext | None = None):

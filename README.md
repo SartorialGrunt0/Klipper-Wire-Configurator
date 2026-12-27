@@ -11,6 +11,7 @@ Special thanks to the Klipper, Mainsail, Moonraker, Fluidd, and other teams whos
 - [Troubleshooting](#troubleshooting)
 - [Security](#security)
 - [Development](#development)
+- [Environment variables](#environment-variables)
 
 ## Features
 
@@ -208,3 +209,24 @@ After startup:
 
 - Frontend: http://localhost:5173
 - Backend: http://localhost:8099
+
+## Environment variables
+
+Selected runtime overrides read by the backend (all optional; security and AI-chat flags are documented in [SECURITY.md](SECURITY.md) and [docs/AI_CHAT.md](docs/AI_CHAT.md)):
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `KWC_KLIPPER_DIR` | Klipper checkout whose `docs/` are served by the docs tools and reference viewer | common install paths (`~/klipper`, `/home/pi/klipper`, `/usr/share/klipper`) |
+| `KWC_LAYOUT_DIR` | State directory for `layout.json`, `settings.json`, API keys, flash profiles, acknowledgements and aliases | `~/.config/klipper-wire-configurator` |
+| `KWC_MOONRAKER_URL` | Moonraker base URL | `http://127.0.0.1:7125` |
+| `KWC_KLIPPER_SOCKET` | Klipper Unix API socket path | `/tmp/klippy_uds`, `~/printer_data/comms/klippy.sock` |
+| `KWC_KLIPPER_SERVICE` | systemd service name for Klipper control | `klipper` |
+| `KWC_KLIPPY_LOG` | `klippy.log` path used for error extraction | `~/printer_data/logs/klippy.log` |
+| `KWC_KLIPPER_PATH` | Klipper firmware checkout path (flash target) | `~/klipper` |
+| `KWC_KATAPULT_PATH` | Katapult firmware checkout path (flash target) | `~/katapult` |
+| `KWC_MINIMAL_PROMPT` | Any non-`0` value sends only the tool list in AI chat (experiment gate) | off |
+| `KWC_NO_SYSTEM` | Any non-`0` value sends no system content at all in AI chat (experiment gate) | off |
+| `KWC_EDIT_APPROVAL_TIMEOUT` | Seconds before a pending edit approval times out | `90` |
+| `KWC_FLASH_DEBUG` | Set `1` for DEBUG-level logging in `backend/flash.log` | off |
+| `KWC_PORT` | Backend HTTP port (also used by the Mainsail sidebar link) | `8099` |
+| `KWC_RELOAD` | Set `1` to enable uvicorn auto-reload (dev only; splits the in-process chat stop/session registries) | off |

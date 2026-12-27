@@ -14,7 +14,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 
 import mcp_server  # noqa: E402
+from conftest import call_mcp_tool as _call_tool, isolate_mcp_dirs  # noqa: E402
 from mcp_server import DocIndex, McpServer  # noqa: E402
+import api.ai_prompts as ai_prompts  # noqa: E402 (LF-B1 seam repoint)
 
 
 # ── Fixtures ────────────────────────────────────────────────────────────
@@ -31,20 +33,6 @@ def _index_for(tmp_path):
     index = DocIndex(docs_dir=tmp_path)
     index.load()
     return index
-
-
-def _call_tool(server, name, arguments):
-    """Invoke a tool via the JSON-RPC surface and return its text result."""
-    response = server.handle_jsonrpc({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {"name": name, "arguments": arguments},
-    })
-    assert response is not None
-    assert "result" in response, response
-    content = response["result"].get("content", [])
-    return "\n".join(item.get("text", "") for item in content)
 
 
 def _server(tmp_path):
@@ -70,14 +58,8 @@ def _server(tmp_path):
     server = McpServer(index=DocIndex(docs_dir=tmp_path / "docs"))
     server.index.load()
 
-    # Isolated user config storage.
-    mcp_server.LOCAL_CONFIGS_DIR = tmp_path / "user_configs"
-    mcp_server.SYSTEM_CONFIG_PATH = tmp_path / "system_config"
-    # Handlers resolve per call via _system_config_path(); point it at the
-    # isolated dir so tests don't read the real host settings.
-    mcp_server._system_config_path = lambda: tmp_path / "system_config"
-    mcp_server.CONFIG_EXAMPLES_DIR = tmp_path / "config"
-    (tmp_path / "config").mkdir(parents=True, exist_ok=True)
+    # Isolated user config storage + system/config-example dirs.
+    isolate_mcp_dirs(tmp_path, config_examples=True)
     return server, tmp_path
 
 
@@ -1522,6 +1504,27 @@ def test_coerce_args_leaves_real_types(tmp_path):
     assert coerced == {"pitch": 2.5, "starts": 4, "flag": True}
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("bed_mesh, input_shaper", ["bed_mesh", "input_shaper"]),
+        ("bed_mesh\ninput_shaper", ["bed_mesh", "input_shaper"]),
+        ("['bed_mesh', 'input_shaper']", ["bed_mesh", "input_shaper"]),
+        ('["bed_mesh","input_shaper"]', ["bed_mesh", "input_shaper"]),
+        ("  bed_mesh ,, input_shaper \n", ["bed_mesh", "input_shaper"]),
+        (["bed_mesh", " input_shaper "], ["bed_mesh", "input_shaper"]),
+        (["", "  ", "bed_mesh"], ["bed_mesh"]),
+        ((42, "bed_mesh"), ["42", "bed_mesh"]),
+        ([], []),
+    ],
+)
+def test_coerce_name_list_shapes(tmp_path, raw, expected):
+    # Parity pin for the batch name-list normaliser shared by the MCP
+    # handlers' `sections`/`files`/`filenames` args.
+    server, _ = _server(tmp_path)
+    assert server._coerce_name_list(raw) == expected
+
+
 # ── Klipper doc-source resolution (klipper_paths) ───────────────────────
 
 
@@ -1712,7 +1715,7 @@ def test_search_user_configs_descriptions_advertise_checklist_and_keywords():
     desc = native["search_user_configs"]["description"]
     assert "REFERENCES" in desc and "keywords=" in desc
     assert "keywords" in native["search_user_configs"]["inputSchema"]["properties"]
-    from api.ai_routes import _MCP_TOOL_SNIPPETS
+    from api.ai_prompts import _MCP_TOOL_SNIPPETS
     snip = _MCP_TOOL_SNIPPETS["search_user_configs"]
     assert "REFERENCES" in snip and "keywords=" in snip
 
@@ -2370,6 +2373,34 @@ def test_validate_macro_geometry_move_zone_and_probe_checks():
     assert "Move path crosses a no-go zone" in out
     assert "exceeds configured Z range" in out
     assert "Probe offset" in out
+
+
+@pytest.mark.parametrize(
+    "x,y,expected_in_bounds",
+    [
+        (100, 100, True),
+        (0, 0, True),
+        (200, 200, True),
+        (200.1, 100, False),
+        (-1, 100, False),
+        (100, -0.01, False),
+        (100, 200.01, False),
+    ],
+)
+def test_validate_macro_bed_bounds_boundary_table(x, y, expected_in_bounds):
+    # The inclusive-boundary law pinned through the live validate_macro
+    # entry (the retired macro_sim.is_point_in_move_bounds helper).
+    macro = (
+        "[gcode_macro B]\n"
+        "description: d\n"
+        "gcode:\n"
+        "    G90\n"
+        f"    G1 X{x} Y{y} F3000\n"
+    )
+    out = McpServer()._handle_validate_macro({
+        "macro_text": macro, "bed_x": 200, "bed_y": 200,
+    })
+    assert ("exceeds bed bounds" in out) is (not expected_in_bounds)
 
 
 def test_validate_macro_geometry_import_error_returns_skip_message(monkeypatch):

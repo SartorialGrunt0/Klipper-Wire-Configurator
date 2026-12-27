@@ -11,10 +11,8 @@ from backend.services.gcode_registry import (
     STATUS_UNKNOWN,
     STATUS_VALID,
     ProjectGcodeContext,
-    available_commands,
     build_project_context,
     classify_command,
-    iter_gcode_command_tokens,
     load_registry,
     normalize_name,
     scan_gcode_body,
@@ -158,55 +156,59 @@ def test_rename_existing_alias_is_valid():
     assert classify_command("PAUSE_BASE", ctx).source == "user_macro"
 
 
-def test_available_commands_gate_filtering():
+def test_project_context_gate_filtering():
     cfg = _mk_config("a.cfg", [
         ConfigSection(section_type="probe", section_name="",
                       full_header="probe"),
         _macro("MYS"),
     ])
-    names = available_commands({"a.cfg": cfg})
-    assert "MYS" in names
-    assert "PROBE" in names           # gate satisfied
-    assert "SET_LED" not in names     # led family absent
-    assert "G1" in names              # ungated
+    ctx = build_project_context({"a.cfg": cfg})
+    assert classify_command("MYS", ctx).status == STATUS_VALID
+    assert classify_command("PROBE", ctx).status == STATUS_VALID   # gate satisfied
+    assert classify_command("SET_LED", ctx).status == STATUS_CONDITIONAL_OUT  # led family absent
+    assert classify_command("G1", ctx).status == STATUS_VALID      # ungated
 
 
 # ── token scanning ──────────────────────────────────────────────────────
 
 
-def test_iter_tokens_basic():
+def test_scan_body_tokenizes_commands_and_skips_comments():
     body = """
 M104 S200
-SET_LED LED=base RED=0 GREEN=0 BLUE=0
-; comment M105
-    ; indented comment
+BOGUS_A
+; BOGUS_B
+    ; BOGUS_C
 {action_respond_info("hi")}
 """
-    toks = [t for _, t in iter_gcode_command_tokens(body)]
-    assert toks == ["M104", "SET_LED"]
+    ctx = _ctx(section_types=["extruder"])
+    found = [(line, v.name) for line, v in scan_gcode_body(body, ctx)]
+    assert found == [(3, "BOGUS_A")]
 
 
-def test_iter_tokens_jinja_control_flow_skipped():
+def test_scan_body_jinja_control_flow_skipped():
     body = """
 {% if params.T is defined %}
 M104 S{params.T}
 {% endif %}
 """
-    toks = [t for _, t in iter_gcode_command_tokens(body)]
-    assert toks == ["M104"]
+    ctx = _ctx(section_types=["extruder"])
+    assert list(scan_gcode_body(body, ctx)) == []
+    # control-flow lines are not commands either
+    body2 = "{% if params.T is defined %}\nBOGUS_CMD_X\n{% endif %}\n"
+    found2 = [(line, v.name) for line, v in scan_gcode_body(body2, ctx)]
+    assert found2 == [(2, "BOGUS_CMD_X")]
 
 
-def test_iter_tokens_jinja_inline_command_name_only():
+def test_scan_body_jinja_inline_command_name_only():
     body = "SET_LED LED={led_name} RED={r}\n"
-    toks = [t for _, t in iter_gcode_command_tokens(body)]
-    assert toks == ["SET_LED"]
+    found = [(line, v.name) for line, v in scan_gcode_body(body, _ctx())]
+    assert found == [(1, "SET_LED")]
 
 
-def test_iter_tokens_key_value_lines_skipped():
+def test_scan_body_key_value_lines_skipped():
     # scanning a whole section, not just the body
     body = "variable_foo: 1\ndescription: does things\n"
-    toks = [t for _, t in iter_gcode_command_tokens(body)]
-    assert toks == []
+    assert list(scan_gcode_body(body, _ctx())) == []
 
 
 def test_scan_body_reports_only_problems():

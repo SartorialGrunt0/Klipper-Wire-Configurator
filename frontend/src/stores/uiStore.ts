@@ -34,6 +34,8 @@ export interface UiState {
   saveDialogNonce: number;
 
   setShowChatDock: (show: boolean) => void;
+  /** Test scaffolding (DC-13): no production caller — exercised by
+   *  uiStore.test.ts only. */
   toggleChatDock: () => void;
   setDockHost: (host: HTMLElement | null) => void;
   requestComposerFocus: () => void;

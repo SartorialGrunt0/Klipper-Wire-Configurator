@@ -61,6 +61,8 @@ interface ContextPressureState {
    */
   overflowMessage: string | null;
   recordUsage: (lastPromptTokens: number | null | undefined, lastCachedTokens?: number | null) => void;
+  /** Test scaffolding (DC-13): no production caller — exercised by
+   *  contextPressureStore.test.ts only. */
   setWindow: (window: number | null) => void;
   /** Raise the overflow banner. Empty/absent message falls back to the
    *  canonical label (utils/contextOverflow) — the banner is never blank. */

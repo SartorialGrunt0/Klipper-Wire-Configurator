@@ -8,8 +8,9 @@
 import React, { useState, useEffect } from 'react';
 import { usePrinterMemoryStore, type PrinterMemory, isPrinterMemoryBlank } from '../../stores/printerMemoryStore';
 import { getSaveButtonClass } from '../../utils/saveButtonClass';
-import Modal from '../Modal';
+import Modal, { DialogHeader } from '../Modal';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
+import { errorMessage } from '../../utils/errorMessage';
 
 // ── Props ───────────────────────────────────────────────────────────
 
@@ -149,7 +150,7 @@ const PrinterMemoryDialog: React.FC<PrinterMemoryDialogProps> = ({
       await save(editValues);
       setSaveSuccess(true);
     } catch (err: unknown) {
-      setSaveError(err instanceof Error ? err.message : 'Failed to save');
+      setSaveError(errorMessage(err, 'Failed to save'));
     } finally {
       setSaving(false);
     }
@@ -182,18 +183,16 @@ const PrinterMemoryDialog: React.FC<PrinterMemoryDialogProps> = ({
       panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[520px] max-h-[80vh] overflow-hidden flex flex-col"
     >
         {/* Title bar */}
-        <div className="flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
-          <div className="flex items-center">
-            <h2 className="text-sm font-semibold">
-              {proposedMemory ? 'Review Printer Memory' : 'Printer Memory'}
-            </h2>
-          </div>
-          <button aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
+        <DialogHeader
+          leading={(
+            <div className="flex items-center">
+              <h2 className="text-sm font-semibold">
+                {proposedMemory ? 'Review Printer Memory' : 'Printer Memory'}
+              </h2>
+            </div>
+          )}
+          onClose={onClose}
+        />
 
         {/* Body */}
         <div className="p-4 overflow-y-auto flex-1 space-y-3">

@@ -77,7 +77,7 @@ def param_known(sec_type: str, param: str) -> bool:
 
     Callers pass keys already lowercased; Klipper lowercases configfile
     options (configfile.py:433-438) and the generator normalized on write.
-    Wildcard semantics match `_find_param_def` in validator.py (single '*',
+    Wildcard semantics match `_find_param_def` in param_checks.py (single '*',
     prefix-and-suffix).
     """
     entry = _load().get(sec_type)

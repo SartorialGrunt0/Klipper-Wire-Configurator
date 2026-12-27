@@ -12,29 +12,16 @@
  */
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { useAiStore, AiProvider, providerRequiresApiKey, type ChatMessage } from '../../stores/aiStore';
-import Modal from '../Modal';
-import { useChatHistoryStore } from '../../stores/chatHistoryStore';
+import Modal, { DialogCloseButton, DialogHeader } from '../Modal';
 import { useConfigStore } from '../../stores/configStore';
 import { usePendingEditStore } from '../../stores/pendingEditStore';
 import { usePrinterMemoryStore, DEFAULT_PRINTER_MEMORY, type PrinterMemory } from '../../stores/printerMemoryStore';
 import * as api from '../../services/api';
 import { extractPrinterMemoryBlock } from '../../utils/printerMemory';
-import {
-  foldApprovalCountdown,
-  type ApprovalCountdownAnchor,
-} from '../../utils/approvalDiff';
-import { buildChatRequestCredentials } from '../../utils/chatRequestBase';
+import type { ApprovalCountdownAnchor } from '../../utils/approvalDiff';
 import { formApiKey, isServerStoredKey, saveApiKey } from '../../utils/apiKeyMask';
-import { loadedSkillNames } from '../../utils/chatSkillTrace';
-import { buildWorkLedger, countUserTurns } from '../../utils/chatWorkLedger';
-import { selectUnsavedDrafts } from '../../utils/chatContext';
-import { buildReferenceContext, mentionMatches, nodeToReference, referenceLabel, type ChatReference, type MentionSource } from '../../utils/chatReferences';
 import { isNearBottom, nextStickToBottom } from '../../utils/chatScroll';
-import {
-  EMPTY_PROGRESS,
-  applyProgressSnapshot,
-  type ProgressDisplay,
-} from '../../utils/chatProgress';
+import { EMPTY_PROGRESS, type ProgressDisplay } from '../../utils/chatProgress';
 import {
   PROVIDER_OPTIONS,
   PROVIDER_DEFAULTS,
@@ -42,7 +29,6 @@ import {
   resolveProviderApiUrl,
   getProviderModel,
 } from '../../utils/chatProviders';
-import { runReplyValidationPipeline, createPrinterMemoryReplyValidator } from '../../utils/replyValidation';
 import { useAssistantDraft } from '../../hooks/useAssistantDraft';
 import { createPortal } from 'react-dom';
 import { useUiStore } from '../../stores/uiStore';
@@ -56,20 +42,15 @@ import ChatMessageList from './ChatMessageList';
 import ChatApprovalCard from './ChatApprovalCard';
 import ApprovalDiffPreview from './ApprovalDiffPreview';
 import type { ApprovalCard } from '../../services/api';
-import ChatInputBar, { type ChatReferenceChip } from './ChatInputBar';
+import ChatInputBar from './ChatInputBar';
 import ChatEditRows from './ChatEditRows';
 import ChangeSetBar from './ChangeSetBar';
 import ContextPressureBar from './ContextPressureBar';
 import ContextOverflowBar from './ContextOverflowBar';
-import { useContextPressureStore } from '../../stores/contextPressureStore';
 import { useWorkLedgerStore } from '../../stores/workLedgerStore';
 import { useChangeSetStore } from '../../stores/changeSetStore';
+import { buildDecisionContext } from '../../services/changeSetReview';
 import {
-  applyStagedEdits,
-  buildDecisionContext,
-} from '../../services/changeSetReview';
-import {
-  framesFromChangeSet,
   groupLedgerSections,
   keepAll,
   keepAllIn,
@@ -81,20 +62,13 @@ import {
 } from '../../services/reviewEngine';
 import { buildChangeSetView, rowsForRequest, type ChangeSetRow } from '../../utils/changeSet';
 import type { PendingAiChatRequest } from '../../types/ai';
-import type { AiChatRole } from '../../services/api';
-import type { SavedConversation } from '../../stores/chatHistoryStore';
 import { useDialogMotion } from '../../hooks/useDialogMotion';
+import { errorMessage } from '../../utils/errorMessage';
+import { useChatSend } from '../../hooks/useChatSend';
+import { useChatPolling } from '../../hooks/useChatPolling';
+import { useChatConversations } from '../../hooks/useChatConversations';
+import { useChatMentions } from '../../hooks/useChatMentions';
 
-/**
- * Heuristic for failures worth auto-recovering from: network drops and
- * timeouts mid-flight. Deterministic API errors (validation failures,
- * bad keys) should surface as normal error banners, not auto-resends.
- */
-function looksLikeTransientFailure(err: unknown): boolean {
-  if (err instanceof api.ChatStoppedError) return false;
-  const message = err instanceof Error ? err.message : String(err);
-  return /failed to fetch|networkerror|network error|timed out|timeout|econnreset|aborted/i.test(message);
-}
 
 // ── Props ───────────────────────────────────────────────────────────
 
@@ -481,318 +455,40 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
   // disk.
 
   // ── Submit Message ──────────────────────────────────────────────
-  const submitMessage = useCallback(
-    async (messageText: string, options?: { hiddenFromUser?: boolean; retry?: boolean; editIndex?: number }) => {
-      const trimmedMessage = messageText.trim();
-      if (!trimmedMessage || loading) return;
-
-      // Fresh stop handle for this request (covers the whole pipeline,
-      // including validation retries and auto-doc re-queries).
-      const stopController = new AbortController();
-      const stopRequestId = (typeof crypto !== 'undefined' && 'randomUUID' in crypto)
-        ? crypto.randomUUID()
-        : `chat-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      stopControllerRef.current = stopController;
-      stopRequestIdRef.current = stopRequestId;
-      setStopRequestId(stopRequestId);
-      // Generation guard (PR #36 review, B-4): if the user discards the
-      // review (Revert / New Chat / Generate / Open-from-Host) while this
-      // request is in flight, every later write of THIS run is stale.
-      runEpochRef.current = useChangeSetStore.getState().epoch;
-      // Reset the approval card state for the new request; the poll
-      // effect below picks up any card this request suspends on.
-      setApprovalCard(null);
-      approvalCardRef.current = null;
-      setApprovalInvalidation(null);
-      setApprovalBusy(false);
-      // The text view's pending-diff pane follows the same slot: a new
-      // request starts with nothing pending. The takeover too — clearPending
-      // early-returns when no CARD was pending (the live path never has one),
-      // so a folded mirror ('hidden') from the last review would otherwise
-      // suppress this review's auto-open (Sir, 2026-10-08: removals review in
-      // the mirror by default; the fold is per-review, not permanent).
-      usePendingEditStore.getState().clearPending();
-      usePendingEditStore.getState().resetTakeover();
-      // Post-hoc review: the change set is a RUNNING TOTAL — a new message
-      // does NOT clear the edits an earlier one staged. Those stay in the
-      // review summary until they are kept or undone.
-      appliedStagedRef.current = '';
-
-      // L-1 (third pass): a send means any trail in the store is now
-      // session-authored — its decisions are live, so the no-decision
-      // boundary must never be armed from it.
-      sentThisSessionRef.current = true;
-
-      const userMsg = { role: 'user' as const, content: trimmedMessage, hiddenFromUser: options?.hiddenFromUser === true };
-      const previousMessages = options?.hiddenFromUser ? [] : messages;
-      // On retry the conversation already ends with the failed user message —
-      // reuse it as-is so the request includes the failed question in context
-      // without duplicating it.
-      // On edit the message at editIndex is replaced with the new text and the
-      // conversation is truncated there, so the model regenerates from the
-      // edited question with full prior context.
-      let newMessages: ChatMessage[];
-      if (options?.editIndex !== undefined) {
-        newMessages = [...messages.slice(0, options.editIndex), userMsg];
-      } else {
-        newMessages = options?.retry ? messages : [...previousMessages, userMsg];
-      }
-      // PR #43 review F5: edit-resend TRUNCATES the trail and a hidden
-      // analyze send REPLACES it — both branch the conversation lineage.
-      // Kept/undone events recorded against the old lineage must stop
-      // overlaying rows in the new one (a stale verdict otherwise stamps
-      // a fresh re-staging of the same file+section). One epoch bump per
-      // branch is the whole mechanism; the builder does the matching.
-      if (options?.editIndex !== undefined || options?.hiddenFromUser === true) {
-        useWorkLedgerStore.getState().bumpEpoch();
-      }
-      // Take the attached context for this message and empty the slots in ONE
-      // step. Reading the store and clearing it separately is how the first
-      // live build sent an empty list — see takeAttachedReferences. Findings
-      // are resolved here because severity visibility is frontend state: a
-      // tier the user has hidden must never be sent silently.
-      const contextReferences = buildReferenceContext(
-        useChatReferenceStore.getState().takeAttachedReferences(),
-        validation,
-        visibility,
-        // The live buffer, not what the reference looked like when it was
-        // attached: a file/section/param reference carries the text it points
-        // at, and the user may have edited since.
-        (file) => useConfigStore.getState().configFiles[file]?.raw_text,
-      );
-
-      setMessages(newMessages);
-      setInput('');
-      if (inputRef.current) inputRef.current.textContent = '';
-      setLoading(true);
-      setError(null);
-      connectionLostRef.current = false;
-      setConnectionLost(false);
-
-      try {
-        // Credentials come from the COMMITTED store, read fresh at submit
-        // time — never the settings-panel mirror. The mirror only syncs in
-        // the open-effect, and the AI-Analyze flow submits in the same
-        // render pass that opens the dialog, where the sync's state updates
-        // aren't visible yet: the request went out with mount-time defaults
-        // ("AI settings not configured" on a configured provider, live
-        // report 2026-09-27). Typed-but-unsaved panel edits were never
-        // meant to drive a send anyway.
-        const chatRequestBase = {
-          ...buildChatRequestCredentials(
-            useAiStore.getState().settings,
-            stopRequestId,
-          ),
-          // Sticky skill armament (W0): once load_skill(config-editing) ran
-          // anywhere in this conversation's stored tool trace, every further
-          // request re-arms the gate — the backend starts with the skill
-          // active and re-supplies body + write tools together (atomic
-          // armament). Derived at send time, conversation-scoped, never a
-          // global setting. Both this call and the retry-pipeline calls
-          // spread this object, so one derivation covers all.
-          loadedSkills: loadedSkillNames(newMessages),
-          // Conversation work-ledger (W6): what the model staged and how
-          // each section ended (kept/undone/failed) — derived fresh from
-          // the stored tool trace + the decision store at send time,
-          // conversation-scoped. Omitted when empty; the backend renders
-          // it verbatim as the trailing ledger message and never decides
-          // anything from it (review law).
-          workLedger: (() => {
-            const ledger = useWorkLedgerStore.getState();
-            const rows = buildWorkLedger(newMessages, ledger.events, {
-              epoch: ledger.epoch,
-              trustFrom: ledger.decisionTrustFrom ?? undefined,
-            });
-            return rows.length > 0 ? rows : undefined;
-          })(),
-          // C1: absolute turn anchor for the ledger block (same count law
-          // as turnOrdinal — see buildWorkLedger). The renderer's group
-          // headers then never rewrite: byte-stable merged prefix.
-          workLedgerCurrentTurn: countUserTurns(newMessages),
-        };
-
-        // No context-file picker (2026-10-03): a request carries the editor's
-        // UNSAVED DRAFTS and nothing else. Files the user has not touched are
-        // not shipped — the backend arms the edit session from its own
-        // user-config mirror (`_mirror_user_config_files`), and the model
-        // finds what it needs with list_user_configs / read_user_config,
-        // directed by the user's message or a reference chip.
-        const contextFilesPayload: Record<string, { content: string; label: string }> = {};
-
-        // Unsaved-delta carry-over (live report 2026-09-25): files edited in
-        // the editor but not yet saved — INCLUDING files the AI created and
-        // the user approved in an EARLIER turn (approved ≠ saved) — were
-        // invisible to this request's edit session. The session then kicked
-        // back 'Include file not found' for a draft sitting right there in
-        // the editor, while the identical manual include validated clean
-        // (editor validation runs against the full store). Append every
-        // store file whose current export differs from the saved baseline
-        // (originalTexts), or that has no baseline at all (never saved).
-        // Checked files above win; validation strictness is untouched — a
-        // dangling include on a truly nonexistent file still errors.
-        // isDirty gates the export sweep: a clean project has no delta.
-        if (isDirty) {
-          const storeTexts: Record<string, string> = {};
-          for (const filename of Object.keys(configFiles)) {
-            const text = await getConfigText(filename);
-            if (text != null) storeTexts[filename] = text;
-          }
-          for (const filename of selectUnsavedDrafts(
-            configFiles, originalTexts, storeTexts, new Set(Object.keys(contextFilesPayload)),
-          )) {
-            contextFilesPayload[filename] = {
-              content: storeTexts[filename],
-              label: getConfigContextLabel(filename),
-            };
-          }
-        }
-
-        // Phase-5 gate sweep (2026-09): no frontend-injected system messages
-        // remain — the handholding injections (regex-targeted sections +
-        // file-targeting reinforcement, VITE_KWC_HANDHOLDING) were deleted;
-        // the model discovers config content and its edit target through its
-        // MCP tools plus the backend SYSTEM_PROMPT edit law.
-        const requestConversation: Array<{ role: AiChatRole; content: string }> = [
-          ...newMessages.map((m) => ({ role: m.role, content: m.content })),
-        ];
-        const validationConversation = [...newMessages];
-
-        // First request
-        const assistantAttempt = await draftRequestMessage(
-          { ...chatRequestBase, contextFiles: contextFilesPayload, context_references: contextReferences },
-          requestConversation,
-          undefined,
-          { signal: stopController.signal },
-        );
-
-        // ── Unified validation retry pipeline ───────────────────
-        // Runs the printer-memory validator over the reply. The config-draft
-        // validator retired with the Phase-4 ratchet (2026-09-22): config
-        // edits go through the write tools + approval card, so there is no
-        // prose draft to validate or retry.
-        const pipelineResult = await runReplyValidationPipeline({
-          requestFn: (conversation) => draftRequestMessage(
-            { ...chatRequestBase, contextFiles: contextFilesPayload, context_references: contextReferences },
-            conversation,
-            undefined,
-            { signal: stopController.signal },
-          ),
-          requestConversation,
-          validationConversation,
-          initialAttempt: assistantAttempt,
-          validators: [
-            createPrinterMemoryReplyValidator(),
-          ],
-        });
-
-        if (pipelineResult.warnings) setError(pipelineResult.warnings);
-        // Stamp the request id on the reply: the review rows are looked up by
-        // it, so this reply's edits stay with this reply.
-        const finalMessage: ChatMessage = {
-          ...pipelineResult.finalMessage,
-          requestId: stopRequestId,
-        };
-        // Steer bubbles appended AFTER this submit (handleSteer writes the
-        // store directly) are not in the closure's `newMessages`; merge them
-        // back in so a message the user actually sent cannot vanish from
-        // the transcript when the reply lands (PR #36 review, L1).
-        const latest = useAiStore.getState().messages;
-        const steersAfterSubmit = latest.slice(newMessages.length).filter((m) => m.steer);
-        setMessages([...newMessages, ...steersAfterSubmit, finalMessage]);
-        // Approved tool edits (Phase 2 gate): the resuming loop's final
-        // reply carries the staged writes — put them into the editor draft
-        // (dirty, save-gated). Declines/timeouts arrive with no staged
-        // edits, so plain Q&A and declined flows are untouched.
-        const stagedEdits = finalMessage.pendingEdits;
-        // Stale-run guard on the FINAL apply too (round-2 N5): a review the
-        // user discarded mid-flight must not have the reply's edits land in
-        // the reset buffer when the reply completes.
-        const runStale = useChangeSetStore.getState().epoch !== runEpochRef.current;
-        if (!runStale && stagedEdits && stagedEdits.length > 0) {
-          const failed = await applyStagedEdits(stagedEdits);
-          if (failed.length > 0) {
-            setError(`The AI's change to ${failed.join(', ')} could not be applied to the editor — check the file before saving.`);
-          }
-        }
-        // The reply's change set is authoritative — it is what the ledger's
-        // frames seed from — so it replaces whatever the poll last showed (a
-        // final edit may have landed after the last poll tick). It joins the
-        // running total rather than replacing it, and its FRAMES seed the
-        // review (a review already in progress keeps its frames).
-        if (useChangeSetStore.getState().epoch === runEpochRef.current) {
-          useChangeSetStore.getState().setFromStream(
-            stopRequestId,
-            finalMessage.changeSet ?? null,
-          );
-          useChangeSetStore.getState().seedFrames(
-            framesFromChangeSet(finalMessage.changeSet ?? null),
-          );
-        }
-        // Background completion signal: if the dialog is closed when the reply
-        // lands, flag the toolbar button so the user knows it's ready.
-        if (!openRef.current) {
-          useAiStore.getState().setChatStatus('success');
-        }
-      } catch (err: unknown) {
-        const stopped = stopController.signal.aborted || err instanceof api.ChatStoppedError;
-        if (stopped) {
-          // User pressed Stop — keep the user message in history, no error banner.
-        } else if (err instanceof api.AiContextOverflowError) {
-          // W8: the conversation is over the model's window (pre-flight
-          // refusal or mapped provider error). The overflow bar carries the
-          // actionable label — the generic red error would restate it less
-          // usefully — and the bar persists until a new/loaded chat resets
-          // the store. Unrecoverable for the toolbar dot; the user message
-          // stays in history so trimming references and resending works.
-          useContextPressureStore.getState().recordOverflow(err.message);
-          if (!openRef.current) {
-            useAiStore.getState().setChatStatus('error');
-          }
-        } else {
-          const message = err instanceof Error ? err.message : 'Failed to get response.';
-          setError(message);
-          // Keep the user message in history (no rollback) so a follow-up or
-          // retry sends the full conversation — including the failed question —
-          // back to the model. Previously the message was rolled back, so the
-          // model never saw what the user had asked.
-          if (looksLikeTransientFailure(err)) {
-            connectionLostRef.current = true;
-            setConnectionLost(true);
-          } else {
-            // Unrecoverable failure (validation retry limit, API error): signal
-            // the toolbar button red if the dialog is closed.
-            if (!openRef.current) {
-              useAiStore.getState().setChatStatus('error');
-            }
-          }
-        }
-      } finally {
-        stopControllerRef.current = null;
-        stopRequestIdRef.current = null;
-        setLoading(false);
-        // The request is over: nothing left to decide. If the flow ended
-        // without overwriting the signal (Stop, transient connection loss),
-        // a lingering green 'awaiting' would be a lie — drop it to grey.
-        // 'success'/'error' set above are untouched.
-        if (useAiStore.getState().chatStatus === 'awaiting') {
-          useAiStore.getState().setChatStatus('idle');
-        }
-      }
-    },
-    [
-      activeFile,
-      configFiles,
-      draftRequestMessage,
-      getConfigContextLabel,
-      getConfigText,
-      isDirty,
-      loadedConfigFilenames,
-      loading,
-      messages,
-      originalTexts,
-      setMessages,
-    ],
-  );
+  // Moved to hooks/useChatSend (LF-F7, move-only): the callback body and its
+  // dep array live there verbatim; all state/refs above stay here.
+  const submitMessage = useChatSend({
+    activeFile,
+    approvalCardRef,
+    appliedStagedRef,
+    configFiles,
+    connectionLostRef,
+    draftRequestMessage,
+    getConfigContextLabel,
+    getConfigText,
+    inputRef,
+    isDirty,
+    loadedConfigFilenames,
+    loading,
+    messages,
+    openRef,
+    originalTexts,
+    runEpochRef,
+    sentThisSessionRef,
+    setApprovalBusy,
+    setApprovalCard,
+    setApprovalInvalidation,
+    setConnectionLost,
+    setError,
+    setInput,
+    setLoading,
+    setMessages,
+    setStopRequestId,
+    stopControllerRef,
+    stopRequestIdRef,
+    validation,
+    visibility,
+  });
 
   // ── Handle Send ─────────────────────────────────────────────────
   const handleSend = useCallback(() => {
@@ -810,148 +506,25 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
     }
   }, []);
 
-  // ── Approval card polling (Phase 2) ────────────────────────────
-  // While a chat request is loading AND no decision is in flight, poll
-  // for a suspended approval. Appears when the backend loop suspends on
-  // a validated write; disappears once resolved (approved/declined/
-  // timeout/stop — the next poll returns pending:false).
-  useEffect(() => {
-    if (!loading || !stopRequestId) return undefined;
-    let cancelled = false;
-    const tick = async () => {
-      const poll = await api.pollChatApproval(stopRequestId);
-      if (cancelled) return;
-      if (poll.pending) {
-        const existing = approvalCardRef.current;
-        if (!existing || existing.approvalId !== poll.approvalId) {
-          approvalCardRef.current = poll;
-          setApprovalCard(poll);
-          setApprovalNow(Date.now());
-          setApprovalInvalidation(null);
-          // Mirror the card into the text view's pending-diff pane. Keyed on
-          // this same "new approvalId" moment so the pane and the card can
-          // never disagree about which change is waiting. Stale-run guard
-          // (round-2 N5): a discarded run cannot re-install its card.
-          if (useChangeSetStore.getState().epoch === runEpochRef.current) {
-            usePendingEditStore.getState().setPending(poll);
-          }
-          // A NEW card is a fresh decision: busy is per-card, never
-          // inherited. Without this, approving op 1 strands approvalBusy
-          // (the ok path clears the card, not the flag) and op 2's card
-          // renders with disabled buttons until timeout.
-          setApprovalBusy(false);
-          // Background signal: an edit decision is waiting. Same green
-          // as a finished reply — the point is pulling the user back to
-          // the dialog. 'awaiting' (not 'success') keeps the distinct
-          // tooltip; the request's own completion/error later overwrites
-          // it through the normal submitMessage path.
-          if (!openRef.current) {
-            useAiStore.getState().setChatStatus('awaiting');
-          }
-        } else {
-          // Same card: refresh remaining-time + advisories only when
-          // unchanged fields don't matter; keep decision-in-flight view.
-          setApprovalCard((prev) => (prev && prev.approvalId === poll.approvalId && !approvalBusy
-            ? { ...poll }
-            : prev));
-        }
-        // Every accepted payload carries the backend's CURRENT remainder, so
-        // it re-anchors the countdown at its own arrival time (a stale anchor
-        // ticks the window down twice as fast — foldApprovalCountdown).
-        setApprovalAnchor((prev) => foldApprovalCountdown(
-          prev,
-          { approvalId: poll.approvalId, timeoutSeconds: poll.timeoutSeconds },
-          Date.now(),
-          approvalBusy,
-        ));
-      } else if (approvalCardRef.current && !approvalBusy) {
-        // Card resolved/closed server-side (e.g. timeout auto-decline):
-        // drop it. A decision POST in flight keeps it visible until the
-        // main request completes and loading clears.
-        const resolvedId = approvalCardRef.current.approvalId;
-        approvalCardRef.current = null;
-        setApprovalCard(null);
-        setApprovalAnchor(null);
-        // The pane mirrors the card slot, so it drops with it — keyed on the
-        // card we are dropping so a late poll cannot clear a NEWER one.
-        usePendingEditStore.getState().clearPending(resolvedId);
-        // The decision is no longer actionable — a lingering green
-        // 'awaiting' would keep hailing the user for nothing. Return to
-        // grey (only if WE raised the flag; never clobber an 'error').
-        // If the resumed request later completes with a final reply, the
-        // normal success path re-flags green.
-        if (!openRef.current && useAiStore.getState().chatStatus === 'awaiting') {
-          useAiStore.getState().setChatStatus('idle');
-        }
-      }
-    };
-    void tick();
-    const interval = window.setInterval(() => { void tick(); }, 1000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [loading, stopRequestId, approvalBusy]);
-
-  // ── Mid-loop progress polling (Phase 6.5.4) ──────────────────────
-  // Same rail pattern as the approval poll, ~1.5s cadence (progress is
-  // less time-critical than a decision countdown). Accumulates deduped
-  // across polls; cleared when no request is in flight so a new send
-  // never inherits the previous run's steps.
-  useEffect(() => {
-    if (!loading || !stopRequestId) {
-      setProgress(EMPTY_PROGRESS);
-      return undefined;
-    }
-    let cancelled = false;
-    const tick = async () => {
-      const poll = await api.pollChatProgress(stopRequestId);
-      if (cancelled || !poll.pending) return;
-      setProgress((prev) => applyProgressSnapshot(prev, {
-        turn: poll.turn ?? 0,
-        narration: poll.narration ?? '',
-        toolNames: poll.toolNames ?? [],
-        elapsedMs: poll.elapsedMs ?? 0,
-      }));
-      // ── Live staging (post-hoc review) ──
-      // The edit lands in the editor as the model makes it, and the rows in
-      // the transcript are the live view of the same accumulating set. The
-      // payload is per-file NET text, so applying it repeatedly is a no-op;
-      // the signature check keeps the ~1.5s poll from re-parsing every tick.
-      if (poll.stagedEdits && poll.stagedEdits.length > 0) {
-        const signature = JSON.stringify(poll.stagedEdits);
-        // Same stale-run guard as the change-set writes below (B-4): after
-        // an explicit discard the buffer was reset — do not restage into it.
-        if (signature !== appliedStagedRef.current
-            && useChangeSetStore.getState().epoch === runEpochRef.current) {
-          appliedStagedRef.current = signature;
-          void applyStagedEdits(poll.stagedEdits);
-        }
-      }
-      if (poll.changeSet) {
-        // Stale-run guard (B-4): an explicit discardReview() bumped the
-        // epoch after this run started — the review was thrown away on
-        // purpose, so this tick's write must not resurrect it.
-        if (useChangeSetStore.getState().epoch !== runEpochRef.current) return;
-        useChangeSetStore.getState().setFromStream(stopRequestId, poll.changeSet);
-        useChangeSetStore.getState().seedFrames(framesFromChangeSet(poll.changeSet));
-      }
-    };
-    void tick();
-    const interval = window.setInterval(() => { void tick(); }, 1500);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
-  }, [loading, stopRequestId]);
-
-  // Countdown tick while a card is visible (display only; the backend
-  // timer auto-declines authoritatively).
-  useEffect(() => {
-    if (!approvalCard) return undefined;
-    const interval = window.setInterval(() => setApprovalNow(Date.now()), 1000);
-    return () => window.clearInterval(interval);
-  }, [approvalCard]);
+  // ── Approval + progress polling (Phase 2 / 6.5.4) ───────────────
+  // Moved to hooks/useChatPolling (LF-F7, move-only): the three poll/tick
+  // effects run in their original order with their original dep arrays.
+  useChatPolling({
+    approvalBusy,
+    approvalCard,
+    approvalCardRef,
+    appliedStagedRef,
+    loading,
+    openRef,
+    runEpochRef,
+    setApprovalAnchor,
+    setApprovalBusy,
+    setApprovalCard,
+    setApprovalInvalidation,
+    setApprovalNow,
+    setProgress,
+    stopRequestId,
+  });
 
   // ── Keep/undo a change set (post-hoc review) ────────────────────
   // The engine is `services/changeSetReview`: the text view's pane makes the
@@ -1136,91 +709,20 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
   }, [loading, submitMessage]);
 
   // ── Chat History ────────────────────────────────────────────────
-  const saveCurrentConversation = useCallback(() => {
-    const { settings, messages } = useAiStore.getState();
-    if (messages.length > 0) {
-      // W6: the kept/undone events are the only record that cannot be
-      // re-derived from the message trail — they travel with the save.
-      useChatHistoryStore.getState().saveConversation(
-        messages,
-        settings,
-        useWorkLedgerStore.getState().events,
-      );
-    }
-  }, []);
-
-  // Start a fresh conversation. (The old draft-preview reset retired with
-  // the Phase-4 ratchet — there is no prose draft to drop.)
-  const handleStartNewChat = useCallback(() => {
-    clearMessages();
-    useChatReferenceStore.getState().clear();
-    // W7: a new conversation starts a fresh pressure measurement — a label
-    // from the old thread must not follow the user into an empty chat.
-    useContextPressureStore.getState().reset();
-    // A new conversation inherits no running change set — the store's own
-    // contract (PR #36 review, claim 3). This also bumps the epoch, so an
-    // in-flight reply cannot re-seed the previous conversation's review.
-    useChangeSetStore.getState().clear();
-    // W6: verdicts are conversation-scoped — a new chat starts with no
-    // action record (no trace, no decisions).
-    useWorkLedgerStore.getState().clear();
-  }, [clearMessages]);
-
-  const handleNewChatWithSave = useCallback(() => {
-    const { messages: currentMessages } = useAiStore.getState();
-    const last = currentMessages[currentMessages.length - 1];
-    // If the conversation ends with an unanswered user message (timeout,
-    // unloaded model, stop, or validation failure), offer to carry the
-    // context into the new chat instead of silently dropping it.
-    if (currentMessages.length > 0 && last?.role === 'user') {
-      setShowCarryOverPrompt(true);
-      return;
-    }
-    saveCurrentConversation();
-    handleStartNewChat();
-  }, [saveCurrentConversation, handleStartNewChat]);
-
-  // Carry the existing conversation into the "new" chat so the next prompt
-  // appends to it — the model keeps all prior context.
-  const handleCarryOverContext = useCallback(() => {
-    saveCurrentConversation();
-    setError(null);
-    setShowCarryOverPrompt(false);
-  }, [saveCurrentConversation]);
-
-  const handleStartFreshChat = useCallback(() => {
-    saveCurrentConversation();
-    handleStartNewChat();
-    setError(null);
-    setShowCarryOverPrompt(false);
-  }, [saveCurrentConversation, handleStartNewChat]);
-
-  const handleLoadConversation = useCallback(
-    (conversation: SavedConversation) => {
-      // Save current conversation before loading a different one
-      saveCurrentConversation();
-      setMessages(conversation.messages);
-      setSettings(conversation.settings);
-      // W7: the loaded thread has not been sent, so any pressure telemetry
-      // from the replaced conversation is stale — silent until the next reply.
-      useContextPressureStore.getState().reset();
-      // W6: restore the thread's kept/undone record alongside its
-      // messages (legacy saves hydrate to empty — trace rows still work).
-      // F5: bump BEFORE hydrate — the replaced thread's events must not
-      // overlay the loaded one, and the restored events are stamped with
-      // the fresh epoch (they arrive with their conversation, trustworthy
-      // as a set). F6: the save carries its decision record whole, so
-      // nothing in the loaded thread is untrusted.
-      // L-1 (third pass): mark the boundary armed too — an explicit
-      // load must not be re-armed by the trail watcher later (the trail
-      // it brings is trustworthy, decisions included).
-      useWorkLedgerStore.getState().bumpEpoch();
-      useWorkLedgerStore.getState().setDecisionTrustFrom(null);
-      decisionBoundaryArmedRef.current = true;
-      useWorkLedgerStore.getState().hydrate(conversation.workLedger ?? []);
-    },
-    [saveCurrentConversation, setMessages, setSettings],
-  );
+  // Moved to hooks/useChatConversations (LF-F7, move-only).
+  const {
+    handleCarryOverContext,
+    handleLoadConversation,
+    handleNewChatWithSave,
+    handleStartFreshChat,
+  } = useChatConversations({
+    clearMessages,
+    decisionBoundaryArmedRef,
+    setError,
+    setMessages,
+    setSettings,
+    setShowCarryOverPrompt,
+  });
 
   // ── Printer Memory ──────────────────────────────────────────────
 
@@ -1243,7 +745,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
         setProposedMemory(null);
         setShowPrinterMemory(false);
       } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Failed to save printer memory');
+        setError(errorMessage(err, 'Failed to save printer memory'));
       }
     },
     [],
@@ -1302,77 +804,16 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
     onSaveSettings: handleSaveSettings,
   };
 
-  // ── Composer reference chips ────────────────────────────────────
-  // Three sources, in a fixed order: pinned (sent), the single transient
-  // preview (NOT sent until `+` promotes it), and the live editor selection
-  // (sent). The chip carries the reference and nothing else — the severity
-  // badge that used to ride along was noise on a pill whose whole job is
-  // "this is what I am pointing at" (Cliff, 2026-10-04).
-  const chipFor = useCallback(
-    (reference: ChatReference, role: ChatReferenceChip['role']): ChatReferenceChip => ({
-      id: reference.id,
-      label: referenceLabel(reference),
-      kind: reference.kind,
-      role,
-    }),
-    [],
-  );
-
-  const attachedReferenceChips = useMemo<ChatReferenceChip[]>(() => {
-    const chips = pinnedReferences.map((reference) => chipFor(reference, 'pinned'));
-    if (previewReference) chips.push(chipFor(previewReference, 'preview'));
-    if (selectionReference) chips.push(chipFor(selectionReference, 'selection'));
-    return chips;
-  }, [pinnedReferences, previewReference, selectionReference, chipFor]);
-
-  // ── @-mention sources ───────────────────────────────────────────
-  // Project files first, then the active file's sections and their params —
-  // the three things a Klipper question is ever about.
-  const mentionSources = useMemo<MentionSource[]>(() => {
-    const sources: MentionSource[] = loadedConfigFilenames.map((file) => ({
-      kind: 'file' as const,
-      file,
-      label: file,
-    }));
-    const active = activeFile ? configFiles[activeFile] : undefined;
-    if (activeFile && active) {
-      for (const section of active.sections) {
-        sources.push({
-          kind: 'section',
-          file: activeFile,
-          label: section.full_header,
-          section: section.full_header,
-          line: section.line_number,
-        });
-        for (const param of section.params) {
-          sources.push({
-            kind: 'param',
-            file: activeFile,
-            label: param.key,
-            section: section.full_header,
-          });
-        }
-      }
-    }
-    return sources;
-  }, [loadedConfigFilenames, configFiles, activeFile]);
-
-  const mentionSourceMatches = useCallback(
-    (query: string) => mentionMatches(query, mentionSources),
-    [mentionSources],
-  );
-
-  const acceptMention = useCallback((source: MentionSource) => {
-    const reference = nodeToReference({
-      kind: source.kind,
-      id: `${source.kind}:${source.file}:${source.label}`,
-      label: source.label,
-      file: source.file,
-      section: source.section,
-      line: source.line,
-    });
-    if (reference) useChatReferenceStore.getState().addPinned(reference);
-  }, []);
+  // ── Composer reference chips + @-mention sources ─────────────────
+  // Moved to hooks/useChatMentions (LF-F7, move-only).
+  const { acceptMention, attachedReferenceChips, mentionSourceMatches } = useChatMentions({
+    activeFile,
+    configFiles,
+    loadedConfigFilenames,
+    pinnedReferences,
+    previewReference,
+    selectionReference,
+  });
   // ═════════════════════════════════════════════════════════════════
   // RENDER
   // ═════════════════════════════════════════════════════════════════
@@ -1399,14 +840,11 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
         label="AI Chat"
         panelClassName="bg-[var(--color-bg-secondary)] rounded-xl border border-[var(--color-bg-tertiary)] shadow-2xl w-[600px] overflow-hidden flex flex-col max-h-[85vh]"
       >
-          <div className="shrink-0 flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]">
-            <h2 className="text-sm font-semibold">AI Chat</h2>
-            <button aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-            </button>
-          </div>
+          <DialogHeader
+            title="AI Chat"
+            onClose={onClose}
+            className="shrink-0 flex items-center justify-between p-4 border-b border-[var(--color-bg-tertiary)]"
+          />
           <div className="p-6 min-h-0 overflow-y-auto">
             <ChatSettingsPanel
               standalone
@@ -1536,11 +974,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
           </svg>
         </button>
-        <button aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)]">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-            <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          </svg>
-        </button>
+        <DialogCloseButton onClick={onClose} />
       </div>
     </div>
   );

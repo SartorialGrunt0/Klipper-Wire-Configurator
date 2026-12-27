@@ -311,17 +311,17 @@ def test_smart_export_preserves_save_config_tail():
     assert '#*# [bed_mesh default]' in out
 
 
-# ── sections_to_config ───────────────────────────────────────────────
+# ── ConfigFile construction defaults ────────────────────────────────
 
-def test_sections_to_config_defaults_and_overrides():
+def test_configfile_defaults_and_overrides():
     secs = [section('main', params=[param('x', '1')])]
-    cfg = cw.sections_to_config('out.cfg', secs)
+    cfg = ConfigFile(filename='out.cfg', sections=secs)
     assert cfg.filename == 'out.cfg'
     assert cfg.sections == secs
     assert cfg.includes == []
     assert cfg.header_comments == []
 
-    cfg2 = cw.sections_to_config('o.cfg', secs, includes=['a.cfg'], header_comments=['# h'])
+    cfg2 = ConfigFile(filename='o.cfg', sections=secs, includes=['a.cfg'], header_comments=['# h'])
     assert cfg2.includes == ['a.cfg']
     assert cfg2.header_comments == ['# h']
 

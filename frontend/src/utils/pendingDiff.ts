@@ -77,7 +77,7 @@ export const PANE_DIFF_CONTEXT = 1_000_000;
  * collapsed count. The consequence is confined to this guard (which decides
  * chip-vs-takeover), never to the rendered rows, which are unaffected.
  */
-export function changedBeforeLines(rows: DiffLine[]): number[] {
+function changedBeforeLines(rows: DiffLine[]): number[] {
   const changed = new Set<number>();
   let before = 1;
   /** First before-line of the change run we are inside, if any. */

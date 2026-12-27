@@ -26,17 +26,17 @@ def _make_cfg_dir(tmp_path: Path) -> Path:
 
 def test_warm_populates_the_macro_compile_cache(tmp_path, monkeypatch):
     from api import native_routes
-    from parser import validator
+    from parser import gcode_scan
     import main
 
     monkeypatch.setattr(
         native_routes, "_stored_config_root", lambda: str(_make_cfg_dir(tmp_path))
     )
-    validator._compile_macro_template.cache_clear()
+    gcode_scan._compile_macro_template.cache_clear()
 
     main._warm_native_read_caches()
 
-    assert validator._compile_macro_template.cache_info().currsize > 0, (
+    assert gcode_scan._compile_macro_template.cache_info().currsize > 0, (
         "warm-up ran but no macro template was compiled — the thread would "
         "buy nothing and the first read stays cold"
     )
