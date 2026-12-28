@@ -319,3 +319,142 @@ describe('rebuildProjectGraph', () => {
     expect(nodes.length).toBeGreaterThan(0);
   });
 });
+
+/**
+ * #78 — configuration reachability is TRANSITIVE across include chains.
+ * Boot mirror (builder), text-sync recompute (step 4/5) and direction law
+ * (`included -> holder`, primary-ness only picks WHICH node) pinned together.
+ */
+describe('transitive include reachability (#78)', () => {
+  const includeSection = (name: string, commented = false) => ({
+    section_type: 'include', section_name: name, full_header: `include ${name}`,
+    line_number: 2, params: [], header_comments: [], trailing_comments: [],
+    is_commented_out: commented,
+  });
+  const mcuSection = (name: string, line = 1) => ({
+    section_type: 'mcu', section_name: name, full_header: name ? `mcu ${name}` : 'mcu',
+    line_number: line, params: [], header_comments: [], trailing_comments: [], is_commented_out: false,
+  });
+  const cfg = (filename: string, sections: ConfigFile['sections'], includes: string[]): ConfigFile => ({
+    filename, sections, includes, header_comments: [], raw_text: '',
+  });
+
+  const hwNodes = () => useGraphStore.getState().nodes.filter((n) => n.type === 'hardware');
+  const nodeByLabel = (label: string) =>
+    hwNodes().find((n) => (n.data as Record<string, unknown>).label === label);
+  const configEdges = () =>
+    useGraphStore.getState().edges.filter((e) => (e.data as Record<string, unknown>)?.edgeType === 'configuration');
+  const commFlag = (nodeId: string) => {
+    const e = useGraphStore.getState().edges.find(
+      (x) => (x.data as Record<string, unknown>)?.edgeType === 'communication'
+        && (x.source === nodeId || x.target === nodeId),
+    );
+    return (e!.data as Record<string, unknown>).isNotIncluded;
+  };
+
+  it('nested chain: B rides A at BOOT and survives a text sync without the flag flipping', async () => {
+    const printer = cfgFromFile('printer.cfg', L('[mcu]', 'serial: /dev/ttyUSB0', '', '[include A.cfg]'));
+    const aCfg = cfgFromFile('A.cfg', L('[mcu A_board]', 'serial: /dev/ttyACM0', '', '[include B.cfg]'));
+    const bCfg = cfgFromFile('B.cfg', L('[mcu B_board]', 'canbus_uuid: abcdef0123'));
+    useConfigStore.setState({
+      configFiles: { 'printer.cfg': printer, 'A.cfg': aCfg, 'B.cfg': bCfg },
+      liveTexts: {}, originalTexts: {}, activeFile: 'printer.cfg',
+    });
+    await rebuildProjectGraph();
+
+    const board = nodeByLabel('B_board');
+    expect(board).toBeDefined();
+    // Boot mirror (rev-2 F01): B.cfg's edge exists although B is included BY A.
+    const aNode = nodeByLabel('A_board');
+    expect(configEdges().some((e) =>
+      ((e.source === board!.id && e.target === aNode!.id) || (e.source === aNode!.id && e.target === board!.id)))).toBe(true);
+    expect(commFlag(board!.id)).toBe(false);
+
+    // The first text edit must not flip the flag (step 5 walks the chain).
+    await syncGraphForFile('A.cfg');
+    expect(commFlag(board!.id)).toBe(false);
+    expect(configEdges().some((e) =>
+      ((e.source === board!.id && e.target === aNode!.id) || (e.source === aNode!.id && e.target === board!.id)))).toBe(true);
+    // Exactly one configuration edge per pair — the sync never duplicates the mirror.
+    const pairEdges = configEdges().filter((e) =>
+      ((e.source === board!.id && e.target === aNode!.id) || (e.source === aNode!.id && e.target === board!.id)));
+    expect(pairEdges).toHaveLength(1);
+  });
+
+  it('sync ADDs the edge included->holder when a NON-primary holder declares the include (direction law)', () => {
+    useConfigStore.getState().setConfigFile('hub.cfg', cfg('hub.cfg',
+      [mcuSection('HUB'), includeSection('sub.cfg')], ['sub.cfg']));
+    useConfigStore.getState().setConfigFile('sub.cfg', cfg('sub.cfg', [mcuSection('SUB')], []));
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('sbc', { hardwareType: 'sbc', configFile: 'printer.cfg', mcuName: 'host_mcu', isPrimary: false }),
+        makeHwNode('mainboard', { configFile: 'printer.cfg', mcuName: '', isPrimary: true }),
+        makeHwNode('hub', { hardwareType: 'expander', configFile: 'hub.cfg', mcuName: 'HUB', label: 'HUB', isPrimary: false }),
+        makeHwNode('sub', { hardwareType: 'expander', configFile: 'sub.cfg', mcuName: 'SUB', label: 'SUB', isPrimary: false }),
+      ],
+      edges: [],
+      selectedNodeId: null,
+    });
+
+    useGraphStore.getState().syncGraphWithConfig('hub.cfg');
+
+    // Primary-ness picks WHICH node, NEVER the arrow: even though hub is not
+    // primary, the edge is sub -> hub (builder/onConnect law), not hub -> sub.
+    const created = configEdges().filter((e) => e.source === 'sub' || e.target === 'sub' || e.source === 'hub' || e.target === 'hub');
+    expect(created).toHaveLength(1);
+    expect(created[0].source).toBe('sub');
+    expect(created[0].target).toBe('hub');
+  });
+
+  it('commenting [include sub.cfg] in a NON-primary holder removes the edge; re-adding restores it', () => {
+    const hubCfg = (commented: boolean) => cfg('hub.cfg',
+      [mcuSection('HUB'), includeSection('sub.cfg', commented)], commented ? [] : ['sub.cfg']);
+    useConfigStore.getState().setConfigFile('hub.cfg', hubCfg(false));
+    useConfigStore.getState().setConfigFile('sub.cfg', cfg('sub.cfg', [mcuSection('SUB')], []));
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('sbc', { hardwareType: 'sbc', configFile: 'printer.cfg', mcuName: 'host_mcu', isPrimary: false }),
+        makeHwNode('mainboard', { configFile: 'printer.cfg', mcuName: '', isPrimary: true }),
+        makeHwNode('hub', { hardwareType: 'expander', configFile: 'hub.cfg', mcuName: 'HUB', label: 'HUB', isPrimary: false }),
+        makeHwNode('sub', { hardwareType: 'expander', configFile: 'sub.cfg', mcuName: 'SUB', label: 'SUB', isPrimary: false }),
+      ],
+      edges: [],
+      selectedNodeId: null,
+    });
+
+    useGraphStore.getState().syncGraphWithConfig('hub.cfg');
+    expect(configEdges().filter((e) => (e.source === 'sub' && e.target === 'hub') || (e.source === 'hub' && e.target === 'sub'))).toHaveLength(1);
+
+    // The mirror law: commented include text = dead edge, in EITHER stored direction.
+    useConfigStore.getState().setConfigFile('hub.cfg', hubCfg(true));
+    useGraphStore.getState().syncGraphWithConfig('hub.cfg');
+    expect(configEdges().filter((e) => (e.source === 'sub' && e.target === 'hub') || (e.source === 'hub' && e.target === 'sub'))).toHaveLength(0);
+
+    useConfigStore.getState().setConfigFile('hub.cfg', hubCfg(false));
+    useGraphStore.getState().syncGraphWithConfig('hub.cfg');
+    expect(configEdges().filter((e) => (e.source === 'sub' && e.target === 'hub') || (e.source === 'hub' && e.target === 'sub'))).toHaveLength(1);
+  });
+
+  it('step 5 recomputes isNotIncluded via ANY config-edge chain (direction-agnostic)', () => {
+    useConfigStore.getState().setConfigFile('printer.cfg', cfg('printer.cfg',
+      [mcuSection(''), includeSection('a.cfg')], ['a.cfg']));
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('sbc', { hardwareType: 'sbc', configFile: 'printer.cfg', mcuName: 'host_mcu', isPrimary: false }),
+        makeHwNode('mainboard', { configFile: 'printer.cfg', mcuName: '', isPrimary: true }),
+        makeHwNode('a', { hardwareType: 'expander', configFile: 'a.cfg', mcuName: 'A', label: 'A', isPrimary: false }),
+        makeHwNode('b', { hardwareType: 'toolhead', configFile: 'b.cfg', mcuName: 'B', label: 'B', isPrimary: false }),
+      ],
+      edges: [
+        { id: 'ca', source: 'a', target: 'mainboard', data: { edgeType: 'configuration' }, type: 'configuration' } as unknown as import('@/types/graph').AppEdge,
+        { id: 'cb', source: 'b', target: 'a', data: { edgeType: 'configuration' }, type: 'configuration' } as unknown as import('@/types/graph').AppEdge,
+        { id: 'commB', source: 'sbc', target: 'b', data: { edgeType: 'communication', commType: 'usb', isNotIncluded: true }, type: 'communication' } as unknown as import('@/types/graph').AppEdge,
+      ],
+      selectedNodeId: null,
+    });
+
+    useGraphStore.getState().syncGraphWithConfig('printer.cfg');
+    // B rides A's edge — the retired check demanded a direct b->printer pair.
+    expect((useGraphStore.getState().edges.find((e) => e.id === 'commB')!.data as Record<string, unknown>).isNotIncluded).toBe(false);
+  });
+});

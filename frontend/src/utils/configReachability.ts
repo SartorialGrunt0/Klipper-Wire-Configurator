@@ -1,0 +1,108 @@
+/**
+ * Transitive include reachability for a Klipper project (#78).
+ *
+ * Klipper resolves [include] recursively (klippy configfile.py
+ * _resolve_include), so "is this board/config included?" is always a graph
+ * walk — never a direct pair check. Three consumers share these walks so the
+ * builder, the text-sync recompute and the comm-edge memo cannot drift apart
+ * (plan law 4: configuration edges mirror include text; reachability is
+ * transitive).
+ *
+ * Known limitation, deliberate (rev-2 F14): glob patterns
+ * (`[include boards/*.cfg]`) match LITERALLY — a board reachable only through
+ * a glob include stays flagged, exactly as every other include consumer does
+ * today. Widening it here would desync the mirror; fix it everywhere or
+ * nowhere.
+ */
+
+import type { AppEdge, AppNode } from '../types/graph';
+
+const basenameOf = (filename: string): string => filename.replace(/^.*[\\/]/, '');
+
+/**
+ * File-level: basenames reachable from the main file via ACTIVE includes,
+ * transitively (Klipper resolves [include] recursively). Cycle-safe; keys
+ * may carry path prefixes (webkitdirectory imports), patterns match on exact
+ * string or basename. Returns BASENAMES so callers compare without path noise.
+ */
+export function buildReachableIncludes(
+  configFiles: Record<string, { includes: string[] }>,
+  mainFile: string,
+): Set<string> {
+  const keys = Object.keys(configFiles);
+  const resolve = (pattern: string): string | undefined => {
+    const base = basenameOf(pattern);
+    return keys.find((k) => k === pattern || basenameOf(k) === base);
+  };
+  const reachable = new Set<string>([basenameOf(mainFile)]);
+  const start = resolve(mainFile);
+  const visited = new Set<string>(start === undefined ? [] : [start]);
+  const queue: string[] = start === undefined ? [] : [start];
+  while (queue.length > 0) {
+    const key = queue.shift() as string;
+    for (const inc of configFiles[key]?.includes ?? []) {
+      reachable.add(basenameOf(inc));
+      const next = resolve(inc);
+      if (next !== undefined && !visited.has(next)) {
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return reachable;
+}
+
+/**
+ * The primary hardware node by the PR #65 read-site order: isPrimary flag →
+ * first non-SBC → position. Flag-INDEPENDENT by design (D2): a named-mainboard
+ * project carries NO flag (#66) and must still resolve a root — never fall
+ * through to position 0 while an SBC sits first (SBC-never-wins law).
+ */
+export function resolvePrimaryHardwareNode(nodes: AppNode[]): AppNode | undefined {
+  const hardware = nodes.filter((n) => n.type === 'hardware');
+  const dataOf = (n: AppNode) => n.data as Record<string, unknown>;
+  return (
+    hardware.find((n) => dataOf(n).isPrimary === true)
+    ?? hardware.find((n) => dataOf(n).hardwareType !== 'sbc')
+    ?? hardware[0]
+  );
+}
+
+/**
+ * Node-level: is `nodeId` connected to the primary hardware node via ANY chain
+ * of configuration edges (undirected BFS — a mirror chain counts whichever
+ * direction each link was stored in)? Fail-OPEN: with no hardware node to root
+ * a walk at all, nothing gets disabled (the memo's pre-#78 behavior).
+ */
+export function reachableViaConfigEdges(
+  nodeId: string,
+  nodes: AppNode[],
+  edges: AppEdge[],
+): boolean {
+  const root = resolvePrimaryHardwareNode(nodes);
+  if (!root) return true;
+  if (root.id === nodeId) return true;
+  const adjacency = new Map<string, string[]>();
+  const link = (a: string, b: string) => {
+    const list = adjacency.get(a);
+    if (list) list.push(b);
+    else adjacency.set(a, [b]);
+  };
+  for (const edge of edges) {
+    if ((edge.data as Record<string, unknown> | undefined)?.edgeType !== 'configuration') continue;
+    link(edge.source, edge.target);
+    link(edge.target, edge.source);
+  }
+  const visited = new Set<string>([root.id]);
+  const queue: string[] = [root.id];
+  while (queue.length > 0) {
+    for (const next of adjacency.get(queue.shift() as string) ?? []) {
+      if (next === nodeId) return true;
+      if (!visited.has(next)) {
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return false;
+}

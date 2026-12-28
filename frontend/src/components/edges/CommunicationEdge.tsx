@@ -4,6 +4,8 @@ import {
   type EdgeProps,
 } from '@xyflow/react';
 import { useEdgeGeometry } from '../../hooks/useEdgeGeometry';
+import { reachableViaConfigEdges } from '../../utils/configReachability';
+import type { AppEdge, AppNode } from '../../types/graph';
 import BendableEdgeChrome from './BendableEdgeChrome';
 import { COMM_COLORS, COMM_LABELS, COMM_DESCRIPTIONS } from '../../constants/graphColors';
 
@@ -53,23 +55,16 @@ function CommunicationEdge(props: EdgeProps) {
     // Primary mainboard is always included
     if (hwNodeData?.isPrimary) return false;
 
-    // Find the primary hardware node
-    const primaryNode = allNodes.find((n) => {
-      const d = n.data as Record<string, unknown>;
-      return d.isPrimary === true;
-    });
-    if (!primaryNode) return false;
-
-    // Check if a configuration edge connects the hardware node ↔ primary
-    const hasConfigEdge = allEdges.some((e) => {
-      const eData = e.data as Record<string, unknown> | undefined;
-      if (eData?.edgeType !== 'configuration') return false;
-      return (
-        (e.source === hwNodeId && e.target === primaryNode.id) ||
-        (e.target === hwNodeId && e.source === primaryNode.id)
-      );
-    });
-    return !hasConfigEdge;
+    // #78: reachability is TRANSITIVE — ANY chain of configuration edges counts
+    // (undirected BFS from the resolved primary). The old flag-lookup and
+    // direct-pair check die into the shared helper; its primary-resolution
+    // fallback keeps the fail-open law (`!primaryNode → enabled`) whenever any
+    // hardware node exists, and works with no isPrimary flag at all (#66/D2).
+    return !reachableViaConfigEdges(
+      hwNodeId,
+      allNodes as unknown as AppNode[],
+      allEdges as unknown as AppEdge[],
+    );
   }, [allNodes, allEdges, source, target]);
 
   const activeColor = COMM_COLORS[commType] || COMM_COLORS.usb;

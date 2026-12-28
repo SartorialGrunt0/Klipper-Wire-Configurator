@@ -267,3 +267,71 @@ describe('buildGraphFromConfig', () => {
     expect(store.calls.some((c) => c.method === 'autoArrange')).toBe(true);
   });
 });
+
+/**
+ * #78 rev-2 F01 — the builder must COMPLETE the configuration-edge mirror at
+ * boot: an include declared INSIDE an included file (printer.cfg -> A.cfg ->
+ * B.cfg) produced no edge, so a node-level BFS missed B, the comm memo rendered
+ * B's line disabled, and the first text edit flipped the flag. Direction is
+ * ALWAYS `included -> holder`; primary-ness only picks WHICH holder node.
+ */
+describe('buildProjectGraph nested include-edge mirror (#78)', () => {
+  /** printer.cfg -> A.cfg -> B.cfg; B is included BY A, no user-drawn edges. */
+  function nestedConfigs() {
+    return {
+      'printer.cfg': config(
+        [
+          section({}),
+          section({ section_type: 'include', section_name: 'A.cfg', full_header: 'include A.cfg' }),
+        ],
+        { includes: ['A.cfg'] },
+      ),
+      'A.cfg': config(
+        [
+          section({ section_name: 'A_Board', full_header: 'mcu A_Board' }),
+          section({ section_type: 'include', section_name: 'B.cfg', full_header: 'include B.cfg' }),
+        ],
+        { filename: 'A.cfg', includes: ['B.cfg'] },
+      ),
+      'B.cfg': config([section({ section_name: 'B_Board', full_header: 'mcu B_Board' })], { filename: 'B.cfg' }),
+    };
+  }
+
+  /** Mock-store ids are `hw_${n}` in addHardwareNode call order (SBC row first). */
+  function idOfHardwareLabel(store: ReturnType<typeof makeMockStore>) {
+    const hwOrder = store.calls.filter((c) => c.method === 'addHardwareNode');
+    return (label: string) => {
+      const idx = hwOrder.findIndex((c) => (c.args[0] === 'sbc' ? 'SBC' : c.args[1]) === label);
+      expect(idx).toBeGreaterThanOrEqual(0);
+      return `hw_${idx + 1}`;
+    };
+  }
+
+  it('creates the B -> A edge for B.cfg included INSIDE A.cfg, plus A -> primary', () => {
+    const store = makeMockStore();
+    buildProjectGraph(nestedConfigs(), store, SCHEMAS);
+    const idOf = idOfHardwareLabel(store);
+    const configEdges = store.calls.filter((c) => c.method === 'addConfigurationEdge');
+    // Direction law: included -> holder, always.
+    expect(configEdges.some((e) => e.args[0] === idOf('A_Board') && e.args[1] === idOf('Mainboard'))).toBe(true);
+    expect(configEdges.some((e) => e.args[0] === idOf('B_Board') && e.args[1] === idOf('A_Board'))).toBe(true);
+  });
+
+  it('marks the transitively-included board NOT disabled on its comm edge', () => {
+    const store = makeMockStore();
+    buildProjectGraph(nestedConfigs(), store, SCHEMAS);
+    const idOf = idOfHardwareLabel(store);
+    const commTo = store.calls.filter(
+      (c) => c.method === 'addCommunicationEdge' && c.args[1] === idOf('B_Board'),
+    );
+    expect(commTo.length).toBeGreaterThan(0);
+    // addCommunicationEdge(source, target, commType, sHandle, tHandle, isNotIncluded)
+    expect(commTo[commTo.length - 1].args[5]).toBe(false);
+    // …and B's hardware node must not be seeded as suppressed either.
+    const suppressOnB = store.calls.filter(
+      (c) => c.method === 'updateNodeData' && c.args[0] === idOf('B_Board')
+        && (c.args[1] as Record<string, unknown>).isSuppressed === true,
+    );
+    expect(suppressOnB).toHaveLength(0);
+  });
+});

@@ -9,6 +9,7 @@
 
 import type { ConfigFile, ConfigSection, ConfigParam, SectionSchema, ValidationResult } from '../types/config';
 import type { HardwareType, CommunicationType } from '../types/config';
+import { buildReachableIncludes } from './configReachability';
 import { getBoardTypeMarker } from './boardTypeMarker';
 import { filterValidationMap } from './validationVisibility';
 import { useValidationSettingsStore } from '../stores/validationSettingsStore';
@@ -211,16 +212,14 @@ export function buildProjectGraph(
 
   const mainFile = findMainFile(activeConfigs);
 
-  // Pre-compute included files set (files reachable from main config via active includes).
-  // We store BASENAMES only so that path-prefixed filenames (from webkitdirectory uploads)
-  // still match correctly.
+  // Pre-compute included files set (files reachable from the main config via
+  // active includes TRANSITIVELY — Klipper resolves [include] recursively, so
+  // the flat main-file set under-reported and #78 disabled transitively-
+  // included boards). Helper shared with the sync/memo consumers (#78).
+  // Globs stay literal — documented conservative limit (rev-2 F14).
+  // BASENAMES only, so path-prefixed filenames (webkitdirectory uploads) match.
   const mainConfig = activeConfigs[mainFile];
-  const includedBasenames = new Set<string>([basename(mainFile)]);
-  if (mainConfig) {
-    for (const inc of mainConfig.includes) {
-      includedBasenames.add(basename(inc));
-    }
-  }
+  const includedBasenames = buildReachableIncludes(activeConfigs, mainFile);
   /** Returns true if the given filename is reachable from the main config. */
   const isIncluded = (filename: string): boolean => includedBasenames.has(basename(filename));
 
@@ -378,20 +377,43 @@ export function buildProjectGraph(
     }
   }
 
-  // Create configuration edges between non-SBC hardware that have [include] relationships
   const allMcuNames = mcuInfos.map((m) => m.name);
-  if (mainConfig) {
-    for (const inc of mainConfig.includes) {
-      const incFilename = inc.replace(/^.*[\\/]/, '');
-      for (const mcu of mcuInfos) {
-        if (mcu.hwType === 'sbc') continue; // SBC edges already handled above
-        if (mcu.sourceFile === incFilename || mcu.sourceFile.endsWith(`/${incFilename}`)) {
-          if (mcu.nodeId !== primaryMcu.nodeId) {
-            // Secondary MCU is to the right of primary in initial layout → left / right
-            graphStore.addConfigurationEdge(mcu.nodeId, primaryMcu.nodeId, mcu.hwType, 'left', 'right');
-          }
-          break;
-        }
+
+  // Create configuration edges mirroring EVERY file's active [include]
+  // directives (#78 rev-2 F01: scanning only mainConfig.includes left nested
+  // includes — printer.cfg → A.cfg → B.cfg — with NO edge at boot, so the
+  // node-level BFS missed B and its comm line rendered disabled). Direction is
+  // ALWAYS `included → holder` (plan law 4, mirrors onConnect); primary-ness
+  // only picks WHICH node of the holder file carries the edge, resolved by
+  // filter-then-prefer-isPrimary: the holder file may host BOTH the primary
+  // mainboard and the SBC (graphBuilder inserts the SBC first — never let it
+  // win the edge).
+  {
+    const mirroredPairs = new Set<string>();
+    const declaringFiles = new Set(mcuInfos.map((m) => m.sourceFile));
+    for (const holderFile of declaringFiles) {
+      const holderCfg = activeConfigs[holderFile];
+      if (!holderCfg) continue;
+      const holderCandidates = mcuInfos.filter((m) => m.sourceFile === holderFile);
+      const holderMcu =
+        holderCandidates.find((m) => m === primaryMcu)
+        ?? holderCandidates.find((m) => m.hwType !== 'sbc')
+        ?? holderCandidates[0];
+      if (!holderMcu) continue;
+      for (const inc of holderCfg.includes) {
+        const incFilename = inc.replace(/^.*[\\/]/, '');
+        const includedMcu = mcuInfos.find(
+          (m) => m.hwType !== 'sbc' && (
+            m.sourceFile === inc || m.sourceFile === incFilename ||
+            m.sourceFile.endsWith(`/${incFilename}`) || m.sourceFile.endsWith(`\\${incFilename}`)
+          ),
+        );
+        if (!includedMcu || includedMcu.nodeId === holderMcu.nodeId) continue;
+        const pairKey = [includedMcu.nodeId, holderMcu.nodeId].sort().join('>');
+        if (mirroredPairs.has(pairKey)) continue;
+        mirroredPairs.add(pairKey);
+        // Secondary MCUs sit right of their holder in the initial layout → left / right
+        graphStore.addConfigurationEdge(includedMcu.nodeId, holderMcu.nodeId, includedMcu.hwType, 'left', 'right');
       }
     }
   }
