@@ -332,6 +332,13 @@ export function buildProjectGraph(
 
   // Primary MCU is the unnamed [mcu] or first non-SBC
   const primaryMcu = mcuByName.get('') || nonSbcInfos[0] || mcuInfos[0];
+  // #66: the star marks the node this resolution ALREADY picks — the flag
+  // catches up to the de facto truth for named-only projects (idempotent with
+  // the unnamed rule in the loop above; an SBC never wins, so an SBC-only
+  // project keeps its flagless degenerate floor).
+  if (primaryMcu.hwType !== 'sbc') {
+    graphStore.updateNodeData(primaryMcu.nodeId, { isPrimary: true });
+  }
   const sbcMcu = sbcInfos[0];
 
   // First pass: files with MCU sections own themselves

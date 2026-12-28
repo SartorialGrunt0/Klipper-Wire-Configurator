@@ -1,38 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { buildGraphFromConfig, buildProjectGraph } from '@/utils/graphBuilder';
+import { resolvePrimaryHardwareNode } from '@/utils/configReachability';
+import { useGraphStore } from '@/stores/graphStore';
 import type { ConfigFile, ConfigSection, ConfigParam, SectionSchema } from '@/types/config';
 
-type Call = { method: string; args: unknown[] };
+type Call = { method: string; args: unknown[]; id?: string };
 
 function makeMockStore() {
   const calls: Call[] = [];
   let idCounter = 0;
+  // One shared counter, exactly as before — the id a call RETURNS is now also
+  // recorded so pins can assert on node identity, not just call order.
+  const rec = (method: string, prefix: string, args: unknown[]) => {
+    const id = `${prefix}_${++idCounter}`;
+    calls.push({ method, args, id });
+    return id;
+  };
   const store = {
     calls,
-    addHardwareNode: (...args: unknown[]) => {
-      calls.push({ method: 'addHardwareNode', args });
-      return `hw_${++idCounter}`;
-    },
-    addSubComponentNode: (...args: unknown[]) => {
-      calls.push({ method: 'addSubComponentNode', args });
-      return `sub_${++idCounter}`;
-    },
-    addFeatureNode: (...args: unknown[]) => {
-      calls.push({ method: 'addFeatureNode', args });
-      return `feat_${++idCounter}`;
-    },
-    addGroupNode: (...args: unknown[]) => {
-      calls.push({ method: 'addGroupNode', args });
-      return `group_${++idCounter}`;
-    },
-    addCommunicationEdge: (...args: unknown[]) => {
-      calls.push({ method: 'addCommunicationEdge', args });
-      return `edge_${++idCounter}`;
-    },
-    addConfigurationEdge: (...args: unknown[]) => {
-      calls.push({ method: 'addConfigurationEdge', args });
-      return `edge_${++idCounter}`;
-    },
+    addHardwareNode: (...args: unknown[]) => rec('addHardwareNode', 'hw', args),
+    addSubComponentNode: (...args: unknown[]) => rec('addSubComponentNode', 'sub', args),
+    addFeatureNode: (...args: unknown[]) => rec('addFeatureNode', 'feat', args),
+    addGroupNode: (...args: unknown[]) => rec('addGroupNode', 'group', args),
+    addCommunicationEdge: (...args: unknown[]) => rec('addCommunicationEdge', 'edge', args),
+    addConfigurationEdge: (...args: unknown[]) => rec('addConfigurationEdge', 'edge', args),
     updateNodeData: (...args: unknown[]) => {
       calls.push({ method: 'updateNodeData', args });
     },
@@ -333,5 +324,91 @@ describe('buildProjectGraph nested include-edge mirror (#78)', () => {
         && (c.args[1] as Record<string, unknown>).isSuppressed === true,
     );
     expect(suppressOnB).toHaveLength(0);
+  });
+});
+
+/**
+ * #66 (D2 rev 4) — the flag marks the node the builder ALREADY resolves as
+ * primary: `mcuByName.get('') || nonSbcInfos[0] || mcuInfos[0]` is written to
+ * the store for edge/layout purposes, so the isPrimary star must catch up to
+ * that de facto truth for named-only projects (which today flag NOTHING).
+ * "Set as Primary" stays the user mechanism — it rewrites the config; the
+ * builder is derivation-only. Flag-writer and flag-reader are one law, pinned
+ * by PARITY against resolvePrimaryHardwareNode (imported, not reimplemented).
+ */
+describe('buildProjectGraph primary-MCU flag (#66)', () => {
+  /** The flag-writer calls: updateNodeData(nodeId, { isPrimary: true }). */
+  function primaryFlags(store: ReturnType<typeof makeMockStore>) {
+    return store.calls.filter(
+      (c) => c.method === 'updateNodeData' && (c.args[1] as Record<string, unknown>).isPrimary === true,
+    );
+  }
+
+  /** Named-only project: no unnamed [mcu] exists; mainboard declared FIRST. */
+  function namedOnlyConfigs(): Record<string, ConfigFile> {
+    return {
+      'printer.cfg': config([
+        section({ section_name: 'mainboard', full_header: 'mcu mainboard' }),
+        section({
+          section_name: 'toolhead',
+          full_header: 'mcu toolhead',
+          params: [param('canbus_uuid', 'abc')],
+        }),
+      ]),
+    };
+  }
+
+  it('named-only build: EXACTLY ONE isPrimary node — first declared, non-SBC', () => {
+    const store = makeMockStore();
+    buildProjectGraph(namedOnlyConfigs(), store, SCHEMAS);
+    const flaggedIds = [...new Set(primaryFlags(store).map((c) => c.args[0]))];
+    expect(flaggedIds).toHaveLength(1);
+    const hwCalls = store.calls.filter((c) => c.method === 'addHardwareNode');
+    const sbcId = hwCalls.find((c) => c.args[0] === 'sbc')!.id;
+    const firstNonSbc = hwCalls.find((c) => c.args[0] !== 'sbc')!;
+    expect(firstNonSbc.args[1]).toBe('mainboard');
+    expect(flaggedIds[0]).toBe(firstNonSbc.id);
+    // SBC-never-wins law.
+    expect(primaryFlags(store).some((c) => c.args[0] === sbcId)).toBe(false);
+  });
+
+  it('unnamed build: flag stays on the unnamed mainboard, behavior unchanged', () => {
+    const store = makeMockStore();
+    buildProjectGraph({ 'printer.cfg': config([section({})]) }, store, SCHEMAS);
+    const mainboardId = store.calls
+      .filter((c) => c.method === 'addHardwareNode')
+      .find((c) => c.args[0] === 'mainboard')!.id;
+    // The in-loop unnamed rule and the post-resolution rule agree on ONE node.
+    const flaggedIds = [...new Set(primaryFlags(store).map((c) => c.args[0]))];
+    expect(flaggedIds).toEqual([mainboardId]);
+  });
+
+  it('PARITY: builder-flagged node === resolvePrimaryHardwareNode(nodes)', () => {
+    useGraphStore.setState({ nodes: [], edges: [], selectedNodeId: null });
+    buildProjectGraph(namedOnlyConfigs(), useGraphStore.getState(), SCHEMAS);
+    const { nodes } = useGraphStore.getState();
+    const flagged = nodes.filter(
+      (n) => n.type === 'hardware' && (n.data as Record<string, unknown>).isPrimary === true,
+    );
+    expect(flagged).toHaveLength(1);
+    expect(resolvePrimaryHardwareNode(nodes)!.id).toBe(flagged[0].id);
+  });
+
+  it('SBC-only project: zero flagged nodes (degenerate floor, matches today)', () => {
+    const store = makeMockStore();
+    buildProjectGraph(
+      {
+        'printer.cfg': config([
+          section({
+            section_name: 'host_mcu',
+            full_header: 'mcu host_mcu',
+            params: [param('serial', '/tmp/klipper_host_mcu')],
+          }),
+        ]),
+      },
+      store,
+      SCHEMAS,
+    );
+    expect(primaryFlags(store)).toHaveLength(0);
   });
 });
