@@ -1746,3 +1746,125 @@ describe('graphStore structure actions', () => {
       "return nodeFile.replace(/^.*[\\\\/]/, '') === 'printer.cfg'",
     )).toBe(false);
   });
+
+// #84: every node-deletion site must re-resolve a selection that pointed at a
+// removed node — walk the PRE-removal parent chain to the first SURVIVING
+// ancestor (rev-2: never reselect a node that died in the same cascade).
+describe('node-deletion selection re-resolution (#84)', () => {
+  function groupNode(id: string, parentId: string | undefined, childCount: number): AppNode {
+    return {
+      id,
+      type: 'group',
+      position: { x: CHILD_LEFT_X, y: CONTAINER_HEADER_HEIGHT },
+      ...(parentId ? { parentId } : {}),
+      data: {
+        label: 'Fans', componentGroup: 'fan', isFeature: false, configFile: 'printer.cfg',
+        children: Array.from({ length: childCount }, (_, i) => ({
+          sectionType: 'fan', label: `fan${i + 1}`, sectionHeader: `fan${i + 1}`,
+          sectionLineNumber: 1, isFeature: false, configFile: 'printer.cfg',
+        })),
+        hasErrors: false,
+      },
+    } as unknown as AppNode;
+  }
+
+  it('dissolving the selected group reassigns selection to the parent (#84)', () => {
+    // seed hw parent + a 3-child group under it, select the GROUP, removeFromGroup twice
+    const hw = makeHwNode('hw1', { configFile: 'printer.cfg' });
+    useGraphStore.setState({ nodes: [hw, groupNode('g1', 'hw1', 3)], edges: [], selectedNodeId: 'g1' });
+
+    // First removal only shrinks the group (2 children left) — the group node
+    // survives, so its selection must stay untouched.
+    useGraphStore.getState().removeFromGroup('g1', 0);
+    expect(useGraphStore.getState().selectedNodeId).toBe('g1');
+
+    // Second removal dissolves the group — selection walks to the parent.
+    useGraphStore.getState().removeFromGroup('g1', 0);
+    expect(useGraphStore.getState().nodes.find((n) => n.id === 'g1')).toBeUndefined();
+    expect(useGraphStore.getState().selectedNodeId).toBe('hw1'); // was: dangling group id
+  });
+
+  it('dissolving a standalone selected group clears the selection', () => {
+    // group with parentId=null → selectedNodeId === null
+    useGraphStore.setState({ nodes: [groupNode('gSolo', undefined, 1)], edges: [], selectedNodeId: 'gSolo' });
+    useGraphStore.getState().removeFromGroup('gSolo', 0);
+    expect(useGraphStore.getState().nodes.find((n) => n.id === 'gSolo')).toBeUndefined();
+    expect(useGraphStore.getState().selectedNodeId).toBeNull();
+  });
+
+  it('removeNode of a hardware node whose CHILD is selected never selects a deleted node (#84 rev-2)', () => {
+    // select fan (direct child of hw1), removeNode('hw1') → fan AND hw1 are gone
+    // → selectedNodeId === null (rev-1 snippet selected a deleted node — pin this)
+    useGraphStore.setState({
+      nodes: [makeHwNode('hw1'), makeChildNode('fan1', 'hw1', 'fan_generic _fan')],
+      edges: [],
+      selectedNodeId: 'fan1',
+    });
+    useGraphStore.getState().removeNode('hw1');
+    const state = useGraphStore.getState();
+    expect(state.nodes).toHaveLength(0);
+    expect(state.selectedNodeId).toBeNull();
+
+    // The closure must see through TWO levels: a grandchild under a removed
+    // container died in the same cascade, so it is never a valid survivor even
+    // though removeNode leaves its dangling body in the array.
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('hw1'),
+        groupNode('g1', 'hw1', 0),
+        makeChildNode('gc1', 'g1', 'fan_generic _gc'),
+      ],
+      edges: [],
+      selectedNodeId: 'gc1',
+    });
+    useGraphStore.getState().removeNode('hw1');
+    expect(useGraphStore.getState().selectedNodeId).toBeNull();
+  });
+
+  it('Delete-key removal of the selected node re-resolves selection (#84 third site)', () => {
+    // select child of hw1, onNodesChange([{id: childId, type: 'remove'}]) → selection = hw1 (surviving parent)
+    useGraphStore.setState({
+      nodes: [makeHwNode('hw1'), makeChildNode('fan1', 'hw1', 'fan_generic _fan')],
+      edges: [],
+      selectedNodeId: 'fan1',
+    });
+    useGraphStore.getState().onNodesChange([{ type: 'remove', id: 'fan1' }]);
+    const state = useGraphStore.getState();
+    expect(state.nodes.map((n) => n.id)).toEqual(['hw1']);
+    expect(state.selectedNodeId).toBe('hw1');
+  });
+
+  it('pin: selection never references a deleted node (all 3 paths)', () => {
+    const assertSelectionIsLive = () => {
+      const s = useGraphStore.getState();
+      expect(s.selectedNodeId === null || s.nodes.some((n) => n.id === s.selectedNodeId)).toBe(true);
+    };
+
+    // site 1 — dissolve branch
+    useGraphStore.setState({ nodes: [makeHwNode('hw1'), groupNode('g1', 'hw1', 2)], edges: [], selectedNodeId: 'g1' });
+    useGraphStore.getState().removeFromGroup('g1', 0);
+    assertSelectionIsLive();
+
+    // site 2 — removeNode cascade (grandchild selected)
+    useGraphStore.setState({
+      nodes: [makeHwNode('hw1'), groupNode('g1', 'hw1', 0), makeChildNode('gc1', 'g1', 'fan_generic _gc')],
+      edges: [],
+      selectedNodeId: 'gc1',
+    });
+    useGraphStore.getState().removeNode('hw1');
+    assertSelectionIsLive();
+
+    // site 3 — Delete-key batch (selected node removed alongside a sibling)
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('hw1'),
+        makeChildNode('fan1', 'hw1', 'fan_generic _fan1'),
+        makeChildNode('fan2', 'hw1', 'fan_generic _fan2'),
+      ],
+      edges: [],
+      selectedNodeId: 'fan1',
+    });
+    useGraphStore.getState().onNodesChange([{ type: 'remove', id: 'fan1' }, { type: 'remove', id: 'fan2' }]);
+    assertSelectionIsLive();
+  });
+});

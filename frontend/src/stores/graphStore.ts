@@ -275,6 +275,41 @@ function cleanupRemovedNodeConfig(
   }
 }
 
+// #84: selection must never reference a deleted node. Walk up the pre-removal parent chain and
+// land on the first ancestor that SURVIVED (never a removed one — rev-2 F02: picking `parentId`
+// from the removed-node list itself can select a node that died in the same cascade).
+function firstSurvivingAncestor(nodesBefore: AppNode[], removedIds: Set<string>, fromId: string): string | null {
+  let cur: string | null = fromId;
+  const seen = new Set<string>();
+  while (cur && removedIds.has(cur) && !seen.has(cur)) {
+    seen.add(cur);
+    cur = nodesBefore.find((n) => n.id === cur)?.parentId ?? null;
+  }
+  return cur && !removedIds.has(cur) ? cur : null;
+}
+
+// Full cascade closure (root + ALL transitive descendants) mirroring the BFS in
+// removeNodesFromGraph (utils/graphNodeTree.ts:9-21), returned as an id set. The
+// removedNodes list removeNode builds is root+direct children only — never trust
+// it for selection: grandchildren under removed containers die in the same cascade.
+function cascadeRemovedIds(nodesBefore: AppNode[], rootId: string): Set<string> {
+  const removedIds = new Set<string>();
+  const queue = [rootId];
+
+  while (queue.length > 0) {
+    const currentId = queue.shift()!;
+    if (removedIds.has(currentId)) continue;
+    removedIds.add(currentId);
+    for (const node of nodesBefore) {
+      if (node.parentId === currentId && !removedIds.has(node.id)) {
+        queue.push(node.id);
+      }
+    }
+  }
+
+  return removedIds;
+}
+
 /** Module-level flag: deleteElements fires edge removes before node removes in
  *  the same batch. Set while that batch is in flight so onNodesChange skips its
  *  duplicate history push (the edge push already captured the full state). */
@@ -302,6 +337,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     // duplicate push when an edge-remove batch is pending; trash-can deletes
     // (removeNode) are unaffected (single push).
     const removes = changes.filter((c) => c.type === 'remove');
+    // #84: set only when the batch kills the selected node — undefined = leave selection alone.
+    let reResolvedSelection: string | null | undefined;
     if (removes.length > 0) {
       if (!edgeRemoveBatchPending) {
         get().pushHistory();
@@ -309,15 +346,24 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       edgeRemoveBatchPending = false;
       const configStore = useConfigStore.getState();
       const nodesSnapshot = get().nodes;
+      const removedIds = new Set<string>();
       for (const change of removes) {
         const id = (change as { id: string }).id;
         const node = nodesSnapshot.find((n) => n.id === id);
         if (node) cleanupRemovedNodeConfig(node, configStore, nodesSnapshot);
+        for (const deadId of cascadeRemovedIds(nodesSnapshot, id)) removedIds.add(deadId);
+      }
+      // Re-resolve once for the whole batch (#84): the selection may sit on a
+      // transitive descendant of a removed root, not just a removed id itself.
+      const sel = get().selectedNodeId;
+      if (sel && removedIds.has(sel)) {
+        reResolvedSelection = firstSurvivingAncestor(nodesSnapshot, removedIds, sel);
       }
     }
     set((s) => ({
       nodes: sortNodesParentsFirst(applyNodeChanges(changes, s.nodes) as AppNode[]),
     }));
+    if (reResolvedSelection !== undefined) set({ selectedNodeId: reResolvedSelection });
   },
 
   onEdgesChange: (changes) => {
@@ -499,6 +545,18 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         edges: s.edges.filter((e) => !removedIds.has(e.source) && !removedIds.has(e.target)),
       };
     });
+
+    // #84: never leave selectedNodeId pointing at a node this cascade deleted.
+    // Use the FULL transitive closure of the pre-removal snapshot (removedNodes
+    // above is root+direct children only), then walk the parent chain to the
+    // first ancestor that survived — null if the whole chain died.
+    const sel = state.selectedNodeId;
+    if (sel) {
+      const closure = cascadeRemovedIds(state.nodes, id);
+      if (closure.has(sel)) {
+        set({ selectedNodeId: firstSurvivingAncestor(state.nodes, closure, sel) });
+      }
+    }
   },
 
   removeNodeFromGraph: (id) => {
@@ -955,7 +1013,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
   removeFromGroup: (groupNodeId, childIndex) => {
     get().pushHistory();
-    const groupNode = get().nodes.find((n) => n.id === groupNodeId);
+    const nodesBefore = get().nodes;
+    const groupNode = nodesBefore.find((n) => n.id === groupNodeId);
     if (!groupNode || groupNode.type !== 'group') return;
     const groupData = groupNode.data as GroupNodeData;
     const parentId = groupNode.parentId as string | undefined;
@@ -966,6 +1025,12 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     if (children.length <= 1) {
       // Dissolve the group: remove it, add remaining + removed as standalone nodes
       set((s) => ({ nodes: s.nodes.filter((n) => n.id !== groupNodeId) as AppNode[] }));
+      // #84: dissolving deletes the group node itself — if it was selected,
+      // re-resolve to the first ancestor that survived the dissolve (the parent
+      // hardware node, else null) instead of leaving the selection dangling.
+      if (get().selectedNodeId === groupNodeId) {
+        set({ selectedNodeId: firstSurvivingAncestor(nodesBefore, new Set([groupNodeId]), groupNodeId) });
+      }
       if (parentId) {
         if (children.length === 1) {
           const remaining = children[0];
