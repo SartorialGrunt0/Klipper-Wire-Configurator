@@ -635,6 +635,7 @@ def _config_update_to_config_file(data: ConfigUpdate) -> ConfigFile:
                 is_commented_out=p.is_commented_out,
                 comment=p.comment,
                 separator=p.separator,
+                line_number=p.line_number,
             )
             for p in sec_data.params
         ]

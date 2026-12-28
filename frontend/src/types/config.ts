@@ -6,6 +6,9 @@ export interface ConfigParam {
   comment: string;
   is_commented_out: boolean;
   separator?: string;
+  /** Source line in the file (backend parse output; rides through /validate
+   *  so param-level findings anchor on their own line). */
+  line_number?: number;
 }
 
 export interface ConfigSection {

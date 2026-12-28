@@ -25,7 +25,8 @@ def _validate(text: str):
 
 
 def _comm_errors(result, param):
-    """Findings on `param` raised by the comm-link checks (section-anchored)."""
+    """Findings on `param` raised by the comm-link checks (param-line anchored;
+    only the "neither serial nor canbus_uuid" finding stays section-anchored)."""
     return [
         e for e in result.errors
         if e.param == param and e.severity == 'error'
@@ -150,3 +151,75 @@ def test_healthy_canbus_mcu_has_no_comm_errors():
     )
     assert not result.has_errors
     assert not result.has_warnings
+
+
+# --- anchoring: param findings point at THEIR line (house pattern:
+#     validator._unknown_param_finding, gcode_scan, hardware_checks all pass
+#     param.line_number; resolveIssueLine trusts any backend line > 0, so a
+#     section-number here permanently pins the dot to the header). -----------
+
+def test_empty_serial_anchors_on_serial_line():
+    result = _validate('[mcu hotkey]\nserial:\n')
+    hits = _comm_errors(result, 'serial')
+    assert hits and hits[0].line_number == 2, [(e.param, e.line_number) for e in result.errors]
+
+
+def test_empty_canbus_findings_anchor_on_their_own_lines():
+    result = _validate(
+        '[mcu toolhead]\n'
+        'canbus_uuid:\n'
+        'canbus_interface:\n'
+        'restart_method: command\n'
+    )
+    for param, line in (('canbus_uuid', 2), ('canbus_interface', 3), ('restart_method', 4)):
+        hits = _comm_errors(result, param)
+        assert hits and hits[0].line_number == line, (param, [(e.param, e.line_number) for e in result.errors])
+
+
+def test_serial_canbus_collision_anchors_on_serial_line():
+    result = _validate(
+        '[mcu toolhead]\n'
+        'serial: /dev/ttyAMA0\n'
+        'canbus_uuid: 4d5a231d3a96\n'
+    )
+    xor = [e for e in result.errors if 'both' in e.message]
+    assert xor and xor[0].line_number == 2, [(e.param, e.line_number) for e in result.errors]
+
+
+def test_baud_conflict_anchors_on_baud_line():
+    result = _validate(
+        '[mcu toolhead]\n'
+        'canbus_uuid: 4d5a231d3a96\n'
+        'baud: 250000\n'
+    )
+    hits = _comm_errors(result, 'baud')
+    assert hits and hits[0].line_number == 3, [(e.param, e.line_number) for e in result.errors]
+
+
+def test_api_payload_param_line_survives_into_findings():
+    # The UI validates via POST /validate, whose model conversion rebuilds
+    # ConfigParams: the param's line_number must ride through, or every API-
+    # driven finding collapses back onto the section header line.
+    from api.routes import _config_update_to_config_file
+    from models.config_models import ConfigUpdate, ParamUpdate, SectionUpdate
+    data = ConfigUpdate(
+        filename='printer.cfg',
+        sections=[SectionUpdate(
+            full_header='mcu toolhead', section_type='mcu', section_name='toolhead',
+            line_number=1,
+            params=[
+                ParamUpdate(key='serial', value='', is_commented_out=True, line_number=2),
+                ParamUpdate(key='canbus_uuid', value='', line_number=3),
+            ],
+        )],
+    )
+    result = validate_config(_config_update_to_config_file(data))
+    hits = _comm_errors(result, 'canbus_uuid')
+    assert hits and hits[0].line_number == 3, [(e.param, e.line_number) for e in result.errors]
+
+
+def test_neither_comm_finding_stays_section_anchored():
+    # Nothing exists to point AT — the header line is the honest anchor.
+    result = _validate('[mcu orphan]\n')
+    hits = _comm_errors(result, 'serial')
+    assert hits and hits[0].line_number == 1, [(e.param, e.line_number) for e in result.errors]

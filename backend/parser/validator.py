@@ -500,6 +500,17 @@ def _check_mcu_communication(ctx: _FileCheckContext, section: ConfigSection) -> 
     if section.section_type != "mcu":
         return
     active_params = ctx.active_params
+    # Param findings anchor on THEIR line (house pattern: _unknown_param_-
+    # finding, gcode_scan, hardware_checks pass param.line_number, and the
+    # UI's resolveIssueLine trusts any backend line > 0 — a section number
+    # here would pin the gutter dot to the header forever). Last active
+    # occurrence wins, matching Klipper's getlast semantics.
+    active_param_objs = {p.key: p for p in section.params if not p.is_commented_out}
+
+    def _param_line(key: str) -> int:
+        p = active_param_objs.get(key)
+        return p.line_number if p is not None and p.line_number else section.line_number
+
     has_serial = "serial" in active_params
     has_baud = "baud" in active_params
     has_canbus = "canbus_uuid" in active_params
@@ -509,9 +520,10 @@ def _check_mcu_communication(ctx: _FileCheckContext, section: ConfigSection) -> 
             section=section.full_header,
             param="serial",
             message="Cannot specify both 'serial' and 'canbus_uuid'. Use one communication method.",
-            line_number=section.line_number,
+            line_number=_param_line("serial"),
         ))
     elif not has_serial and not has_canbus:
+        # No param line exists to point at — the header is the honest anchor.
         ctx.result.errors.append(ValidationError(
             severity="error",
             section=section.full_header,
@@ -525,15 +537,13 @@ def _check_mcu_communication(ctx: _FileCheckContext, section: ConfigSection) -> 
             section=section.full_header,
             param="baud",
             message="Cannot specify 'baud' when 'canbus_uuid' is set. Baud only applies to serial connections.",
-            line_number=section.line_number,
+            line_number=_param_line("baud"),
         ))
     # #76: the four SILENT startup-fails. Present-but-empty IS specified in
     # Klipper ('' is not None — mcu.py), and emptiness is judged in whichever
     # branch is LIVE, so the values come from section.params (active_params is
     # a set of NAMES only, see validator._FileCheckContext).
-    active_values = {
-        p.key: (p.value or "") for p in section.params if not p.is_commented_out
-    }
+    active_values = {k: (p.value or "") for k, p in active_param_objs.items()}
     if has_canbus:
         # Klipper's CAN branch takes over whenever canbus_uuid is PRESENT (even
         # empty, '' is not None — mcu.py), so these options are live and MUST
@@ -543,25 +553,25 @@ def _check_mcu_communication(ctx: _FileCheckContext, section: ConfigSection) -> 
                 severity="error", section=section.full_header, param="canbus_uuid",
                 message="Empty value for 'canbus_uuid'. Klipper fails at startup "
                         "(Invalid CAN uuid) — fill in a UUID or comment the line out.",
-                line_number=section.line_number))
+                line_number=_param_line("canbus_uuid")))
         if "canbus_interface" in active_values and not active_values["canbus_interface"].strip():
             ctx.result.errors.append(ValidationError(
                 severity="error", section=section.full_header, param="canbus_interface",
                 message="Empty value for 'canbus_interface'. Klipper fails at startup "
                         "(Unable to open CAN port) — name the interface (e.g. can0) or comment it out.",
-                line_number=section.line_number))
+                line_number=_param_line("canbus_interface")))
         if "restart_method" in active_values:
             ctx.result.errors.append(ValidationError(
                 severity="error", section=section.full_header, param="restart_method",
                 message="Cannot specify 'restart_method' when 'canbus_uuid' is set. "
                         "restart_method applies only to serial connections (comment it out).",
-                line_number=section.line_number))
+                line_number=_param_line("restart_method")))
     elif has_serial and not active_values.get("serial", "").strip():
         ctx.result.errors.append(ValidationError(
             severity="error", section=section.full_header, param="serial",
             message="Empty value for 'serial'. Klipper fails at startup "
                     "(Unable to open serial port) — set the device path (e.g. /dev/serial/by-id/...).",
-            line_number=section.line_number))
+            line_number=_param_line("serial")))
 
 
 def _unknown_param_finding(sec_def: SectionDef, section: ConfigSection, param) -> ValidationError:
