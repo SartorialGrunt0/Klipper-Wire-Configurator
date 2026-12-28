@@ -398,8 +398,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         // A redrawn edge can flip source/target, so keying off direction here
         // would try to comment an include inside the wrong file and silently
         // leave [include toolhead_board.cfg] active.
-        const srcIsPrimary = Boolean((srcNode.data as Record<string, unknown>).isPrimary) || srcFile === 'printer.cfg';
-        const tgtIsPrimary = Boolean((tgtNode.data as Record<string, unknown>).isPrimary) || tgtFile === 'printer.cfg';
+        const srcIsPrimary = Boolean((srcNode.data as Record<string, unknown>).isPrimary) || basenameOf(srcFile) === 'printer.cfg';
+        const tgtIsPrimary = Boolean((tgtNode.data as Record<string, unknown>).isPrimary) || basenameOf(tgtFile) === 'printer.cfg';
         if (srcIsPrimary && !tgtIsPrimary) {
           useConfigStore.getState().removeInclude(srcFile, tgtFile);
         } else {
@@ -771,7 +771,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     const oldSrcFile = (oldSrc?.data as Record<string, unknown> | undefined)?.configFile as string | undefined;
     const oldTgtFile = (oldTgt?.data as Record<string, unknown> | undefined)?.configFile as string | undefined;
     if (oldSrcFile && oldTgtFile && oldSrcFile !== oldTgtFile) {
-      const oldSrcPrimary = Boolean((oldSrc?.data as Record<string, unknown> | undefined)?.isPrimary) || oldSrcFile === 'printer.cfg';
+      const oldSrcPrimary = Boolean((oldSrc?.data as Record<string, unknown> | undefined)?.isPrimary) || basenameOf(oldSrcFile) === 'printer.cfg';
       if (oldSrcPrimary) {
         configStore.removeInclude(oldSrcFile, oldTgtFile);
       } else {
@@ -1621,7 +1621,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       // Empty-file + reference cleanup, per file actually touched (printer.cfg exempt)
       const cleanupIfEmpty = (file: string) => {
         const usedFile = useConfigStore.getState().configFiles[file];
-        if (usedFile && usedFile.sections.length === 0 && file !== 'printer.cfg') {
+        if (usedFile && usedFile.sections.length === 0 && basenameOf(file) !== 'printer.cfg') {
           // Check no hardware nodes still reference this file
           const stillReferenced = get().nodes.some(
             (n) => n.type === 'hardware' && (n.data as Record<string, unknown>).configFile === file,

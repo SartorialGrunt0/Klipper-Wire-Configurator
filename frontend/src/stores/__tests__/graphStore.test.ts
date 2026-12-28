@@ -2623,4 +2623,39 @@ describe('main-file detection by basename (R2A)', () => {
     const subSecs = useConfigStore.getState().configFiles['proj/sub.cfg'].sections;
     expect(subSecs.some((s) => s.section_type === 'include')).toBe(false);
   });
+
+  // R3-1: the edge-DELETE path shares the basename law — deleting a legacy
+  // holder→included edge in a prefixed-key project must comment the include
+  // in the MAIN file, not hunt for it in the included file.
+  it('edge delete in a prefixed-key project comments the include in the MAIN file (#R3-1)', () => {
+    useConfigStore.getState().setConfigFile('proj/printer.cfg', {
+      filename: 'proj/printer.cfg',
+      sections: [
+        { section_type: 'include', section_name: 'proj/sub.cfg', full_header: 'include proj/sub.cfg', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false },
+        { section_type: 'mcu', section_name: '', full_header: 'mcu', line_number: 2, params: [], header_comments: [], trailing_comments: [], is_commented_out: false },
+      ],
+      includes: ['proj/sub.cfg'], header_comments: [], raw_text: '',
+    });
+    useConfigStore.getState().setConfigFile('proj/sub.cfg', {
+      filename: 'proj/sub.cfg',
+      sections: [{ section_type: 'mcu', section_name: 'sub', full_header: 'mcu sub', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false }],
+      includes: [], header_comments: [], raw_text: '',
+    });
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('main', { configFile: 'proj/printer.cfg' }),
+        makeHwNode('subcard', { configFile: 'proj/sub.cfg', mcuName: 'sub', hardwareType: 'expander' }),
+      ],
+      edges: [],
+    });
+    useGraphStore.getState().addConfigurationEdge('main', 'subcard', 'toolhead');
+    const edgeId = useGraphStore.getState().edges[0].id;
+
+    useGraphStore.getState().onEdgesChange([{ type: 'remove', id: edgeId }]);
+
+    const includeSec = useConfigStore.getState().configFiles['proj/printer.cfg'].sections.find((s) => s.section_type === 'include');
+    expect(includeSec?.is_commented_out).toBe(true);
+    const subSecs = useConfigStore.getState().configFiles['proj/sub.cfg'].sections;
+    expect(subSecs.some((s) => s.section_type === 'include')).toBe(false);
+  });
 });

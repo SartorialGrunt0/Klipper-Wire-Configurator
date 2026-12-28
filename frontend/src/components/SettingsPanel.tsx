@@ -971,8 +971,8 @@ export default function SettingsPanel() {
       const srcFile = (srcNode?.data as Record<string, unknown> | undefined)?.configFile as string | undefined;
       const tgtFile = (tgtNode?.data as Record<string, unknown> | undefined)?.configFile as string | undefined;
       // Include direction: the primary file includes the non-primary one
-      const srcIsPrimary = !!(srcNode?.data as Record<string, unknown> | undefined)?.isPrimary || srcFile === 'printer.cfg';
-      const tgtIsPrimary = !!(tgtNode?.data as Record<string, unknown> | undefined)?.isPrimary || tgtFile === 'printer.cfg';
+      const srcIsPrimary = !!(srcNode?.data as Record<string, unknown> | undefined)?.isPrimary || basename(srcFile ?? '') === 'printer.cfg';
+      const tgtIsPrimary = !!(tgtNode?.data as Record<string, unknown> | undefined)?.isPrimary || basename(tgtFile ?? '') === 'printer.cfg';
       const includingFile = srcIsPrimary && !tgtIsPrimary ? srcFile : tgtFile;
       const includedFile = srcIsPrimary && !tgtIsPrimary ? tgtFile : srcFile;
       return (
@@ -1038,7 +1038,7 @@ export default function SettingsPanel() {
                 useGraphStore.getState().removeEdge(configEdge.id);
                 // Comment out the include in the primary file (direction-agnostic)
                 if (srcFile && tgtFile && srcFile !== tgtFile) {
-                  const srcIsPrimary2 = !!(srcNode?.data as Record<string, unknown> | undefined)?.isPrimary || srcFile === 'printer.cfg';
+                  const srcIsPrimary2 = !!(srcNode?.data as Record<string, unknown> | undefined)?.isPrimary || basename(srcFile ?? '') === 'printer.cfg';
                   if (srcIsPrimary2) {
                     useConfigStore.getState().removeInclude(srcFile, tgtFile);
                   } else {
