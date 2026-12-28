@@ -408,7 +408,10 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
   onConnect: (connection) => {
     if (!connection.source || !connection.target) return;
-    get().pushHistory();
+    // #75: a rejected drop must never arm undo — both guards below sit ABOVE
+    // pushHistory (a late guard snapshots the drop and breaks its own pin).
+    // Same-node drop: nothing to connect.
+    if (connection.source === connection.target) return;
     const { nodes, edges } = get();
     const sourceNode = nodes.find((n) => n.id === connection.source);
     const targetNode = nodes.find((n) => n.id === connection.target);
@@ -418,6 +421,20 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     const tgtType = targetNode.type;
     const srcData = sourceNode.data as Record<string, unknown>;
     const tgtData = targetNode.data as Record<string, unknown>;
+
+    // rev-2 F09 + rev-3 R2-4: node identity is NOT enough. Two hardware cards
+    // sharing one config file (the named-mainboard [mcu] + [mcu x] shape) would
+    // write [include printer.cfg] INTO printer.cfg — a file-level self-include
+    // the re-home scan below cannot catch. SBC pairs sharing printer.cfg still
+    // pass: they belong to the comm branch, where they legitimately cohabit.
+    if (srcType === 'hardware' && tgtType === 'hardware' &&
+      srcData.hardwareType !== 'sbc' && tgtData.hardwareType !== 'sbc') {
+      const srcFileBase = (((srcData.configFile as string) || '').split(/[\\/]/).pop() ?? '');
+      const tgtFileBase = (((tgtData.configFile as string) || '').split(/[\\/]/).pop() ?? '');
+      if (srcFileBase !== '' && srcFileBase === tgtFileBase) return;
+    }
+
+    get().pushHistory();
 
     // Sub-component/feature → hardware: relationship is now established via parentId, ignore
     if ((srcType === 'subComponent' || srcType === 'feature') && tgtType === 'hardware') {
@@ -496,11 +513,48 @@ export const useGraphStore = create<GraphState>((set, get) => ({
           // Include handling:
           // - If one side is primary/printer.cfg, always include non-primary in printer.cfg.
           // - Otherwise preserve drag direction (target includes source).
-          if (srcIsPrimary && !tgtIsPrimary) {
-            useConfigStore.getState().addInclude(srcConfigFile, tgtConfigFile);
-          } else {
-            useConfigStore.getState().addInclude(tgtConfigFile, srcConfigFile);
+          // #75: ONE FILE, ONE HOLDER. Decide the pair ONCE here so the re-home
+          // scan below and the addInclude write cannot diverge.
+          const swapPair = srcIsPrimary && !tgtIsPrimary;
+          const holderFile = swapPair ? srcConfigFile : tgtConfigFile;
+          const includedFile = swapPair ? tgtConfigFile : srcConfigFile;
+          // #75: re-home like a wire move — comment the included file out of
+          // every holder that still lists it (removeInclude idiom = comment,
+          // undo re-activates in place) and drop the now-stale configuration
+          // edges, BEFORE writing the new include.
+          const configStore = useConfigStore.getState();
+          const includedBase = includedFile.split(/[\\/]/).pop();
+          for (const [holderPath, holderCfg] of Object.entries(configStore.configFiles)) {
+            // rev-2 F11: NO skip for the destination file — a different path
+            // spelling of the same basename ('./sub/A.cfg' vs 'sub/A.cfg')
+            // there would survive a string-keyed dedupe and leave TWO active
+            // includes in one file. Comment every basename match EVERYWHERE,
+            // then addInclude re-activates/writes exactly ONE in the new holder.
+            const holderSec = holderCfg.sections.find((sec) =>
+              sec.section_type === 'include' && !sec.is_commented_out &&
+              sec.section_name.split(/[\\/]/).pop() === includedBase);
+            if (!holderSec) continue;
+            // removeInclude matches the holder's OWN stored pattern string,
+            // which may differ from the new holder's spelling — pass section_name.
+            configStore.removeInclude(holderPath, holderSec.section_name);
+            // rev-3 R2-5: basename filter-then-prefer-isPrimary — a variable-
+            // equality find can return the SBC on printer.cfg (the builder
+            // inserts it FIRST).
+            const holderBase = holderPath.replace(/^.*[\\/]/, '');
+            const holderCands = get().nodes.filter((n) => n.type === 'hardware' &&
+              ((((n.data as Record<string, unknown>).configFile as string) || '').replace(/^.*[\\/]/, '') === holderBase));
+            const holderId = (holderCands.find((n) => (n.data as Record<string, unknown>).isPrimary)
+              ?? holderCands.find((n) => (n.data as Record<string, unknown>).hardwareType !== 'sbc')
+              ?? holderCands[0])?.id;
+            if (holderId) set((s) => ({ edges: s.edges.filter((e) =>
+              // Either direction of the stale pair dies; the edge just written
+              // for the NEW holder is not stale — the mirror must stay
+              // complete for it (law 4).
+              e.id === id || (e.data as Record<string, unknown>)?.edgeType !== 'configuration' ||
+              !((e.source === normalizedSource && e.target === holderId) ||
+                (e.source === holderId && e.target === normalizedSource))) }));
           }
+          useConfigStore.getState().addInclude(holderFile, includedFile);
         }
       }
       return;

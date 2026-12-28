@@ -2078,3 +2078,126 @@ describe('reparentNode across include files (#85)', () => {
     expect(useConfigStore.getState().configFiles['aux_fan.cfg']).toBeUndefined();
   });
 });
+
+// #75: configuration links re-home the included file; self-connect rejected.
+describe('graphStore configuration re-home + self-connect (#75)', () => {
+  it('connecting an already-included node to a new holder comments the OLD include and re-homes (#75)', () => {
+    useConfigStore.getState().setConfigFile('printer.cfg', {
+      filename: 'printer.cfg',
+      sections: [
+        { section_type: 'include', section_name: 'toolhead.cfg', full_header: 'include toolhead.cfg', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false },
+        { section_type: 'mcu', section_name: '', full_header: 'mcu', line_number: 2, params: [], header_comments: [], trailing_comments: [], is_commented_out: false },
+        { section_type: 'printer', section_name: '', full_header: 'printer', line_number: 3, params: [], header_comments: [], trailing_comments: [], is_commented_out: false },
+      ],
+      includes: ['toolhead.cfg'], header_comments: [],
+      raw_text: '[include toolhead.cfg]\n[mcu]\n[printer]\n',
+    });
+    useConfigStore.getState().setConfigFile('toolhead.cfg', {
+      filename: 'toolhead.cfg',
+      sections: [{ section_type: 'mcu', section_name: 'toolhead', full_header: 'mcu toolhead', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false }],
+      includes: [], header_comments: [], raw_text: '[mcu toolhead]\n',
+    });
+    useConfigStore.getState().setConfigFile('secondary.cfg', {
+      filename: 'secondary.cfg',
+      sections: [{ section_type: 'mcu', section_name: 'secondary', full_header: 'mcu secondary', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false }],
+      includes: [], header_comments: [], raw_text: '[mcu secondary]\n',
+    });
+    useConfigStore.getState().markClean();
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('sbc', { configFile: 'printer.cfg', hardwareType: 'sbc', mcuName: 'host_mcu' }),
+        makeHwNode('mainboard', { configFile: 'printer.cfg' }),
+        makeHwNode('toolhead', { configFile: 'toolhead.cfg', hardwareType: 'toolhead' }),
+        makeHwNode('secondary', { configFile: 'secondary.cfg', hardwareType: 'toolhead' }),
+      ],
+      edges: [], selectedNodeId: null,
+    });
+    // Pre-existing configuration edge toolhead -> mainboard (builder-made, no history).
+    useGraphStore.getState().addConfigurationEdge('toolhead', 'mainboard', 'toolhead');
+    undoStack.length = 0; redoStack.length = 0;
+    useGraphStore.setState({ canUndo: false, canRedo: false });
+
+    useGraphStore.getState().onConnect({ source: 'toolhead', target: 'secondary', sourceHandle: null, targetHandle: null });
+
+    const printerCfg = useConfigStore.getState().configFiles['printer.cfg'];
+    expect(printerCfg.sections[0].is_commented_out).toBe(true);
+    expect(printerCfg.includes).toEqual([]);
+    const secondaryCfg = useConfigStore.getState().configFiles['secondary.cfg'];
+    expect(secondaryCfg.sections.some((s) => s.section_type === 'include' && s.section_name === 'toolhead.cfg' && !s.is_commented_out)).toBe(true);
+    // Exactly ONE configuration edge touching toolhead, and the old one is gone.
+    const touching = useGraphStore.getState().edges.filter((e) =>
+      (e.data as Record<string, unknown>)?.edgeType === 'configuration' &&
+      (e.source === 'toolhead' || e.target === 'toolhead'));
+    expect(touching).toHaveLength(1);
+    expect(touching[0].source).toBe('toolhead');
+    expect(touching[0].target).toBe('secondary');
+    expect(useGraphStore.getState().edges.some((e) =>
+      (e.source === 'toolhead' && e.target === 'mainboard') ||
+      (e.source === 'mainboard' && e.target === 'toolhead'))).toBe(false);
+
+    // Undo restores the printer.cfg include IN PLACE (re-activated, same order).
+    useGraphStore.getState().undo();
+    const undone = useConfigStore.getState().configFiles['printer.cfg'];
+    expect(undone.sections[0].section_type).toBe('include');
+    expect(undone.sections[0].is_commented_out).toBe(false);
+  });
+
+  it('self-connect is a no-op (no edge, no self-include, no history push)', () => {
+    useConfigStore.getState().setConfigFile('printer.cfg', {
+      filename: 'printer.cfg',
+      sections: [{ section_type: 'mcu', section_name: '', full_header: 'mcu', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false }],
+      includes: [], header_comments: [], raw_text: '[mcu]\n',
+    });
+    useConfigStore.getState().markClean();
+    useGraphStore.setState({ nodes: [makeHwNode('hw1')], edges: [], selectedNodeId: null });
+    undoStack.length = 0; redoStack.length = 0;
+    useGraphStore.setState({ canUndo: false, canRedo: false });
+    const edgesBefore = useGraphStore.getState().edges;
+
+    useGraphStore.getState().onConnect({ source: 'hw1', target: 'hw1', sourceHandle: null, targetHandle: null });
+
+    expect(useGraphStore.getState().edges).toBe(edgesBefore);
+    const cf = useConfigStore.getState().configFiles['printer.cfg'];
+    expect(cf.includes).toEqual([]);
+    expect(cf.sections.some((s) => s.section_type === 'include')).toBe(false);
+    expect(undoStack.length).toBe(0);
+    expect(useGraphStore.getState().canUndo).toBe(false);
+  });
+
+  it('a trace line between TWO nodes that share one config file is a no-op (rev-2 F09)', () => {
+    useConfigStore.getState().setConfigFile('printer.cfg', {
+      filename: 'printer.cfg',
+      sections: [
+        { section_type: 'mcu', section_name: '', full_header: 'mcu', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false },
+        { section_type: 'mcu', section_name: 'board2', full_header: 'mcu board2', line_number: 3, params: [], header_comments: [], trailing_comments: [], is_commented_out: false },
+      ],
+      includes: [], header_comments: [], raw_text: '[mcu]\n\n[mcu board2]\n',
+    });
+    useConfigStore.getState().markClean();
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('board2', { configFile: 'printer.cfg', mcuName: 'board2' }),
+        makeHwNode('main', { configFile: 'printer.cfg' }),
+      ],
+      edges: [], selectedNodeId: null,
+    });
+    undoStack.length = 0; redoStack.length = 0;
+    useGraphStore.setState({ canUndo: false, canRedo: false });
+    const edgesBefore = useGraphStore.getState().edges;
+
+    useGraphStore.getState().onConnect({ source: 'board2', target: 'main', sourceHandle: null, targetHandle: null });
+
+    expect(useGraphStore.getState().edges).toBe(edgesBefore);
+    const cf = useConfigStore.getState().configFiles['printer.cfg'];
+    expect(cf.includes).toEqual([]);
+    expect(cf.sections.some((s) => s.section_type === 'include')).toBe(false);
+    expect(undoStack.length).toBe(0);
+    expect(useGraphStore.getState().canUndo).toBe(false);
+
+    // SBC pairs sharing printer.cfg still pass (comm branch, not config).
+    useGraphStore.getState().addNode(makeHwNode('sbc', { configFile: 'printer.cfg', hardwareType: 'sbc', mcuName: 'host_mcu' }));
+    useGraphStore.getState().onConnect({ source: 'sbc', target: 'main', sourceHandle: null, targetHandle: null });
+    expect(useGraphStore.getState().edges).toHaveLength(1);
+    expect((useGraphStore.getState().edges[0].data as Record<string, unknown>).edgeType).toBe('communication');
+  });
+});
