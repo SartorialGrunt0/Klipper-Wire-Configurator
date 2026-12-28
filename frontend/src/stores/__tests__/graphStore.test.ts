@@ -2201,3 +2201,361 @@ describe('graphStore configuration re-home + self-connect (#75)', () => {
     expect((useGraphStore.getState().edges[0].data as Record<string, unknown>).edgeType).toBe('communication');
   });
 });
+
+// Round-1 review batch A: the direction law (included → holder ⇒ PRIMARY on
+// the TARGET side) must hold after a re-point in EITHER draw direction, and a
+// legacy holder→included edge left by pre-fix syncs must be retired by the
+// mirror in either stored direction (T3 — the direction-blind branch).
+describe('repoint direction law + legacy retire (A1/T3)', () => {
+  function primaryPairFixture() {
+    useConfigStore.getState().setConfigFile('printer.cfg', {
+      filename: 'printer.cfg',
+      sections: [
+        { section_type: 'include', section_name: 'toolhead_board.cfg', full_header: 'include toolhead_board.cfg', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false },
+        { section_type: 'mcu', section_name: '', full_header: 'mcu', line_number: 2, params: [], header_comments: [], trailing_comments: [], is_commented_out: false },
+      ],
+      includes: ['toolhead_board.cfg'], header_comments: [], raw_text: '',
+    });
+    useConfigStore.getState().setConfigFile('toolhead_board.cfg', {
+      filename: 'toolhead_board.cfg',
+      sections: [{ section_type: 'mcu', section_name: 'toolhead', full_header: 'mcu toolhead', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false }],
+      includes: [], header_comments: [], raw_text: '',
+    });
+    useConfigStore.getState().setConfigFile('expander.cfg', {
+      filename: 'expander.cfg',
+      sections: [{ section_type: 'mcu', section_name: 'expander', full_header: 'mcu expander', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false }],
+      includes: [], header_comments: [], raw_text: '',
+    });
+    useConfigStore.getState().markClean();
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('mainboard', { configFile: 'printer.cfg', isPrimary: true }),
+        makeHwNode('toolhead', { configFile: 'toolhead_board.cfg', hardwareType: 'toolhead' }),
+        makeHwNode('expander', { configFile: 'expander.cfg', hardwareType: 'expander' }),
+      ],
+      edges: [],
+    });
+    return useGraphStore.getState().addConfigurationEdge('toolhead', 'mainboard', 'toolhead');
+  }
+
+  it('repointConfigEdge keeps the PRIMARY on the TARGET side in either draw (#A1)', () => {
+    const edgeId = primaryPairFixture();
+
+    // Drawn primary → secondary: the stored pair must FLIP so the primary ends
+    // on the target (included → holder law — the builder/onConnect/sync law).
+    useGraphStore.getState().repointConfigEdge(edgeId, 'mainboard', 'expander');
+    let edge = useGraphStore.getState().edges.find((e) => e.id === edgeId)!;
+    expect(edge.source).toBe('expander');
+    expect(edge.target).toBe('mainboard');
+
+    // Drawn secondary → primary keeps the same normalized pair.
+    useGraphStore.getState().repointConfigEdge(edgeId, 'expander', 'mainboard');
+    edge = useGraphStore.getState().edges.find((e) => e.id === edgeId)!;
+    expect(edge.source).toBe('expander');
+    expect(edge.target).toBe('mainboard');
+  });
+
+  it('sync retires a stale include edge in EITHER stored direction (#T3)', () => {
+    for (const [source, target] of [['sub', 'mainboard'], ['mainboard', 'sub']] as const) {
+      useConfigStore.getState().setConfigFile('printer.cfg', {
+        filename: 'printer.cfg',
+        sections: [
+          // The include line is GONE (commented by the earlier delete):
+          { section_type: 'include', section_name: 'sub.cfg', full_header: 'include sub.cfg', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: true },
+          { section_type: 'mcu', section_name: '', full_header: 'mcu', line_number: 2, params: [], header_comments: [], trailing_comments: [], is_commented_out: false },
+        ],
+        includes: [], header_comments: [], raw_text: '',
+      });
+      useConfigStore.getState().setConfigFile('sub.cfg', {
+        filename: 'sub.cfg',
+        sections: [{ section_type: 'mcu', section_name: 'sub', full_header: 'mcu sub', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false }],
+        includes: [], header_comments: [], raw_text: '',
+      });
+      useGraphStore.setState({
+        nodes: [
+          makeHwNode('mainboard', { configFile: 'printer.cfg', isPrimary: true }),
+          makeHwNode('sub', { configFile: 'sub.cfg', mcuName: 'sub' }),
+        ],
+        edges: [],
+      });
+      // Plant the edge — the second leg stores it holder→included, the
+      // PRE-fix direction the ownership guard must still recognize.
+      useGraphStore.getState().addConfigurationEdge(source, target, 'toolhead');
+      useGraphStore.getState().syncGraphWithConfig('printer.cfg');
+      expect(useGraphStore.getState().edges).toHaveLength(0);
+    }
+  });
+});
+
+// A4: the reparent decision map must key by FILE, not bare sectionIdentity —
+// two children with equal header+line in DIFFERENT files cannot shadow each
+// other (graphSectionIdentity itself stays untouched).
+describe('reparent decision map keys by file (A4)', () => {
+  it('cross-file children with EQUAL identity each move their own section (#A4)', () => {
+    const dup = { section_type: 'fan_generic', section_name: '_dup', full_header: 'fan_generic _dup', line_number: 7, params: [], header_comments: [], trailing_comments: [], is_commented_out: false };
+    useConfigStore.getState().setConfigFile('printer.cfg', { filename: 'printer.cfg', sections: [{ ...dup }], includes: [], header_comments: [], raw_text: '' });
+    useConfigStore.getState().setConfigFile('aux_fan.cfg', { filename: 'aux_fan.cfg', sections: [{ ...dup }], includes: [], header_comments: [], raw_text: '' });
+    useConfigStore.getState().setConfigFile('EBB.cfg', { filename: 'EBB.cfg', sections: [], includes: [], header_comments: [], raw_text: '' });
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('hw-main', { configFile: 'printer.cfg', mcuName: 'main' }),
+        makeHwNode('hw-tool', { configFile: 'EBB.cfg', mcuName: 'tool', hardwareType: 'expander' }),
+        {
+          id: 'dupes', type: 'group', position: { x: CHILD_LEFT_X, y: 150 }, parentId: 'hw-main',
+          data: {
+            label: 'Dupes', componentGroup: 'fan', isFeature: false, configFile: 'printer.cfg',
+            children: [
+              { sectionType: 'fan_generic', label: 'dup-a', sectionHeader: 'fan_generic _dup', sectionLineNumber: 7, isFeature: false, configFile: 'printer.cfg', params: [] },
+              { sectionType: 'fan_generic', label: 'dup-b', sectionHeader: 'fan_generic _dup', sectionLineNumber: 7, isFeature: false, configFile: 'aux_fan.cfg', params: [] },
+            ],
+            hasErrors: false,
+          },
+        } as unknown as AppNode,
+      ],
+      edges: [],
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    useGraphStore.getState().reparentNode('dupes', 'hw-tool', { x: 400, y: 400 });
+
+    const files = useConfigStore.getState().configFiles;
+    expect(files['printer.cfg']?.sections.some((s) => s.full_header === 'fan_generic _dup') ?? false).toBe(false);
+    expect(files['aux_fan.cfg']?.sections.some((s) => s.full_header === 'fan_generic _dup') ?? false).toBe(false);
+    expect(files['EBB.cfg'].sections.filter((s) => s.full_header === 'fan_generic _dup')).toHaveLength(2);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});
+
+// A5: same law as reparentNode (#79) — no-op guards return BEFORE pushHistory.
+describe('removeFromGroup history boundary (A5)', () => {
+  beforeEach(() => {
+    undoStack.length = 0;
+    redoStack.length = 0;
+    useGraphStore.setState({ canUndo: false, canRedo: false });
+  });
+
+  it('no-op removeFromGroup calls never arm undo; a real removal does (#A5)', () => {
+    const group: AppNode = {
+      id: 'g1', type: 'group', position: { x: CHILD_LEFT_X, y: 150 }, parentId: 'hw1',
+      data: {
+        label: 'Fans', componentGroup: 'fan', isFeature: false, configFile: 'printer.cfg',
+        children: [
+          { sectionType: 'fan', label: 'fan', sectionHeader: 'fan', sectionLineNumber: 1, isFeature: false, configFile: 'printer.cfg' },
+          { sectionType: 'fan', label: 'fan2', sectionHeader: 'fan_generic _f2', sectionLineNumber: 2, isFeature: false, configFile: 'printer.cfg' },
+        ],
+        hasErrors: false,
+      },
+    } as unknown as AppNode;
+    useGraphStore.setState({ nodes: [makeHwNode('hw1'), group], edges: [] });
+
+    useGraphStore.getState().removeFromGroup('ghost', 0); // unknown node
+    useGraphStore.getState().removeFromGroup('hw1', 0);   // not a group
+    useGraphStore.getState().removeFromGroup('g1', 5);   // index past the end
+    expect(useGraphStore.getState().canUndo).toBe(false);
+    expect(undoStack.length).toBe(0);
+
+    useGraphStore.getState().removeFromGroup('g1', 0);   // the REAL removal
+    expect(useGraphStore.getState().canUndo).toBe(true);
+  });
+});
+
+// A6: selectedEdgeId must never dangle after the edge dies (clearGraph + the
+// two edge-filter sites).
+describe('selectedEdgeId lifecycle (A6)', () => {
+  it('clearGraph clears nodes, edges AND the edge selection (#A6)', () => {
+    useGraphStore.setState({
+      nodes: [makeHwNode('n1'), makeHwNode('n2')],
+      edges: [makeEdge('e1', 'n1', 'n2')],
+      selectedEdgeId: 'e1',
+    });
+    useGraphStore.getState().clearGraph();
+    expect(useGraphStore.getState().selectedEdgeId).toBeNull();
+  });
+
+  it('the edge-filter sites null a dangling selection on remove (#A6)', () => {
+    // site 1 — onEdgesChange remove
+    useGraphStore.setState({
+      nodes: [makeHwNode('n1'), makeHwNode('n2')],
+      edges: [makeEdge('e1', 'n1', 'n2')],
+      selectedEdgeId: 'e1',
+    });
+    useGraphStore.getState().onEdgesChange([{ type: 'remove', id: 'e1' }]);
+    expect(useGraphStore.getState().selectedEdgeId).toBeNull();
+
+    // site 2 — removeNode cascade filters the selected edge away
+    useGraphStore.setState({
+      nodes: [makeHwNode('n1'), makeHwNode('n2')],
+      edges: [makeEdge('e1', 'n1', 'n2')],
+      selectedEdgeId: 'e1',
+    });
+    useGraphStore.getState().removeNode('n1');
+    expect(useGraphStore.getState().selectedEdgeId).toBeNull();
+  });
+});
+
+describe('onConnect primary leg + guard pins (T5, T12, T13)', () => {
+  beforeEach(() => {
+    undoStack.length = 0;
+    redoStack.length = 0;
+    useGraphStore.setState({ canUndo: false, canRedo: false });
+  });
+
+  it('connecting the PRIMARY as source re-homes the include into printer.cfg (#T5)', () => {
+    useConfigStore.getState().setConfigFile('printer.cfg', {
+      filename: 'printer.cfg',
+      sections: [{ section_type: 'mcu', section_name: '', full_header: 'mcu', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false }],
+      includes: [], header_comments: [], raw_text: '[mcu]\n',
+    });
+    useConfigStore.getState().setConfigFile('secondary.cfg', {
+      filename: 'secondary.cfg',
+      sections: [{ section_type: 'mcu', section_name: 'secondary', full_header: 'mcu secondary', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false }],
+      includes: [], header_comments: [], raw_text: '[mcu secondary]\n',
+    });
+    useConfigStore.getState().markClean();
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('mainboard', { configFile: 'printer.cfg', isPrimary: true }),
+        makeHwNode('secondary', { configFile: 'secondary.cfg', hardwareType: 'expander' }),
+      ],
+      edges: [],
+    });
+
+    // Drawn primary → secondary (the swapPair=true leg).
+    useGraphStore.getState().onConnect({ source: 'mainboard', target: 'secondary', sourceHandle: null, targetHandle: null });
+
+    const edge = useGraphStore.getState().edges.find((e) => (e.data as Record<string, unknown>)?.edgeType === 'configuration')!;
+    expect(edge.source).toBe('secondary');
+    expect(edge.target).toBe('mainboard');
+    // ONE FILE, ONE HOLDER: the include lands in the PRIMARY's file, never secondary.cfg.
+    const printerCfg = useConfigStore.getState().configFiles['printer.cfg'];
+    expect(printerCfg.includes).toEqual(['secondary.cfg']);
+    expect(useConfigStore.getState().configFiles['secondary.cfg'].includes).toEqual([]);
+  });
+
+  it('the re-home scan comments EVERY spelling of one basename (#T12)', () => {
+    useConfigStore.getState().setConfigFile('toolhead.cfg', {
+      filename: 'toolhead.cfg',
+      sections: [{ section_type: 'mcu', section_name: 'toolhead', full_header: 'mcu toolhead', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false }],
+      includes: [], header_comments: [], raw_text: '',
+    });
+    const holderWith = (filename: string, pattern: string) => ({
+      filename,
+      sections: [{ section_type: 'include', section_name: pattern, full_header: `include ${pattern}`, line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false }],
+      includes: ['toolhead.cfg'], header_comments: [], raw_text: '',
+    });
+    useConfigStore.getState().setConfigFile('cfg/a.cfg', holderWith('cfg/a.cfg', 'toolhead.cfg') as never);
+    useConfigStore.getState().setConfigFile('./cfg/a.cfg', holderWith('./cfg/a.cfg', 'cfg/toolhead.cfg') as never);
+    useConfigStore.getState().setConfigFile('secondary.cfg', {
+      filename: 'secondary.cfg',
+      sections: [{ section_type: 'mcu', section_name: 'secondary', full_header: 'mcu secondary', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false }],
+      includes: [], header_comments: [], raw_text: '',
+    });
+    useConfigStore.getState().markClean();
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('toolhead', { configFile: 'toolhead.cfg', hardwareType: 'toolhead' }),
+        makeHwNode('secondary', { configFile: 'secondary.cfg', hardwareType: 'expander' }),
+      ],
+      edges: [],
+    });
+
+    useGraphStore.getState().onConnect({ source: 'toolhead', target: 'secondary', sourceHandle: null, targetHandle: null });
+
+    // Both spellings of the SAME file got commented — a string-keyed dedupe
+    // would have let one active include survive (rev-2 F11).
+    for (const key of ['cfg/a.cfg', './cfg/a.cfg']) {
+      const cf = useConfigStore.getState().configFiles[key];
+      expect(cf.sections.every((s) => s.section_type !== 'include' || s.is_commented_out)).toBe(true);
+    }
+    expect(useConfigStore.getState().configFiles['secondary.cfg'].includes).toEqual(['toolhead.cfg']);
+  });
+
+  it('an SBC self-connect is rejected by the same-node guard (#T13)', () => {
+    // Single-SBC fixture: the F09 same-FILE guard CANNOT fire here (it skips
+    // SBC pairs) — only the same-node guard stands between this drop and an
+    // [include printer.cfg] self-write.
+    useConfigStore.getState().setConfigFile('printer.cfg', {
+      filename: 'printer.cfg',
+      sections: [{ section_type: 'mcu', section_name: 'host_mcu', full_header: 'mcu host_mcu', line_number: 1, params: [{ key: 'serial', value: '/tmp/klipper_host_mcu', is_commented_out: false, comment: '', separator: ':' }], header_comments: [], trailing_comments: [], is_commented_out: false }],
+      includes: [], header_comments: [], raw_text: '',
+    });
+    useConfigStore.getState().markClean();
+    useGraphStore.setState({
+      nodes: [makeHwNode('sbc', { configFile: 'printer.cfg', hardwareType: 'sbc', mcuName: 'host_mcu' })],
+      edges: [],
+    });
+    const edgesBefore = useGraphStore.getState().edges;
+
+    useGraphStore.getState().onConnect({ source: 'sbc', target: 'sbc', sourceHandle: null, targetHandle: null });
+
+    expect(useGraphStore.getState().edges).toBe(edgesBefore);
+    expect(useConfigStore.getState().configFiles['printer.cfg'].includes).toEqual([]);
+    expect(undoStack.length).toBe(0);
+    expect(useGraphStore.getState().canUndo).toBe(false);
+  });
+});
+
+describe('reparent pin legs (T7, T10)', () => {
+  it('same-file MCU change rewrites pins in the CHILD file, not the parent file (#T7)', () => {
+    useConfigStore.getState().setConfigFile('printer.cfg', {
+      filename: 'printer.cfg',
+      sections: [{ section_type: 'fan_generic', section_name: '_own', full_header: 'fan_generic _own', line_number: 3, params: [{ key: 'pin', value: 'main:PF1', is_commented_out: false, comment: '', separator: ':' }], header_comments: [], trailing_comments: [], is_commented_out: false }],
+      includes: [], header_comments: [], raw_text: '',
+    });
+    useConfigStore.getState().setConfigFile('aux_fan.cfg', {
+      filename: 'aux_fan.cfg',
+      sections: [{ section_type: 'fan_generic', section_name: 'Aux_Fan', full_header: 'fan_generic Aux_Fan', line_number: 1, params: [{ key: 'pin', value: 'main:PA5', is_commented_out: false, comment: '', separator: ':' }], header_comments: [], trailing_comments: [], is_commented_out: false }],
+      includes: [], header_comments: [], raw_text: '',
+    });
+    useGraphStore.setState({
+      nodes: [
+        // SAME configFile, different MCU — the same-file MCU-change branch.
+        makeHwNode('hw-main', { configFile: 'printer.cfg', mcuName: 'main' }),
+        makeHwNode('hw-tool', { configFile: 'printer.cfg', mcuName: 'tool', hardwareType: 'expander' }),
+        {
+          id: 'auxgroup', type: 'group', position: { x: CHILD_LEFT_X, y: 150 }, parentId: 'hw-main',
+          data: {
+            label: 'Aux', componentGroup: 'fan', isFeature: false, configFile: 'printer.cfg',
+            children: [
+              { sectionType: 'fan_generic', label: 'Aux_Fan', sectionHeader: 'fan_generic Aux_Fan', sectionLineNumber: 1, isFeature: false, configFile: 'aux_fan.cfg', params: [] },
+            ],
+            hasErrors: false,
+          },
+        } as unknown as AppNode,
+      ],
+      edges: [],
+    });
+
+    useGraphStore.getState().reparentNode('auxgroup', 'hw-tool', { x: 0, y: 0 });
+
+    // The rewrite used reparentSource's srcFile (aux_fan.cfg) — the section
+    // STAYS in its file, pin-rewritten; the parent file's copy is untouched.
+    const aux = useConfigStore.getState().configFiles['aux_fan.cfg'];
+    const auxSec = aux.sections.find((s) => s.full_header === 'fan_generic Aux_Fan')!;
+    expect(auxSec).toBeDefined();
+    expect(auxSec.params.map((p) => p.value)).toEqual(['tool:PA5']);
+    const printer = useConfigStore.getState().configFiles['printer.cfg'];
+    expect(printer.sections.find((s) => s.full_header === 'fan_generic _own')!.params.map((p) => p.value)).toEqual(['main:PF1']);
+  });
+
+  it('Delete-key batch retires a GRANDCHILD through the full closure (T10)', () => {
+    const group: AppNode = {
+      id: 'g1', type: 'group', position: { x: CHILD_LEFT_X, y: 150 }, parentId: 'hw1',
+      data: { label: 'Fans', componentGroup: 'fan', isFeature: false, configFile: 'printer.cfg', children: [], hasErrors: false },
+    } as unknown as AppNode;
+    useGraphStore.setState({
+      nodes: [makeHwNode('hw1'), group, makeChildNode('gc1', 'g1', 'fan_generic _gc')],
+      edges: [],
+      selectedNodeId: 'gc1',
+    });
+
+    // Delete-key removes the ROOT container — gc1 died transitively (#84 shape,
+    // Delete-key batch path). Like the removeNode cascade, the batch leaves the
+    // dead bodies in the array; the LAW is that selection never names one.
+    useGraphStore.getState().onNodesChange([{ type: 'remove', id: 'hw1' }]);
+
+    const s = useGraphStore.getState();
+    expect(s.selectedNodeId).toBeNull();
+  });
+});

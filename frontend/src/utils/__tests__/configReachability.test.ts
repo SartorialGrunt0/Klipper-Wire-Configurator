@@ -196,4 +196,27 @@ describe('reachableViaConfigEdges', () => {
     const edges = [configEdge('a', 'mainboard'), configEdge('b', 'a'), configEdge('a', 'b')];
     expect(reachableViaConfigEdges('b', nodes, edges)).toBe(true);
   });
+
+  it('a second hardware card SHARING the primary file is reachable with no edge (#A2)', () => {
+    // printer.cfg hosts the primary mainboard AND a second MCU card; the
+    // builder/onConnect deliberately never draw config edges inside one file,
+    // so the edge-only BFS must short-circuit on file identity — otherwise the
+    // builder/step-5 say "included" while the comm memo disables the line.
+    const nodes = [
+      hwNode('sbc', { hardwareType: 'sbc', configFile: 'printer.cfg' }),
+      hwNode('mainboard', { isPrimary: true, configFile: 'printer.cfg' }),
+      hwNode('board2', { configFile: 'printer.cfg', mcuName: 'board2' }),
+    ];
+    expect(reachableViaConfigEdges('board2', nodes, [])).toBe(true);
+
+    // Path-prefixed keys still agree via basename (webkitdirectory imports).
+    const prefixed = [
+      hwNode('mainboard', { isPrimary: true, configFile: 'project/printer.cfg' }),
+      hwNode('board2', { configFile: 'printer.cfg' }),
+    ];
+    expect(reachableViaConfigEdges('board2', prefixed, [])).toBe(true);
+
+    // Negative control: a DIFFERENT file still needs a real chain.
+    expect(reachableViaConfigEdges('board2', [hwNode('mainboard', { isPrimary: true }), hwNode('board2')], [])).toBe(false);
+  });
 });

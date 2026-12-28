@@ -412,3 +412,66 @@ describe('buildProjectGraph primary-MCU flag (#66)', () => {
     expect(primaryFlags(store)).toHaveLength(0);
   });
 });
+
+/**
+ * #A3 — the mirror used to iterate ONLY files that declare an MCU, so a board
+ * hanging under an MCU-less middle file (printer.cfg → extras.cfg → board.cfg)
+ * got NO configuration edge: the builder said included (transitive), the
+ * edge-only BFS said unreachable, and the comm line rendered disabled. The
+ * mirror now attaches each MCU file to its NEAREST-ANCESTOR file that declares
+ * an MCU (chain root: the primary file) — and fileOwner uses the same rule.
+ */
+describe('buildProjectGraph chains through MCU-less files (#A3)', () => {
+  /** Mock-store ids are `hw_${n}` in addHardwareNode call order (SBC row first). */
+  function idOfHardwareLabel(store: ReturnType<typeof makeMockStore>) {
+    const hwOrder = store.calls.filter((c) => c.method === 'addHardwareNode');
+    return (label: string) => {
+      const idx = hwOrder.findIndex((c) => (c.args[0] === 'sbc' ? 'SBC' : c.args[1]) === label);
+      expect(idx).toBeGreaterThanOrEqual(0);
+      return `hw_${idx + 1}`;
+    };
+  }
+
+  function chainConfigs(): Record<string, ConfigFile> {
+    return {
+      'printer.cfg': config(
+        [
+          section({}),
+          section({ section_type: 'include', section_name: 'extras.cfg', full_header: 'include extras.cfg' }),
+        ],
+        { includes: ['extras.cfg'] },
+      ),
+      'extras.cfg': config(
+        [section({ section_type: 'include', section_name: 'board.cfg', full_header: 'include board.cfg' })],
+        { filename: 'extras.cfg', includes: ['board.cfg'] },
+      ),
+      'board.cfg': config(
+        [
+          section({ section_name: 'board', full_header: 'mcu board' }),
+          section({ section_type: 'extruder', full_header: 'extruder' }),
+        ],
+        { filename: 'board.cfg' },
+      ),
+    };
+  }
+
+  it('mirrors board → primary through the MCU-less middle file (nearest ancestor)', () => {
+    const store = makeMockStore();
+    buildProjectGraph(chainConfigs(), store, SCHEMAS);
+    const idOf = idOfHardwareLabel(store);
+    const configEdges = store.calls.filter((c) => c.method === 'addConfigurationEdge');
+    // Direction law holds: included → holder, holder = the chain ROOT file's
+    // primary node (extras.cfg declares no MCU — walk past it).
+    expect(configEdges.some((e) => e.args[0] === idOf('board') && e.args[1] === idOf('Mainboard'))).toBe(true);
+    // Comm line is NOT seeded disabled either (transitive include → enabled).
+    const commTo = store.calls.filter((c) => c.method === 'addCommunicationEdge' && c.args[1] === idOf('board'));
+    expect(commTo.length).toBeGreaterThan(0);
+    expect(commTo[commTo.length - 1].args[5]).toBe(false);
+    // The board card parents under the BOARD node (its own file's MCU), not
+    // the primary — fileOwner's first pass still owns declared files.
+    const subCalls = store.calls.filter((c) => c.method === 'addSubComponentNode');
+    const extruder = subCalls.find((c) => c.args[1] === 'extruder');
+    expect(extruder).toBeDefined();
+    expect(extruder!.args[0]).toBe(idOf('board'));
+  });
+});

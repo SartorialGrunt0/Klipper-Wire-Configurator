@@ -73,6 +73,11 @@ export function resolvePrimaryHardwareNode(nodes: AppNode[]): AppNode | undefine
  * of configuration edges (undirected BFS — a mirror chain counts whichever
  * direction each link was stored in)? Fail-OPEN: with no hardware node to root
  * a walk at all, nothing gets disabled (the memo's pre-#78 behavior).
+ * Same-FILE law (review A2): a second hardware card living in the PRIMARY's
+ * file (the named-mainboard [mcu x] shape) gets NO config edge — the mirror
+ * never draws edges inside one file — so co-located files short-circuit to
+ * reachable, matching the builder's transitive `included` and sync step 5's
+ * printer.cfg rule.
  */
 export function reachableViaConfigEdges(
   nodeId: string,
@@ -82,6 +87,12 @@ export function reachableViaConfigEdges(
   const root = resolvePrimaryHardwareNode(nodes);
   if (!root) return true;
   if (root.id === nodeId) return true;
+  const fileOf = (n: AppNode) => basenameOf(String((n.data as Record<string, unknown> | undefined)?.configFile ?? ''));
+  const rootFile = fileOf(root);
+  if (rootFile !== '') {
+    const self = nodes.find((n) => n.id === nodeId);
+    if (self && fileOf(self) === rootFile) return true;
+  }
   const adjacency = new Map<string, string[]>();
   const link = (a: string, b: string) => {
     const list = adjacency.get(a);

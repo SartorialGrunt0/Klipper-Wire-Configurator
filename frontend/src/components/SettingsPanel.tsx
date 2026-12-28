@@ -873,6 +873,9 @@ export default function SettingsPanel() {
                   <button
                     key={type}
                     onClick={() => {
+                      // #A8: clicking the ALREADY-ACTIVE type is a no-op — it must
+                      // not even arm undo (same law as the reparent/remove guards).
+                      if (type === commType) return;
                       useGraphStore.getState().pushHistory();
                       updateEdgeData(selectedEdgeId, { commType: type } as Partial<AppEdge['data']>);
                       // Toggle MCU params: comment/uncomment based on selected comm type.

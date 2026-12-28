@@ -218,7 +218,6 @@ export function buildProjectGraph(
   // included boards). Helper shared with the sync/memo consumers (#78).
   // Globs stay literal — documented conservative limit (rev-2 F14).
   // BASENAMES only, so path-prefixed filenames (webkitdirectory uploads) match.
-  const mainConfig = activeConfigs[mainFile];
   const includedBasenames = buildReachableIncludes(activeConfigs, mainFile);
   /** Returns true if the given filename is reachable from the main config. */
   const isIncluded = (filename: string): boolean => includedBasenames.has(basename(filename));
@@ -341,6 +340,59 @@ export function buildProjectGraph(
   }
   const sbcMcu = sbcInfos[0];
 
+  // ── Nearest-MCU-ancestor resolution (#A3) ──────────────────────────
+  // Reverse include graph over ALL files (every holderFile's ACTIVE [include]
+  // patterns, resolved by exact key or basename). The old passes iterated only
+  // printer.cfg's DIRECT includes / only files that DECLARE an MCU, so a board
+  // hanging under an MCU-less middle file (printer.cfg → extras.cfg →
+  // board.cfg) got neither a mirror edge nor the right file owner.
+  const parentsOf = new Map<string, string[]>();
+  for (const holderFile of activeFilenames) {
+    for (const inc of activeConfigs[holderFile]?.includes ?? []) {
+      const incFilename = inc.replace(/^.*[\\/]/, '');
+      const matchedFile = activeFilenames.find(
+        (fn) => fn === inc || fn === incFilename || fn.endsWith(`/${incFilename}`) || fn.endsWith(`\\${incFilename}`),
+      );
+      if (!matchedFile || matchedFile === holderFile) continue;
+      const list = parentsOf.get(matchedFile);
+      if (list) list.push(holderFile);
+      else parentsOf.set(matchedFile, [holderFile]);
+    }
+  }
+  const mcusByFile = new Map<string, McuInfo[]>();
+  for (const mcu of mcuInfos) {
+    const list = mcusByFile.get(mcu.sourceFile);
+    if (list) list.push(mcu);
+    else mcusByFile.set(mcu.sourceFile, [mcu]);
+  }
+  /**
+   * Node of the nearest ancestor file (BFS over reverse includes, cycle-safe)
+   * that declares an MCU. The primary file is the chain ROOT: reaching it
+   * resolves to the primary MCU node even when its [mcu] lives elsewhere
+   * (named-mainboard projects, #66). Undefined = no chain reaches an MCU.
+   */
+  const nearestMcuHolderNode = (fromFile: string): string | undefined => {
+    const visited = new Set<string>([fromFile]);
+    const queue: string[] = [...(parentsOf.get(fromFile) ?? [])];
+    while (queue.length > 0) {
+      const file = queue.shift() as string;
+      if (visited.has(file)) continue;
+      visited.add(file);
+      const candidates = mcusByFile.get(file);
+      if (candidates && candidates.length > 0) {
+        // Same holder resolution as the old mirror: filter-then-prefer-isPrimary.
+        const holder =
+          candidates.find((m) => m === primaryMcu) ??
+          candidates.find((m) => m.hwType !== 'sbc') ??
+          (file === mainFile ? primaryMcu : candidates[0]);
+        return holder.nodeId;
+      }
+      if (file === mainFile) return primaryMcu.nodeId;
+      queue.push(...(parentsOf.get(file) ?? []));
+    }
+    return undefined;
+  };
+
   // First pass: files with MCU sections own themselves
   for (const mcu of mcuInfos) {
     if (mcu.hwType !== 'sbc' && !fileOwner.has(mcu.sourceFile)) {
@@ -348,23 +400,12 @@ export function buildProjectGraph(
     }
   }
 
-  // Second pass: resolve include-only files
-  if (mainConfig) {
-    for (const inc of mainConfig.includes) {
-      const incFilename = inc.replace(/^.*[\\/]/, '');
-      const matchedFile = activeFilenames.find(
-        (fn) => fn === incFilename || fn === inc || fn.endsWith(`/${incFilename}`) || fn.endsWith(`\\${incFilename}`),
-      );
-      if (matchedFile && !fileOwner.has(matchedFile)) {
-        fileOwner.set(matchedFile, primaryMcu.nodeId);
-      }
-    }
-  }
-
-  // Remaining unassigned files → primary MCU (not SBC)
+  // Second pass (#A3): every remaining file attaches to the NEAREST ancestor
+  // file that declares an MCU — the same rule the mirror below uses — and to
+  // the primary MCU node (not SBC) when no include chain reaches one.
   for (const fn of activeFilenames) {
     if (!fileOwner.has(fn)) {
-      fileOwner.set(fn, primaryMcu.nodeId);
+      fileOwner.set(fn, nearestMcuHolderNode(fn) ?? primaryMcu.nodeId);
     }
   }
 
@@ -386,42 +427,32 @@ export function buildProjectGraph(
 
   const allMcuNames = mcuInfos.map((m) => m.name);
 
-  // Create configuration edges mirroring EVERY file's active [include]
-  // directives (#78 rev-2 F01: scanning only mainConfig.includes left nested
-  // includes — printer.cfg → A.cfg → B.cfg — with NO edge at boot, so the
-  // node-level BFS missed B and its comm line rendered disabled). Direction is
-  // ALWAYS `included → holder` (plan law 4, mirrors onConnect); primary-ness
-  // only picks WHICH node of the holder file carries the edge, resolved by
-  // filter-then-prefer-isPrimary: the holder file may host BOTH the primary
-  // mainboard and the SBC (graphBuilder inserts the SBC first — never let it
-  // win the edge).
+  // Create configuration edges mirroring the ACTIVE [include] directives of
+  // the WHOLE project (#78 rev-2 F01 + review #A3): every file with an MCU
+  // (reachable through MCU-less files or not) attaches to its NEAREST-ANCESTOR
+  // file that declares an MCU — scanning only MCU-declaring holders left
+  // chains like printer.cfg → extras.cfg(no MCU) → board.cfg with NO edge at
+  // boot, so the node-level BFS missed the board and its comm line rendered
+  // disabled. Direction is ALWAYS `included → holder` (plan law 4, mirrors
+  // onConnect); primary-ness only picks WHICH node of the holder file carries
+  // the edge, resolved by filter-then-prefer-isPrimary: the holder file may
+  // host BOTH the primary mainboard and the SBC (graphBuilder inserts the SBC
+  // first — never let it win the edge).
   {
     const mirroredPairs = new Set<string>();
-    const declaringFiles = new Set(mcuInfos.map((m) => m.sourceFile));
-    for (const holderFile of declaringFiles) {
-      const holderCfg = activeConfigs[holderFile];
-      if (!holderCfg) continue;
-      const holderCandidates = mcuInfos.filter((m) => m.sourceFile === holderFile);
-      const holderMcu =
-        holderCandidates.find((m) => m === primaryMcu)
-        ?? holderCandidates.find((m) => m.hwType !== 'sbc')
-        ?? holderCandidates[0];
-      if (!holderMcu) continue;
-      for (const inc of holderCfg.includes) {
-        const incFilename = inc.replace(/^.*[\\/]/, '');
-        const includedMcu = mcuInfos.find(
-          (m) => m.hwType !== 'sbc' && (
-            m.sourceFile === inc || m.sourceFile === incFilename ||
-            m.sourceFile.endsWith(`/${incFilename}`) || m.sourceFile.endsWith(`\\${incFilename}`)
-          ),
-        );
-        if (!includedMcu || includedMcu.nodeId === holderMcu.nodeId) continue;
-        const pairKey = [includedMcu.nodeId, holderMcu.nodeId].sort().join('>');
-        if (mirroredPairs.has(pairKey)) continue;
-        mirroredPairs.add(pairKey);
-        // Secondary MCUs sit right of their holder in the initial layout → left / right
-        graphStore.addConfigurationEdge(includedMcu.nodeId, holderMcu.nodeId, includedMcu.hwType, 'left', 'right');
-      }
+    for (const includedMcu of mcuInfos) {
+      if (includedMcu.hwType === 'sbc') continue;
+      // One mirror per included FILE: its first non-SBC MCU (the old holder
+      // loop resolved the same node when several MCUs share one file).
+      const fileMcus = mcusByFile.get(includedMcu.sourceFile) ?? [];
+      if (fileMcus.find((m) => m.hwType !== 'sbc') !== includedMcu) continue;
+      const holderNodeId = nearestMcuHolderNode(includedMcu.sourceFile);
+      if (!holderNodeId || holderNodeId === includedMcu.nodeId) continue;
+      const pairKey = [includedMcu.nodeId, holderNodeId].sort().join('>');
+      if (mirroredPairs.has(pairKey)) continue;
+      mirroredPairs.add(pairKey);
+      // Secondary MCUs sit right of their holder in the initial layout → left / right
+      graphStore.addConfigurationEdge(includedMcu.nodeId, holderNodeId, includedMcu.hwType, 'left', 'right');
     }
   }
 

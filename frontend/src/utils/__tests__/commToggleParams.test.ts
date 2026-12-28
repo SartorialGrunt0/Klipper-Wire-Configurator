@@ -87,4 +87,17 @@ describe('commToggleOps — comm-type toggle param ops (#76)', () => {
     const byKey = (ps: ParamLike[]) => [...ps].sort((a, b) => a.key.localeCompare(b.key));
     expect(byKey(applyType(rmFirst, 'usb'))).toEqual(byKey(applyType(rmLast, 'usb')));
   });
+
+  it('clicking the ALREADY-ACTIVE type yields zero toggle ops (A8 early-return predicate)', () => {
+    // The SettingsPanel comm-type button early-returns before pushHistory when
+    // the clicked type equals the edge's current one — this is the pure half of
+    // that law: an unchanged family (canbus→canbus, serial→uart/usb) must have
+    // nothing to toggle, which is what makes the early return a faithful no-op.
+    const canActive = [P('canbus_uuid'), P('canbus_interface'), P('serial', true), P('baud', true)];
+    expect(commToggleOps(canActive, 'canbus')).toEqual([]);
+    expect(applyType(canActive, 'canbus')).toEqual(canActive);
+    const serialActive = [P('serial'), P('canbus_uuid', true)];
+    expect(commToggleOps(serialActive, 'uart')).toEqual([]);
+    expect(commToggleOps(serialActive, 'usb')).toEqual([]);
+  });
 });

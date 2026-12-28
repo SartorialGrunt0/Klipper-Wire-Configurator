@@ -401,9 +401,16 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         }
       });
     }
-    set((s) => ({
-      edges: applyEdgeChanges(changes, s.edges) as AppEdge[],
-    }));
+    set((s) => {
+      const edges = applyEdgeChanges(changes, s.edges) as AppEdge[];
+      // A6: never leave selectedEdgeId pointing at an edge this batch removed.
+      return {
+        edges,
+        ...(s.selectedEdgeId !== null && !edges.some((e) => e.id === s.selectedEdgeId)
+          ? { selectedEdgeId: null }
+          : {}),
+      };
+    });
   },
 
   onConnect: (connection) => {
@@ -594,9 +601,14 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
     set((s) => {
       const removedIds = new Set(removedNodes.map((n) => n.id));
+      const keptEdges = s.edges.filter((e) => !removedIds.has(e.source) && !removedIds.has(e.target));
       return {
         nodes: s.nodes.filter((n) => !removedIds.has(n.id)),
-        edges: s.edges.filter((e) => !removedIds.has(e.source) && !removedIds.has(e.target)),
+        edges: keptEdges,
+        // A6: the cascade can filter away the selected edge — never let it dangle.
+        ...(s.selectedEdgeId !== null && !keptEdges.some((e) => e.id === s.selectedEdgeId)
+          ? { selectedEdgeId: null }
+          : {}),
       };
     });
 
@@ -760,15 +772,20 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       }
     }
 
-    // Update the edge to point at the new pair (normalized: included → primary)
+    // Update the edge to point at the new pair (normalized: included → holder,
+    // i.e. exactly one primary involved ⇒ source = NON-primary, target = the
+    // PRIMARY — the same law the builder, onConnect and the sync mirror use).
     const newSrc = nodes.find((n) => n.id === newSourceId);
     const newTgt = nodes.find((n) => n.id === newTargetId);
     const newSrcFile = (newSrc?.data as Record<string, unknown> | undefined)?.configFile as string | undefined;
     const newTgtFile = (newTgt?.data as Record<string, unknown> | undefined)?.configFile as string | undefined;
     const newSrcPrimary = Boolean((newSrc?.data as Record<string, unknown> | undefined)?.isPrimary) || newSrcFile === 'printer.cfg';
     const newTgtPrimary = Boolean((newTgt?.data as Record<string, unknown> | undefined)?.isPrimary) || newTgtFile === 'printer.cfg';
-    const normalizedSource = newTgtPrimary && !newSrcPrimary ? newTargetId : newSourceId;
-    const normalizedTarget = newTgtPrimary && !newSrcPrimary ? newSourceId : newTargetId;
+    // Neither/neither (or both) keeps the drawn direction — the include branch
+    // below already writes the include into the TARGET's file for that shape.
+    const swapDirection = newSrcPrimary && !newTgtPrimary;
+    const normalizedSource = swapDirection ? newTargetId : newSourceId;
+    const normalizedTarget = swapDirection ? newSourceId : newTargetId;
 
     set((s) => ({
       edges: s.edges.map((e) =>
@@ -1066,7 +1083,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   },
 
   removeFromGroup: (groupNodeId, childIndex) => {
-    get().pushHistory();
+    // #79 law (same as reparentNode): the no-op guards return BEFORE
+    // pushHistory — a rejected drop must never arm a no-op undo.
     const nodesBefore = get().nodes;
     const groupNode = nodesBefore.find((n) => n.id === groupNodeId);
     if (!groupNode || groupNode.type !== 'group') return;
@@ -1075,6 +1093,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     const children = [...(groupData.children || [])];
     const [removedChild] = children.splice(childIndex, 1);
     if (!removedChild) return;
+    get().pushHistory();
 
     if (children.length <= 1) {
       // Dissolve the group: remove it, add remaining + removed as standalone nodes
@@ -1453,14 +1472,19 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
     // #85 (rev-2): per-ref DECISION MAP built BEFORE the set() block. The children
     // stamp below runs INSIDE set(), which executes before the move loop — "stamp only
-    // what actually moved" must therefore be decided up front. Keyed by sectionIdentity,
+    // what actually moved" must therefore be decided up front. Keyed by identity,
     // never by array index: headerless children are skipped above, so index parity
-    // between children and refs cannot be trusted.
+    // between children and refs cannot be trusted. Review A4: the key ALSO carries
+    // the resolved source file — two children with equal header+line in DIFFERENT
+    // files must not shadow each other (graphSectionIdentity itself stays put).
     const reparentSource = new Map<string, { srcFile: string; found: boolean }>();
+    const reparentKey = (srcFile: string, header: string, line?: number) => `${srcFile}|${sectionIdentity(header, line)}`;
+    const reparentEntry = (header: string | undefined, line: number | undefined, file: string | undefined) =>
+      header && file ? reparentSource.get(reparentKey(file, header, line)) : undefined;
     for (const ref of sectionRefs) {
       const srcFile = ref.configFile || oldConfigFile;
       if (!srcFile) continue;
-      reparentSource.set(sectionIdentity(ref.sectionHeader, ref.sectionLineNumber), {
+      reparentSource.set(reparentKey(srcFile, ref.sectionHeader, ref.sectionLineNumber), {
         srcFile,
         found: Boolean(useConfigStore.getState().getSection(srcFile, ref.sectionHeader, ref.sectionLineNumber)),
       });
@@ -1530,7 +1554,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
           // stamped into a file it was never written to is the silent divergence #85
           // installs the law against. Keyed by identity, never array index.
           movedData.children = movedData.children.map((child) => {
-            const entry = reparentSource.get(sectionIdentity(child.sectionHeader as string, child.sectionLineNumber as number | undefined));
+            const entry = reparentEntry(child.sectionHeader as string | undefined, child.sectionLineNumber as number | undefined, (child.configFile as string | undefined) || oldConfigFile);
             if (!entry?.found) return child;
             return {
               ...child,
@@ -1566,7 +1590,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       // leaves the section (and the child's stamp) exactly where truth has them.
       const sourcesUsed = new Set<string>([oldConfigFile]);
       for (const ref of sectionRefs) {
-        const entry = reparentSource.get(sectionIdentity(ref.sectionHeader, ref.sectionLineNumber));
+        const entry = reparentEntry(ref.sectionHeader, ref.sectionLineNumber, ref.configFile || oldConfigFile);
         if (!entry) continue;
         if (!entry.found) {
           console.warn(`[graph] reparent: "${ref.sectionHeader}" not found in ${entry.srcFile} — left in place (#85)`);
@@ -1607,7 +1631,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       const configState = useConfigStore.getState();
       const schemas = configState.schemas;
       for (const ref of sectionRefs) {
-        const srcFile = reparentSource.get(sectionIdentity(ref.sectionHeader, ref.sectionLineNumber))?.srcFile || oldConfigFile;
+        const srcFile = reparentEntry(ref.sectionHeader, ref.sectionLineNumber, ref.configFile || oldConfigFile)?.srcFile || oldConfigFile;
         const section = configState.getSection(srcFile, ref.sectionHeader, ref.sectionLineNumber);
         if (section) {
           const updatedSection = updateSectionPins(section, oldMcuName, newMcuName, schemas);
@@ -1630,7 +1654,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         // file (the section now lives there, post pin-rewrite), a MISSED child reads its
         // TRUE file. Child-wins on the stamp alone reads stale params after a cross-file
         // drag + MCU change. Misses also keep their true file+line stamp here.
-        const entry = child.sectionHeader ? reparentSource.get(sectionIdentity(child.sectionHeader, child.sectionLineNumber)) : undefined;
+        const entry = reparentEntry(child.sectionHeader, child.sectionLineNumber, (child.configFile as string | undefined) || oldConfigFile);
         const moved = Boolean(entry?.found);
         const childFile = moved
           ? (newConfigFile || oldConfigFile || '')
@@ -1693,7 +1717,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     // sites (graphSync/useProjectBoot catch/Generate/OpenFromPi/Revert/Import/useEditorFileOps)
     // funnel through here.
     undoStack.length = 0; redoStack.length = 0;
-    set({ nodes: [], edges: [], selectedNodeId: null, dragHoverHardwareId: null, canUndo: false, canRedo: false });
+    set({ nodes: [], edges: [], selectedNodeId: null, selectedEdgeId: null, dragHoverHardwareId: null, canUndo: false, canRedo: false });
   },
 
   syncGraphWithConfig: (filename) => {
