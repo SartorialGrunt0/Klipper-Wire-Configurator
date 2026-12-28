@@ -39,8 +39,8 @@ function makeMockStore() {
     toggleHardwareCollapse: (...args: unknown[]) => {
       calls.push({ method: 'toggleHardwareCollapse', args });
     },
-    autoArrange: () => {
-      calls.push({ method: 'autoArrange', args: [] });
+    autoArrange: (...args: unknown[]) => {
+      calls.push({ method: 'autoArrange', args });
     },
   };
   return store;
@@ -254,6 +254,8 @@ describe('buildProjectGraph', () => {
     const collapseCalls = store.calls.filter((c) => c.method === 'toggleHardwareCollapse');
     expect(collapseCalls.length).toBeGreaterThan(0);
     expect(store.calls[store.calls.length - 1].method).toBe('autoArrange');
+    // #79: the builder-driven arrange must be the non-recording variant.
+    expect(store.calls[store.calls.length - 1].args).toEqual([false]);
   });
 });
 

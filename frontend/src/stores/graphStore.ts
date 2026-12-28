@@ -218,7 +218,7 @@ interface GraphState {
   syncGraphWithConfig: (filename: string) => void;
 
   /* Auto-arrange */
-  autoArrange: () => void;
+  autoArrange: (recordHistory?: boolean) => void;
   fitViewTrigger: number;
 
   /* Undo / Redo */
@@ -1309,13 +1309,16 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   },
 
   reparentNode: (nodeId, newParentId, absolutePos) => {
-    get().pushHistory();
     const currentState = get();
     const node = currentState.nodes.find((n) => n.id === nodeId);
     if (!node) return;
 
     const oldParentId = node.parentId ?? null;
     if (oldParentId === newParentId) return;
+
+    // #79: no-op drops (node not found, same-parent drag-in-place/snap-back) return above —
+    // only a real reparent arms undo.
+    get().pushHistory();
 
     const oldParentNode = oldParentId ? currentState.nodes.find((n) => n.id === oldParentId) || null : null;
     const newParentNode = newParentId ? currentState.nodes.find((n) => n.id === newParentId) || null : null;
@@ -1582,7 +1585,14 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
   setNodes: (nodes) => set({ nodes: sortNodesParentsFirst(nodes) }),
   setEdges: (edges) => set({ edges }),
-  clearGraph: () => set({ nodes: [], edges: [], selectedNodeId: null, dragHoverHardwareId: null }),
+  clearGraph: () => {
+    // #79 (D1): a wholesale rebuild boundary is a NEW baseline — undo across it is never
+    // meaningful (and a boot build used to leave a line-up snapshot behind). All rebuild call
+    // sites (graphSync/useProjectBoot catch/Generate/OpenFromPi/Revert/Import/useEditorFileOps)
+    // funnel through here.
+    undoStack.length = 0; redoStack.length = 0;
+    set({ nodes: [], edges: [], selectedNodeId: null, dragHoverHardwareId: null, canUndo: false, canRedo: false });
+  },
 
   syncGraphWithConfig: (filename) => {
     const configStore = useConfigStore.getState();
@@ -1592,8 +1602,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     syncGraphWithConfigFile(filename, cf, { get, set, detectNodeCommType });
   },
 
-  autoArrange: () => {
-    get().pushHistory();
+  autoArrange: (recordHistory = true) => {
+    if (recordHistory) get().pushHistory();   // #79: builder-driven arrange is structural, not a gesture
     set((s) => arrangeGraphLayout(s.nodes, s.edges));
     // Increment to signal that a fitView should be triggered
     set((s) => ({ fitViewTrigger: s.fitViewTrigger + 1 }));

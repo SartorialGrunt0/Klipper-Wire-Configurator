@@ -5,6 +5,8 @@ import type { AppNode, AppEdge } from '@/types/graph';
 import type { ConfigFile, ConfigSection } from '@/types/config';
 import { useGraphStore } from '@/stores/graphStore';
 import { useConfigStore } from '@/stores/configStore';
+import { redoStack, undoStack } from '../../utils/graphHistory';
+import { buildProjectGraph } from '@/utils/graphBuilder';
 import {
   CHILD_LEFT_X,
   CHILD_NODE_Z_INDEX,
@@ -378,9 +380,10 @@ describe('graphStore bulk + clear', () => {
     // ReactFlow's deleteElements fires edge removes BEFORE node removes in the
     // same synchronous batch. Both must collapse into ONE history entry so a
     // single Ctrl+Z restores the node AND its connection lines.
-    // Drain any pre-existing history FIRST (adds don't push history, but
-    // earlier tests' removals do — undoing those would wipe our fixtures).
-    while (useGraphStore.getState().canUndo) useGraphStore.getState().undo();
+    // #79: reset via the rebuild-boundary idiom (clearGraph now drains the
+    // module stacks) — an undo-drain here would stop at whatever the
+    // bottom-most stale snapshot holds and wipe/leak fixtures.
+    useGraphStore.getState().clearGraph();
 
     useGraphStore.getState().addNode(makeHwNode('hw1', { configFile: 'a.cfg' }));
     useGraphStore.getState().addNode(makeHwNode('hw2', { configFile: 'b.cfg' }));
@@ -422,10 +425,10 @@ describe('graphStore undo/redo', () => {
   });
 
   it('undo with empty history is a no-op', () => {
-    // The undo stack is module-level; drain any entries left by earlier tests.
-    while (useGraphStore.getState().canUndo) {
-      useGraphStore.getState().undo();
-    }
+    // The undo stack is module-level. #79: clearGraph() is the deterministic
+    // path to "history empty + graph empty" (an undo-drain would land on a
+    // stale snapshot's nodes and depends on earlier tests' pollution).
+    useGraphStore.getState().clearGraph();
     useGraphStore.getState().undo();
     expect(useGraphStore.getState().nodes).toHaveLength(0);
   });
@@ -1866,5 +1869,63 @@ describe('node-deletion selection re-resolution (#84)', () => {
     });
     useGraphStore.getState().onNodesChange([{ type: 'remove', id: 'fan1' }, { type: 'remove', id: 'fan2' }]);
     assertSelectionIsLive();
+  });
+});
+
+describe('graph history boundaries (#79)', () => {
+  // Rev-2: this file has NO stack-draining beforeEach — undoStack/redoStack are module
+  // singletons and canUndo/canRedo are plain state flags, so every #79 pin here is
+  // execution-order dependent without an explicit drain + flag reset.
+  beforeEach(() => {
+    undoStack.length = 0;
+    redoStack.length = 0;
+    useGraphStore.setState({ canUndo: false, canRedo: false });
+  });
+
+  it('buildProjectGraph does not arm undo (#79)', () => {
+    buildProjectGraph(
+      {
+        'printer.cfg': {
+          filename: 'printer.cfg',
+          sections: [
+            { section_type: 'mcu', section_name: '', full_header: 'mcu', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false },
+          ],
+          includes: [],
+          header_comments: [],
+          raw_text: '',
+        },
+      },
+      useGraphStore.getState(),
+      {},
+    );
+    expect(useGraphStore.getState().canUndo).toBe(false);
+  });
+
+  it('toolbar autoArrange still arms undo (pin)', () => {
+    useGraphStore.getState().autoArrange();
+    expect(useGraphStore.getState().canUndo).toBe(true);
+  });
+
+  it('clearGraph resets history (rebuild = new baseline, #79)', () => {
+    useGraphStore.getState().setNodes([makeHwNode('hw1')]);
+    useGraphStore.getState().pushHistory();
+    expect(useGraphStore.getState().canUndo).toBe(true);
+    useGraphStore.getState().clearGraph();
+    expect(useGraphStore.getState().canUndo).toBe(false);
+    expect(useGraphStore.getState().canRedo).toBe(false);
+    // undo() across the rebuild boundary is a no-op: the graph stays empty.
+    useGraphStore.getState().undo();
+    expect(useGraphStore.getState().nodes).toHaveLength(0);
+  });
+
+  it('reparentNode no-op guards do not arm undo (#79)', () => {
+    useGraphStore.getState().setNodes([makeHwNode('hw1')]);
+    expect(useGraphStore.getState().canUndo).toBe(false);
+    // guard 1 — node not found
+    useGraphStore.getState().reparentNode('ghost', 'hw1');
+    expect(useGraphStore.getState().canUndo).toBe(false);
+    // guard 2 — same parent (a zero-effect drag-in-place / snap-back drop)
+    useGraphStore.getState().reparentNode('hw1', null);
+    expect(useGraphStore.getState().canUndo).toBe(false);
   });
 });

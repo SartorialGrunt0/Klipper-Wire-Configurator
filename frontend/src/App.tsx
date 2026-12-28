@@ -484,7 +484,7 @@ export default function App() {
                   </svg>
                 </button>
                 <button
-                  onClick={autoArrange}
+                  onClick={() => autoArrange()}
                   title="Auto-arrange layout"
                   className="flex items-center gap-1.5 px-3 h-9 rounded-lg bg-[var(--color-bg-secondary)] border border-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-tertiary)] transition-colors text-xs font-medium"
                 >
