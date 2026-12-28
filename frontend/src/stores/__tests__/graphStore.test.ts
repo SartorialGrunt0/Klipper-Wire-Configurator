@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Connection } from '@xyflow/react';
 import type { AppNode, AppEdge } from '@/types/graph';
 import type { ConfigFile, ConfigSection } from '@/types/config';
@@ -1927,5 +1927,154 @@ describe('graph history boundaries (#79)', () => {
     // guard 2 — same parent (a zero-effect drag-in-place / snap-back drop)
     useGraphStore.getState().reparentNode('hw1', null);
     expect(useGraphStore.getState().canUndo).toBe(false);
+  });
+});
+
+// #85: reparentNode must move each section FROM THE FILE THE CHILD CARD ACTUALLY LIVES
+// IN (its own configFile), never from the hardware parent's file — and node data may be
+// stamped ONLY for sections that actually moved (a card stamped into a file it was never
+// written to is a silent divergence waiting to corrupt the next save).
+describe('reparentNode across include files (#85)', () => {
+  function section(overrides: Partial<ConfigSection> = {}): ConfigSection {
+    return {
+      section_type: 'fan_generic', section_name: '', full_header: 'fan',
+      line_number: 1, params: [], header_comments: [], trailing_comments: [],
+      is_commented_out: false,
+      ...overrides,
+    };
+  }
+
+  function cfgFile(filename: string, sections: ConfigSection[] = []): ConfigFile {
+    return { filename, sections, includes: [], header_comments: [], raw_text: '' };
+  }
+
+  function pinParam(value: string) {
+    return { key: 'pin', value, is_commented_out: false, comment: '', separator: ':' };
+  }
+
+  const sectionIn = (file: string, header: string) =>
+    useConfigStore.getState().configFiles[file]?.sections.some((s) => s.full_header === header) ?? false;
+
+  const groupChildren = (groupId: string) =>
+    (useGraphStore.getState().nodes.find((n) => n.id === groupId)!.data as Record<string, unknown>)
+      .children as Array<Record<string, unknown>>;
+
+  beforeEach(() => {
+    // printer.cfg hosts two fans, aux_fan.cfg hosts one (its card carries
+    // configFile 'aux_fan.cfg'), EBB.cfg is the empty destination board file.
+    useConfigStore.getState().setConfigFile('printer.cfg', cfgFile('printer.cfg', [
+      section({ section_name: '_power_off', full_header: 'fan_generic _power_off', line_number: 313, params: [pinParam('main:PF12')] }),
+      section({ section_name: '_filter_fan', full_header: 'fan_generic _filter_fan', line_number: 331, params: [pinParam('main:PF13')] }),
+    ]));
+    useConfigStore.getState().setConfigFile('aux_fan.cfg', cfgFile('aux_fan.cfg', [
+      section({ section_name: 'Aux_Fan', full_header: 'fan_generic Aux_Fan', line_number: 1, params: [pinParam('main:PA5')] }),
+    ]));
+    useConfigStore.getState().setConfigFile('EBB.cfg', cfgFile('EBB.cfg', []));
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('hw-main', { configFile: 'printer.cfg', mcuName: 'main' }),
+        makeHwNode('hw-tool', { configFile: 'EBB.cfg', mcuName: 'tool', hardwareType: 'expander' }),
+        {
+          id: 'fans', type: 'group', position: { x: CHILD_LEFT_X, y: 150 }, parentId: 'hw-main',
+          data: {
+            label: 'Fans', componentGroup: 'fan', isFeature: false, configFile: 'printer.cfg',
+            children: [
+              { sectionType: 'fan_generic', label: '_power_off', sectionHeader: 'fan_generic _power_off', sectionLineNumber: 313, isFeature: false, configFile: 'printer.cfg', params: [] },
+              { sectionType: 'fan_generic', label: '_filter_fan', sectionHeader: 'fan_generic _filter_fan', sectionLineNumber: 331, isFeature: false, configFile: 'printer.cfg', params: [] },
+              { sectionType: 'fan_generic', label: 'Aux_Fan', sectionHeader: 'fan_generic Aux_Fan', sectionLineNumber: 1, isFeature: false, configFile: 'aux_fan.cfg', params: [] },
+            ],
+            hasErrors: false,
+          },
+        } as unknown as AppNode,
+      ],
+      edges: [],
+    });
+  });
+
+  it('drags ALL children across files, including aux_fan.cfg sections', () => {
+    useGraphStore.getState().reparentNode('fans', 'hw-tool', { x: 400, y: 400 });
+
+    expect(sectionIn('aux_fan.cfg', 'fan_generic Aux_Fan')).toBe(false);
+    expect(sectionIn('EBB.cfg', 'fan_generic Aux_Fan')).toBe(true);
+    expect(sectionIn('printer.cfg', 'fan_generic _power_off')).toBe(false);
+    expect(sectionIn('printer.cfg', 'fan_generic _filter_fan')).toBe(false);
+    expect(sectionIn('EBB.cfg', 'fan_generic _power_off')).toBe(true);
+    expect(sectionIn('EBB.cfg', 'fan_generic _filter_fan')).toBe(true);
+
+    const children = groupChildren('fans');
+    expect(children.every((c) => c.configFile === 'EBB.cfg' && c.sectionLineNumber === 0)).toBe(true);
+    // rev-2 F03: a MOVED child's card params come from the destination file's rewritten
+    // copy (toolhead MCU prefix), not from the stale aux-file pins.
+    const aux = children.find((c) => c.sectionHeader === 'fan_generic Aux_Fan')!;
+    expect(((aux.params ?? []) as Array<{ key: string; value: string }>).map((p) => ({ key: p.key, value: p.value })))
+      .toEqual([{ key: 'pin', value: 'tool:PA5' }]);
+  });
+
+  it('duplicate → drag → delete leaves no orphan clone', () => {
+    useGraphStore.getState().duplicateNode('fans');
+    const clone = useGraphStore.getState().nodes.find((n) => n.type === 'group' && n.id !== 'fans')!;
+    const cloneChildren = (clone.data as Record<string, unknown>).children as Array<Record<string, unknown>>;
+    const cloneHeaders = cloneChildren.map((c) => c.sectionHeader as string);
+    expect(cloneHeaders).toHaveLength(3);
+    // The aux clone was written to aux_fan.cfg by the clone law (child-file-wins).
+    expect(cloneHeaders.some((h) => sectionIn('aux_fan.cfg', h))).toBe(true);
+
+    useGraphStore.getState().reparentNode(clone.id, 'hw-tool', { x: 400, y: 400 });
+    expect(cloneHeaders.every((h) => sectionIn('EBB.cfg', h))).toBe(true);
+
+    useGraphStore.getState().removeNode(clone.id);
+    for (const header of cloneHeaders) {
+      const stranded = Object.values(useConfigStore.getState().configFiles)
+        .some((cf) => cf.sections.some((s) => s.full_header === header));
+      expect(stranded).toBe(false);
+    }
+    // The originals never moved.
+    expect(sectionIn('printer.cfg', 'fan_generic _power_off')).toBe(true);
+    expect(sectionIn('printer.cfg', 'fan_generic _filter_fan')).toBe(true);
+    expect(sectionIn('aux_fan.cfg', 'fan_generic Aux_Fan')).toBe(true);
+  });
+
+  it('a section that misses its source keeps its TRUE file+line and warns (no silent divergence)', () => {
+    // The section vanishes from aux_fan.cfg "behind the store's back" (external text edit).
+    useConfigStore.getState().removeSection('aux_fan.cfg', 'fan_generic Aux_Fan', 1);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    useGraphStore.getState().reparentNode('fans', 'hw-tool', { x: 400, y: 400 });
+
+    const aux = groupChildren('fans').find((c) => c.sectionHeader === 'fan_generic Aux_Fan')!;
+    expect(aux.configFile).toBe('aux_fan.cfg');
+    expect(aux.sectionLineNumber).toBe(1);
+    // Untouched files are NOT swept: the file the miss happened in stays as it was.
+    expect(useConfigStore.getState().configFiles['aux_fan.cfg']).toBeDefined();
+    // The siblings that WERE found still move.
+    expect(sectionIn('EBB.cfg', 'fan_generic _power_off')).toBe(true);
+    expect(sectionIn('EBB.cfg', 'fan_generic _filter_fan')).toBe(true);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('fan_generic Aux_Fan'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('aux_fan.cfg'));
+    warn.mockRestore();
+  });
+
+  it('emptied secondary file gets the same emptiness/reference check as oldConfigFile', () => {
+    useGraphStore.setState({
+      nodes: [
+        ...useGraphStore.getState().nodes.filter((n) => n.id !== 'fans'),
+        {
+          id: 'solo', type: 'group', position: { x: CHILD_LEFT_X, y: 300 }, parentId: 'hw-main',
+          data: {
+            label: 'Aux', componentGroup: 'fan', isFeature: false, configFile: 'printer.cfg',
+            children: [
+              { sectionType: 'fan_generic', label: 'Aux_Fan', sectionHeader: 'fan_generic Aux_Fan', sectionLineNumber: 1, isFeature: false, configFile: 'aux_fan.cfg', params: [] },
+            ],
+            hasErrors: false,
+          },
+        } as unknown as AppNode,
+      ],
+    });
+
+    useGraphStore.getState().reparentNode('solo', 'hw-tool', { x: 400, y: 400 });
+
+    expect(sectionIn('EBB.cfg', 'fan_generic Aux_Fan')).toBe(true);
+    // aux_fan.cfg is now empty and no hardware node references it → same cleanup law.
+    expect(useConfigStore.getState().configFiles['aux_fan.cfg']).toBeUndefined();
   });
 });

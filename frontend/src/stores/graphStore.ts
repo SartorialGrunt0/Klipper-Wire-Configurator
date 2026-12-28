@@ -43,7 +43,7 @@ import { nextEdgeId, nextNodeId } from '../utils/graphIdFactory';
 import { computeHardwareSize, getNodeSlotHeight } from '../utils/graphLayoutMath';
 import { removeNodesFromGraph, sortNodesParentsFirst } from '../utils/graphNodeTree';
 import { MAX_HISTORY, redoStack, undoStack } from '../utils/graphHistory';
-import { matchesSectionRef, type SectionRef } from '../utils/graphSectionIdentity';
+import { matchesSectionRef, sectionIdentity, type SectionRef } from '../utils/graphSectionIdentity';
 
 /**
  * Detect the communication type for a hardware node by inspecting its MCU section
@@ -1385,14 +1385,31 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       : oldMcuName;
     const movedAcrossFiles = !!oldConfigFile && !!newConfigFile && oldConfigFile !== newConfigFile;
 
-    // Collect all section headers to move (single node or group with children)
+    // Collect all section headers to move (single node or group with children).
+    // #85: each ref carries the file its section ACTUALLY lives in — the child's
+    // own configFile, never the hardware parent's file.
     const sectionRefs: SectionRef[] = [];
     if (node.type === 'group' && Array.isArray(nodeData.children)) {
-      for (const child of nodeData.children as Array<{ sectionHeader: string; sectionLineNumber?: number }>) {
-        if (child.sectionHeader) sectionRefs.push({ sectionHeader: child.sectionHeader, sectionLineNumber: child.sectionLineNumber });
+      for (const child of nodeData.children as Array<{ sectionHeader: string; sectionLineNumber?: number; configFile?: string }>) {
+        if (child.sectionHeader) sectionRefs.push({ sectionHeader: child.sectionHeader, sectionLineNumber: child.sectionLineNumber, configFile: child.configFile });
       }
     } else if (sectionHeader) {
-      sectionRefs.push({ sectionHeader, sectionLineNumber });
+      sectionRefs.push({ sectionHeader, sectionLineNumber, configFile: nodeData.configFile as string | undefined });
+    }
+
+    // #85 (rev-2): per-ref DECISION MAP built BEFORE the set() block. The children
+    // stamp below runs INSIDE set(), which executes before the move loop — "stamp only
+    // what actually moved" must therefore be decided up front. Keyed by sectionIdentity,
+    // never by array index: headerless children are skipped above, so index parity
+    // between children and refs cannot be trusted.
+    const reparentSource = new Map<string, { srcFile: string; found: boolean }>();
+    for (const ref of sectionRefs) {
+      const srcFile = ref.configFile || oldConfigFile;
+      if (!srcFile) continue;
+      reparentSource.set(sectionIdentity(ref.sectionHeader, ref.sectionLineNumber), {
+        srcFile,
+        found: Boolean(useConfigStore.getState().getSection(srcFile, ref.sectionHeader, ref.sectionLineNumber)),
+      });
     }
 
     set((s) => {
@@ -1454,11 +1471,19 @@ export const useGraphStore = create<GraphState>((set, get) => ({
           movedData.sectionLineNumber = 0;
         }
         if (Array.isArray(movedData.children)) {
-          movedData.children = movedData.children.map((child) => ({
-            ...child,
-            ...(newConfigFile ? { configFile: newConfigFile } : {}),
-            ...(movedAcrossFiles ? { sectionLineNumber: 0 } : {}),
-          }));
+          // #85: stamp a child ONLY when its decision-map entry exists and found —
+          // a section that could not be moved keeps its TRUE file+line stamp. A card
+          // stamped into a file it was never written to is the silent divergence #85
+          // installs the law against. Keyed by identity, never array index.
+          movedData.children = movedData.children.map((child) => {
+            const entry = reparentSource.get(sectionIdentity(child.sectionHeader as string, child.sectionLineNumber as number | undefined));
+            if (!entry?.found) return child;
+            return {
+              ...child,
+              ...(newConfigFile ? { configFile: newConfigFile } : {}),
+              ...(movedAcrossFiles ? { sectionLineNumber: 0 } : {}),
+            };
+          });
         }
         newNodes[movedIdx] = { ...newNodes[movedIdx], data: movedData } as AppNode;
       }
@@ -1481,9 +1506,19 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         });
       }
 
-      // Move each section
+      // Move each section FROM ITS OWN SOURCE FILE (the decision map above).
+      // #85: a section moves from the file it actually lives in — the child's
+      // configFile — never from the hardware parent's file. A miss is loud and
+      // leaves the section (and the child's stamp) exactly where truth has them.
+      const sourcesUsed = new Set<string>([oldConfigFile]);
       for (const ref of sectionRefs) {
-        const section = configState.getSection(oldConfigFile, ref.sectionHeader, ref.sectionLineNumber);
+        const entry = reparentSource.get(sectionIdentity(ref.sectionHeader, ref.sectionLineNumber));
+        if (!entry) continue;
+        if (!entry.found) {
+          console.warn(`[graph] reparent: "${ref.sectionHeader}" not found in ${entry.srcFile} — left in place (#85)`);
+          continue;
+        }
+        const section = configState.getSection(entry.srcFile, ref.sectionHeader, ref.sectionLineNumber);
         if (section) {
           // Update pin prefixes if MCU context changed
           let updatedSection = section;
@@ -1493,32 +1528,38 @@ export const useGraphStore = create<GraphState>((set, get) => ({
           const movedSection = cloneSnapshot(updatedSection);
           movedSection.line_number = 0;
           configState.addSection(newConfigFile, movedSection);
-          configState.removeSection(oldConfigFile, ref.sectionHeader, ref.sectionLineNumber);
+          configState.removeSection(entry.srcFile, ref.sectionHeader, ref.sectionLineNumber);
+          sourcesUsed.add(entry.srcFile);
         }
       }
 
-      // Clean up old config file if it's now empty and not a standard file
-      const oldFile = useConfigStore.getState().configFiles[oldConfigFile];
-      if (oldFile && oldFile.sections.length === 0 && oldConfigFile !== 'printer.cfg') {
-        // Check no hardware nodes still reference this file
-        const stillReferenced = get().nodes.some(
-          (n) => n.type === 'hardware' && (n.data as Record<string, unknown>).configFile === oldConfigFile,
-        );
-        if (!stillReferenced) {
-          configState.removeConfigFile(oldConfigFile);
+      // Empty-file + reference cleanup, per file actually touched (printer.cfg exempt)
+      const cleanupIfEmpty = (file: string) => {
+        const usedFile = useConfigStore.getState().configFiles[file];
+        if (usedFile && usedFile.sections.length === 0 && file !== 'printer.cfg') {
+          // Check no hardware nodes still reference this file
+          const stillReferenced = get().nodes.some(
+            (n) => n.type === 'hardware' && (n.data as Record<string, unknown>).configFile === file,
+          );
+          if (!stillReferenced) {
+            configState.removeConfigFile(file);
+          }
         }
-      }
+      };
+      for (const file of sourcesUsed) cleanupIfEmpty(file);
     } else if (sectionRefs.length > 0 && oldConfigFile && oldMcuName !== newMcuName) {
       // Same config file but MCU context changed — update pin prefixes in place
+      // (#85: read/write the ref's OWN resolved source file, not the parent's).
       const configState = useConfigStore.getState();
       const schemas = configState.schemas;
       for (const ref of sectionRefs) {
-        const section = configState.getSection(oldConfigFile, ref.sectionHeader, ref.sectionLineNumber);
+        const srcFile = reparentSource.get(sectionIdentity(ref.sectionHeader, ref.sectionLineNumber))?.srcFile || oldConfigFile;
+        const section = configState.getSection(srcFile, ref.sectionHeader, ref.sectionLineNumber);
         if (section) {
           const updatedSection = updateSectionPins(section, oldMcuName, newMcuName, schemas);
-          const cf = configState.configFiles[oldConfigFile];
+          const cf = configState.configFiles[srcFile];
           if (cf) {
-            configState.updateConfigFile(oldConfigFile, {
+            configState.updateConfigFile(srcFile, {
               ...cf,
               sections: cf.sections.map((s) => matchesSectionRef(s, ref) ? updatedSection : s),
             });
@@ -1530,19 +1571,26 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     // Sync group children's params with updated config store data
     if (node.type === 'group' && Array.isArray(nodeData.children) && (oldMcuName !== newMcuName || movedAcrossFiles)) {
       const freshConfigs = useConfigStore.getState().configFiles;
-      const targetFile = newConfigFile || oldConfigFile || '';
       const updatedChildren = (nodeData.children as Array<{ sectionHeader: string; sectionLineNumber?: number; configFile?: string; [key: string]: unknown }>).map((child) => {
-        const childFile = targetFile || (child.configFile as string) || '';
+        // #85 (rev-2 F03): route params by OUTCOME — a MOVED child reads the DESTINATION
+        // file (the section now lives there, post pin-rewrite), a MISSED child reads its
+        // TRUE file. Child-wins on the stamp alone reads stale params after a cross-file
+        // drag + MCU change. Misses also keep their true file+line stamp here.
+        const entry = child.sectionHeader ? reparentSource.get(sectionIdentity(child.sectionHeader, child.sectionLineNumber)) : undefined;
+        const moved = Boolean(entry?.found);
+        const childFile = moved
+          ? (newConfigFile || oldConfigFile || '')
+          : ((child.configFile as string) || oldConfigFile || '');
         const cfData = freshConfigs[childFile];
         const childRef = {
           sectionHeader: child.sectionHeader,
-          sectionLineNumber: movedAcrossFiles ? 0 : child.sectionLineNumber,
+          sectionLineNumber: moved && movedAcrossFiles ? 0 : child.sectionLineNumber,
         };
         const matchedSection = cfData?.sections.find((s: { full_header: string; line_number: number }) => matchesSectionRef(s, childRef));
         return {
           ...child,
-          configFile: newConfigFile || child.configFile,
-          sectionLineNumber: movedAcrossFiles ? 0 : child.sectionLineNumber,
+          ...(moved && newConfigFile ? { configFile: newConfigFile } : {}),
+          ...(moved && movedAcrossFiles ? { sectionLineNumber: 0 } : {}),
           params: matchedSection
             ? matchedSection.params.filter((p: { is_commented_out?: boolean }) => !p.is_commented_out)
             : child.params,
