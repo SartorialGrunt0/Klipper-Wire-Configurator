@@ -7,9 +7,10 @@ hard-fails on the duplicate section. KWC's UI now re-homes the include when
 a card is reconnected; this pass catches the same shape written by hand, by
 text edit, or by the AI write path, where no re-home runs.
 
-Globs match LITERALLY, exactly as in every other include consumer here
-(_check_include_cycles, _check_missing_includes): a glob line only collides
-with another identical literal spec — a documented conservative limit (F14).
+Globs are SKIPPED, exactly as in the cycle and missing-include passes: a
+glob line loads whatever its directory pattern expands to and can never be
+keyed against another include line — two globs sharing a '*.cfg' tail name
+disjoint files and MUST NOT collide.
 
 Severity: ERROR — Klipper cannot load such a project at all.
 """
@@ -73,9 +74,12 @@ def test_fanout_is_legal():
 
 
 def test_commented_second_include_is_legal():
-    # The commented line is inert — Klipper never loads it.
+    # The commented line is inert — Klipper never loads it. It must sit in an
+    # ACTIVE file (a.cfg is actively included below) so the pin runs THROUGH
+    # the pass's is_commented_out guard; a commented line in a file no one
+    # loads never reaches the guard and proves nothing.
     results = _project({
-        "printer.cfg": "[include macros.cfg]\n" + PRINTER,
+        "printer.cfg": "[include macros.cfg]\n[include a.cfg]\n" + PRINTER,
         "a.cfg": "#[include macros.cfg]\n[gcode_macro A]\ngcode: G28\n",
         "macros.cfg": MACRO,
     })
@@ -97,21 +101,44 @@ def test_self_include_in_two_files_caught():
         assert "printer.cfg" in e.message and "macros.cfg" in e.message
 
 
-def test_globs_match_literally():
-    # Two IDENTICAL glob lines collide (literal basename match); a glob and
-    # a plain include never collide in-memory — documented conservative
-    # limit (F14), same as the cycle/missing-include passes.
-    collide = _project({
+def test_globs_never_collide():
+    # Glob lines are SKIPPED (the cycle-builder law, F14 corrected): they
+    # name a pattern, never a file. Two distinct globs sharing a '*.cfg'
+    # tail — the old literal-basename keying made them "twins" — and even
+    # two IDENTICAL glob lines never produce a finding; a glob and a plain
+    # include never collide either.
+    distinct_tails = _project({
+        "printer.cfg": "[include macros/*.cfg]\n[include panels/*.cfg]\n" + PRINTER,
+    })
+    assert _findings(distinct_tails) == [], [
+        e.message for _n, e in _findings(distinct_tails)]
+    identical = _project({
         "printer.cfg": "[include cfg/*.cfg]\n[include a.cfg]\n" + PRINTER,
         "a.cfg": "[include cfg/*.cfg]\n[gcode_macro A]\ngcode: G28\n",
     })
-    assert len(_findings(collide)) == 2, [e.message for _n, e in _findings(collide)]
-    no_collide = _project({
+    assert _findings(identical) == []
+    glob_and_plain = _project({
         "printer.cfg": "[include cfg/*.cfg]\n[include a.cfg]\n" + PRINTER,
-        "a.cfg": "[include plain.cfg]\n[gcode_macro A]\ngcode: G28\n",
+        "a.cfg": "[include plain.cfg]\n[gcode_macro A]\ngcode: M105\n",
         "cfg/plain.cfg": "[gcode_macro P]\ngcode: M105\n",
     })
-    assert _findings(no_collide) == []
+    assert _findings(glob_and_plain) == []
+
+
+def test_same_basename_different_path_spelling_collides():
+    # Basename keying law: 'cfg/a.cfg' and 'a.cfg' are the SAME target once
+    # Klipper resolves the include — two active holders, double definition,
+    # startup fail. Differing path spellings never dodge the check.
+    results = _project({
+        "printer.cfg": "[include cfg/a.cfg]\n[include b.cfg]\n" + PRINTER,
+        "b.cfg": "[include a.cfg]\n[gcode_macro B]\ngcode: M105\n",
+        "cfg/a.cfg": MACRO,
+    })
+    findings = _findings(results)
+    assert findings, "'cfg/a.cfg' + 'a.cfg' are two holders of ONE file"
+    assert sorted({name for name, _e in findings}) == ["b.cfg", "printer.cfg"]
+    for _name, e in findings:
+        assert "a.cfg" in e.message
 
 
 def test_check_signature_defaults_active_files():

@@ -227,8 +227,11 @@ def _check_include_single_source(
     """Klipper would define every section of a doubly-included file twice -> startup fail.
 
     A basename appearing in 2+ ACTIVE include lines across files is an error
-    (mirror of the UI re-home law; globs match literally, same as every other
-    include consumer). An include line only counts in the file it is written
+    (mirror of the UI re-home law). Glob lines NEVER collide: exactly as in
+    the cycle builder, they are skipped — a glob names a pattern, not a
+    file, and its literal basename ('*.cfg') once made unrelated globs like
+    'macros/*.cfg' + 'panels/*.cfg' look like twins. An include line only
+    counts in the file it is written
     in; commented-out lines are inert. One finding per participating line,
     each anchored on ITS holder + line (a line-0 finding never renders in the
     editor gutter), and every message names all holders so the fix is obvious.
@@ -247,11 +250,11 @@ def _check_include_single_source(
             if section.section_type != "include" or section.is_commented_out:
                 continue
             spec = section.section_name.strip()
-            if not spec:
+            if not spec or glob.has_magic(spec):
                 continue
-            # Globs are NOT expanded (documented conservative limit, F14): a
-            # 'cfg/*.cfg' line keys under its literal '*' tail and only ever
-            # collides with another identical glob.
+            # Glob lines are SKIPPED, exactly as in the cycle builder: they
+            # name a pattern, not a file — keying their literal '*.cfg' tail
+            # made disjoint globs collide (F14, corrected by round-1 review).
             seen.setdefault(_basename(spec), []).append(
                 (filename, section.line_number, section.full_header))
 

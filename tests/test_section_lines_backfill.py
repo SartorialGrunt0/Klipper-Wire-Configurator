@@ -133,6 +133,23 @@ def test_section_the_text_never_carried_stays_at_line_zero():
     )
 
 
+def test_a_commented_header_never_backfills_a_live_section():
+    """A '#[fan]' block is inert text — its line belongs to a commented-out
+    section. An ACTIVE line-0 section must never claim it: the pool holds
+    only un-commented headers, so with nothing to prove the line the floor
+    holds and the finding stays at 0."""
+    text = PRINTER_ONLY + "\n#[fan]\n#pin: PB0\n"
+    rebuilt = _rebuild(text, [
+        _section_update('printer', [('kinematics', 'corexy')], line_number=1),
+        _section_update('fan'),
+    ])
+    assert _section(rebuilt, 'fan').line_number == 0, (
+        'an active section must not be anchored onto a #[fan] block'
+    )
+    hits = _findings(rebuilt, 'fan', 'is missing')
+    assert hits and all(e.line_number == 0 for e in hits)
+
+
 def test_backfilled_line_matches_the_header_after_materialize_and_reparse():
     """The two halves of #74 end to end: materialize the added section into the
     text (what `materializeFileText` does in the frontend), re-post, and the

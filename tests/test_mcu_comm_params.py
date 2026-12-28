@@ -109,12 +109,22 @@ def test_canbus_and_serial_collision_reports_xor_and_empty_uuid():
 # --- commented-out comm params stay silent ----------------------------------
 
 def test_commented_out_comm_params_are_not_flagged():
+    # A commented-out param is ABSENT to Klipper. The old fixture (active
+    # serial + commented canbus params) was UNFALSIFIABLE — with no live CAN
+    # branch, no filter could light up. Re-cut into a CAN-live section, both
+    # is_commented_out guards are load-bearing here: the active_params filter
+    # keeps '#serial:' from arming the serial branch / the XOR collision, and
+    # the active_values filter keeps the commented empty 'canbus_interface'
+    # out of the CAN-branch empty check. (Both verified by mutation.)
     result = _validate(
-        '[mcu]\n'
-        'serial: /dev/serial/by-id/usb-klipper_1\n'
-        '#canbus_uuid:\n'
+        '[mcu EBBCan]\n'
+        'canbus_uuid: 4d5a231d3a96\n'
+        '#serial:\n'
         '#canbus_interface:\n'
     )
+    assert not _comm_errors(result, 'serial')
+    assert not _comm_errors(result, 'canbus_uuid')
+    assert not _comm_errors(result, 'canbus_interface')
     assert not result.has_errors
     assert not result.has_warnings
 

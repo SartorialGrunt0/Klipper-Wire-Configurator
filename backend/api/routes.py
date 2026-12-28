@@ -601,10 +601,14 @@ def _backfill_section_lines(sections: list[ConfigSection], parsed: list[ConfigSe
 
     Matching follows `_reconcile_param_lines`' consumed-pool discipline: by
     `full_header`, preferring an equal real line, and never handing two
-    sections the same text header.
+    sections the same text header. COMMENTED headers never join the pool:
+    a '#[fan]' block is inert text, and an active line-0 section claiming
+    its line would anchor a finding onto a line Klipper never loads.
     """
     by_header: dict[str, list[ConfigSection]] = {}
     for sec in parsed:
+        if sec.is_commented_out:
+            continue
         by_header.setdefault(sec.full_header, []).append(sec)
     consumed: set[int] = set()
     for sec in sections:
