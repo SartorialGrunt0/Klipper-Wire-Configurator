@@ -583,6 +583,43 @@ def _reconcile_param_lines(sections: list[ConfigSection], originals: list[Config
             param.line_number = orig_param.line_number
 
 
+def _backfill_section_lines(sections: list[ConfigSection], parsed: list[ConfigSection]) -> None:
+    """Give a line-0 section the header line its own TEXT proves.
+
+    `_config_update_to_config_file` copies every submitted `line_number`
+    verbatim, and `_reconcile_param_lines` restores PARAM lines only — so a
+    section the graph editor added (line 0, because it was never in `raw_text`
+    when the model was built) stayed at line 0 even after #74 put its header
+    into the text. Every SECTION-anchored finding (`_check_missing_required_params`
+    and friends) was then filed at line 0 and the editor could not anchor it.
+
+    Lines only, never content: a section that exists in the text but not in the
+    submitted model stays absent, and a section whose header the text never
+    carried KEEPS line 0 — the ApplyDialog/ExportDialog `line_number < 1`
+    guards remain the honest floor for that case (Sir's call on #74: fix the
+    add, do not paper over the line-0 sources).
+
+    Matching follows `_reconcile_param_lines`' consumed-pool discipline: by
+    `full_header`, preferring an equal real line, and never handing two
+    sections the same text header.
+    """
+    by_header: dict[str, list[ConfigSection]] = {}
+    for sec in parsed:
+        by_header.setdefault(sec.full_header, []).append(sec)
+    consumed: set[int] = set()
+    for sec in sections:
+        pool = [s for s in by_header.get(sec.full_header, []) if id(s) not in consumed]
+        if not pool:
+            continue
+        original = next(
+            (s for s in pool if sec.line_number and s.line_number == sec.line_number),
+            pool[0],
+        )
+        consumed.add(id(original))
+        if not sec.line_number and original.line_number:
+            sec.line_number = original.line_number
+
+
 def _config_update_to_config_file(data: ConfigUpdate) -> ConfigFile:
     """Convert API model to parser model."""
     sections = []
@@ -622,6 +659,10 @@ def _config_update_to_config_file(data: ConfigUpdate) -> ConfigFile:
     rederived = parse_config(data.raw_text, data.filename) if data.raw_text else None
     if rederived is not None:
         _reconcile_param_lines(sections, rederived.sections)
+        # #74: param lines are not enough — a line-0 section whose header IS in
+        # the text takes that header's line, or section-anchored findings keep
+        # landing where the editor can't anchor them.
+        _backfill_section_lines(sections, rederived.sections)
     return ConfigFile(
         filename=data.filename,
         sections=sections,
