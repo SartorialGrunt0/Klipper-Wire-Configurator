@@ -49,6 +49,12 @@ import { matchesSectionRef, sectionIdentity, type SectionRef } from '../utils/gr
  * Detect the communication type for a hardware node by inspecting its MCU section
  * in the config store. Returns the comm type if determinable, or 'usb' as fallback.
  */
+// Basename of a (possibly prefixed) project key — 'proj/printer.cfg' →
+// 'printer.cfg'. Main-file detection is basename law everywhere
+// (findMainFile, step-5, the reachability same-file rule); onConnect/repoint
+// must not be the exact-equality holdouts (#R2A).
+const basenameOf = (filename: string): string => filename.replace(/^.*[\\/]/, '');
+
 function detectNodeCommType(nodeData: Record<string, unknown>): CommunicationType {
   const configFile = nodeData.configFile as string;
   const mcuName = (nodeData.mcuName as string) ?? '';
@@ -483,11 +489,12 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       } else {
         // Configuration edge (import relationship) between non-SBC hardware components
         // The source node's configFile gets included into the target's configFile.
-        // Find which node is printer.cfg (primary/target) to add the include there.
+        // Find which node is the main file's (primary) to add the include there
+        // — main-file detection by BASENAME, like every other consumer (#R2A).
         const srcConfigFile = srcData.configFile as string;
         const tgtConfigFile = tgtData.configFile as string;
-        const srcIsPrimary = Boolean(srcData.isPrimary) || srcConfigFile === 'printer.cfg';
-        const tgtIsPrimary = Boolean(tgtData.isPrimary) || tgtConfigFile === 'printer.cfg';
+        const srcIsPrimary = Boolean(srcData.isPrimary) || basenameOf(srcConfigFile) === 'printer.cfg';
+        const tgtIsPrimary = Boolean(tgtData.isPrimary) || basenameOf(tgtConfigFile) === 'printer.cfg';
         const color = getHardwareHexColor(srcHwType);
         // Normalize direction: the edge always points FROM the included
         // (non-primary) node TO the including (primary) node, mirroring
@@ -779,8 +786,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     const newTgt = nodes.find((n) => n.id === newTargetId);
     const newSrcFile = (newSrc?.data as Record<string, unknown> | undefined)?.configFile as string | undefined;
     const newTgtFile = (newTgt?.data as Record<string, unknown> | undefined)?.configFile as string | undefined;
-    const newSrcPrimary = Boolean((newSrc?.data as Record<string, unknown> | undefined)?.isPrimary) || newSrcFile === 'printer.cfg';
-    const newTgtPrimary = Boolean((newTgt?.data as Record<string, unknown> | undefined)?.isPrimary) || newTgtFile === 'printer.cfg';
+    const newSrcPrimary = Boolean((newSrc?.data as Record<string, unknown> | undefined)?.isPrimary) || basenameOf(newSrcFile ?? '') === 'printer.cfg';
+    const newTgtPrimary = Boolean((newTgt?.data as Record<string, unknown> | undefined)?.isPrimary) || basenameOf(newTgtFile ?? '') === 'printer.cfg';
     // Neither/neither (or both) keeps the drawn direction — the include branch
     // below already writes the include into the TARGET's file for that shape.
     const swapDirection = newSrcPrimary && !newTgtPrimary;

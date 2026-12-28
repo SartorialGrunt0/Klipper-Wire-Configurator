@@ -333,8 +333,17 @@ export function syncGraphWithConfigFile(
       if (!otherNode) continue;
       const otherFile = (otherNode.data as Record<string, unknown>).configFile as string || '';
       if (matchesAnyInclude(otherFile, includes)) continue; // still an active include
+      // (#R2C) A LEGACY holder→included edge (holder sits on the SOURCE side,
+      // which only the holder-primary orientation ever produced) IS this
+      // file's declaration: the primary/root file's include line is what the
+      // edge described, and its absence above means that declaration is gone.
+      const legacyHolderSideEdge =
+        edge.source === thisHwNode.id &&
+        (Boolean((thisHwNode.data as Record<string, unknown>).isPrimary) ||
+          cf.filename.replace(/^.*[\\/]/, '') === 'printer.cfg') &&
+        !Boolean((otherNode.data as Record<string, unknown>).isPrimary);
       const declaredByThisFile =
-        edge.target === thisHwNode.id || matchesAnyInclude(otherFile, commentedIncludes);
+        edge.target === thisHwNode.id || matchesAnyInclude(otherFile, commentedIncludes) || legacyHolderSideEdge;
       if (declaredByThisFile) {
         set((s) => ({ edges: s.edges.filter((e2) => e2.id !== edge.id) }));
       }

@@ -2285,6 +2285,35 @@ describe('repoint direction law + legacy retire (A1/T3)', () => {
       expect(useGraphStore.getState().edges).toHaveLength(0);
     }
   });
+
+  // R2-C: the #T3 legacy leg passes via the commented-twin clause. With the
+  // include line HARD-DELETED (no commented twin), a legacy holder→included
+  // edge must STILL retire from the holder's own sync — its declaration is
+  // gone, and waiting for the other file's sync leaves a live stale edge.
+  it('sync retires a legacy holder→included edge whose include line was DELETED (#R2C)', () => {
+    useConfigStore.getState().setConfigFile('printer.cfg', {
+      filename: 'printer.cfg',
+      sections: [
+        { section_type: 'mcu', section_name: '', full_header: 'mcu', line_number: 2, params: [], header_comments: [], trailing_comments: [], is_commented_out: false },
+      ],
+      includes: [], header_comments: [], raw_text: '',
+    });
+    useConfigStore.getState().setConfigFile('sub.cfg', {
+      filename: 'sub.cfg',
+      sections: [{ section_type: 'mcu', section_name: 'sub', full_header: 'mcu sub', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false }],
+      includes: [], header_comments: [], raw_text: '',
+    });
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('mainboard', { configFile: 'printer.cfg', isPrimary: true }),
+        makeHwNode('sub', { configFile: 'sub.cfg', mcuName: 'sub' }),
+      ],
+      edges: [],
+    });
+    useGraphStore.getState().addConfigurationEdge('mainboard', 'sub', 'toolhead');
+    useGraphStore.getState().syncGraphWithConfig('printer.cfg');
+    expect(useGraphStore.getState().edges).toHaveLength(0);
+  });
 });
 
 // A4: the reparent decision map must key by FILE, not bare sectionIdentity —
@@ -2557,5 +2586,41 @@ describe('reparent pin legs (T7, T10)', () => {
 
     const s = useGraphStore.getState();
     expect(s.selectedNodeId).toBeNull();
+  });
+});
+
+// R2-A: main-file detection must be basename-based like every other consumer
+// (findMainFile / step-5 / the reachability same-file law). A prefixed project
+// key (webkitdirectory imports) with no isPrimary flags made onConnect's
+// exact-equality check treat proj/printer.cfg as an ordinary file.
+describe('main-file detection by basename (R2A)', () => {
+  it('prefixed-key printer.cfg is the holder even with no isPrimary flag (#R2A)', () => {
+    useConfigStore.getState().setConfigFile('proj/printer.cfg', {
+      filename: 'proj/printer.cfg',
+      sections: [{ section_type: 'mcu', section_name: '', full_header: 'mcu', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false }],
+      includes: [], header_comments: [], raw_text: '',
+    });
+    useConfigStore.getState().setConfigFile('proj/sub.cfg', {
+      filename: 'proj/sub.cfg',
+      sections: [{ section_type: 'mcu', section_name: 'sub', full_header: 'mcu sub', line_number: 1, params: [], header_comments: [], trailing_comments: [], is_commented_out: false }],
+      includes: [], header_comments: [], raw_text: '',
+    });
+    useGraphStore.setState({
+      nodes: [
+        makeHwNode('main', { configFile: 'proj/printer.cfg' }),
+        makeHwNode('subcard', { configFile: 'proj/sub.cfg', mcuName: 'sub', hardwareType: 'expander' }),
+      ],
+      edges: [],
+    });
+
+    useGraphStore.getState().onConnect({ source: 'main', target: 'subcard', sourceHandle: null, targetHandle: null });
+
+    const edge = useGraphStore.getState().edges[0];
+    expect(edge.source).toBe('subcard');
+    expect(edge.target).toBe('main');
+    const mainSecs = useConfigStore.getState().configFiles['proj/printer.cfg'].sections;
+    expect(mainSecs.some((s) => s.section_type === 'include' && s.section_name.endsWith('sub.cfg'))).toBe(true);
+    const subSecs = useConfigStore.getState().configFiles['proj/sub.cfg'].sections;
+    expect(subSecs.some((s) => s.section_type === 'include')).toBe(false);
   });
 });

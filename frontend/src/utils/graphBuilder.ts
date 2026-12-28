@@ -384,7 +384,8 @@ export function buildProjectGraph(
         const holder =
           candidates.find((m) => m === primaryMcu) ??
           candidates.find((m) => m.hwType !== 'sbc') ??
-          (file === mainFile ? primaryMcu : candidates[0]);
+          primaryMcu; // SBC-never-wins (#R2B): an SBC-only non-main file
+        // falls to the primary, never to its own SBC candidate.
         return holder.nodeId;
       }
       if (file === mainFile) return primaryMcu.nodeId;

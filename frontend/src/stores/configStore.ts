@@ -767,10 +767,13 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
       // ship a lie; the source keeps its own ops for its own buffer.
       const sourceOps = s.pendingTextOps[sourceName];
       if (sourceOps?.length) {
-        const carried = sourceOps.flatMap((op) =>
+        // EVERY op kind travels (#R2B1): the clone's text lacks exactly what
+        // its model carries, and a dropped updateText/delete would make the
+        // copy's text lie forever (the source self-heals at its own buffer).
+        const carried = sourceOps.map((op) =>
           op.kind === 'add'
-            ? [{ ...op, section: { ...op.section, params: op.section.params.map((p) => ({ ...p })) } }]
-            : [],
+            ? { ...op, section: { ...op.section, params: op.section.params.map((p) => ({ ...p })) } }
+            : { ...op },
         );
         if (carried.length > 0) {
           next.pendingTextOps = { ...s.pendingTextOps, [newName]: carried };

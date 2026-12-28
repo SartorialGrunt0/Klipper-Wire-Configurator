@@ -416,6 +416,26 @@ describe('copy/save/import queue hygiene (B3/B4/B7)', () => {
     expect(opsOf('copy.cfg')).toEqual([]);
   });
 
+  // R2-B1: the copy clones the source's TEXT and MODEL, so it must inherit
+  // EVERY kind of queued op — an updateText left behind would make the copy's
+  // text lie about its model permanently (the source self-heals at its own
+  // buffer drain; the copy has no drain coming).
+  it('copyConfigFile carries queued updateText ops too, not just adds (#R2B1)', () => {
+    seed('a.cfg', '[fan]\npin: PA0\n');
+    useConfigStore.setState({ liveTexts: { 'a.cfg': '[fan]\npin: PA0\n[gcode_macro PARK]\n' } });
+    useConfigStore.getState().upsertSection('a.cfg', sec('fan', [['pin', 'PB0']]));
+    expect(opsOf('a.cfg').map((o) => o.kind)).toEqual(['updateText']);
+
+    useConfigStore.getState().copyConfigFile('a.cfg', 'copy2.cfg');
+    expect(opsOf('copy2.cfg').map((o) => o.kind)).toEqual(['updateText']);
+    expect(opsOf('copy2.cfg')[0]).not.toBe(opsOf('a.cfg')[0]); // OWN copies
+    expect(opsOf('a.cfg')).toHaveLength(1); // source keeps its own
+
+    useConfigStore.getState().flushPendingTextOps('copy2.cfg');
+    expect(textOf('copy2.cfg')).toContain('pin: PB0');
+    expect(textOf('a.cfg')).toBe('[fan]\npin: PA0\n'); // source untouched
+  });
+
   it('a cleared queue cannot rewrite a later setConfigFile (import-merge law, B4)', () => {
     // The store-level mechanism the import merge relies on: once the ops are
     // cleared, the arriving text is ground truth and nothing rewrites it.
