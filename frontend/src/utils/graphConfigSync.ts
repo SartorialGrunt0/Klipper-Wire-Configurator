@@ -289,9 +289,10 @@ export function syncGraphWithConfigFile(
   const thisHwNode = matchingHwNodes.find(
     (n) => Boolean((n.data as Record<string, unknown>).isPrimary),
   )
-  // SBC-never-wins law: graphBuilder flags isPrimary only for an UNNAMED
-  // [mcu], so a named primary in printer.cfg has no flag — fall to the
-  // first NON-SBC candidate, never to array position 0 (the SBC).
+  // SBC-never-wins law: the builder flags the resolved primary (#66), but a
+  // layout restored over flagless nodes or a pre-flag save can still arrive
+  // without one — fall to the first NON-SBC candidate, never to array
+  // position 0 (the SBC).
   ?? matchingHwNodes.find((n) => (n.data as Record<string, unknown>).hardwareType !== 'sbc')
   ?? matchingHwNodes[0];
 
