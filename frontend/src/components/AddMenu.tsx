@@ -4,6 +4,7 @@ import { useGraphStore } from '../stores/graphStore';
 import * as api from '../services/api';
 import { applyBoardTypeMarkerToMcuSections, buildBoardTypeMarker } from '../utils/boardTypeMarker';
 import { buildUniqueSectionDraft } from '../utils/sectionNaming';
+import { requiredEmptyParams } from '../utils/addMaterialize';
 import { hasFeatureSectionType as hasFeatureSectionTypeInFiles } from '../utils/featureSections';
 import {
   FEATURE_GROUPS,
@@ -257,7 +258,12 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
           section_name: mcuName || '',
           full_header: mcuHeader,
           line_number: 0,
-          params: [],
+          // #74: the mcu schema marks NO param required (serial/canbus_uuid are
+          // conditionally required in Klipper, optional in the schema), so this
+          // yields [] today — behavior unchanged, and the [mcu] red finding stays
+          // the existing SECTION-level "requires either serial or canbus_uuid".
+          // Pinned in addMaterialize.test.ts: a schema flip must be conscious.
+          params: requiredEmptyParams(cs.schemas.mcu),
           header_comments: [buildBoardTypeMarker(hwType)],
         });
       }
@@ -360,7 +366,12 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
       section_name: draft.sectionName,
       full_header: draft.fullHeader,
       line_number: 0,
-      params: [],
+      // #74: required params land in the model AT CLICK so the validator can
+      // anchor "Empty value for 'x'" to a line. Keyed by the type the section
+      // ACTUALLY gets (a stacked stepper renumbers to stepper_x1, whose schema
+      // drops the inherited rotation_distance/microsteps); fall back to the
+      // requested type's schema for variants the shipped schema lacks entirely.
+      params: requiredEmptyParams(schemas[draft.sectionType] ?? schema),
       header_comments: [],
     });
     // Keep menu open for multi-select
@@ -396,7 +407,9 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
       section_name: draft.sectionName,
       full_header: draft.fullHeader,
       line_number: 0,
-      params: [],
+      // #74: same materialize-on-add law as the sub-component path — the
+      // section's own type picks the schema, the requested type is the fallback.
+      params: requiredEmptyParams(schemas[draft.sectionType] ?? schema),
       header_comments: [],
     });
     // Keep menu open for multi-select
