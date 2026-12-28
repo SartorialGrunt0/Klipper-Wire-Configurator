@@ -1080,6 +1080,11 @@ def _append_include_cycle_findings(
     # obvious. Globs are skipped, exactly as in the missing-include pass.
     for filename, finding in project_checks._check_include_cycles(configs, active_files):
         results[filename].errors.append(finding)
+    # #75: the same load-twice failure mode reached through TWO HOLDERS on
+    # one file instead of a loop (UI re-home law's validation mirror). Same
+    # seam, same active-only, non-commented edge model.
+    for filename, finding in project_checks._check_include_single_source(configs, active_files):
+        results[filename].errors.append(finding)
 
 
 def _check_cross_file_pins(configs, results, active_files) -> None:

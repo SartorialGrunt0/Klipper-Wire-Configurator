@@ -220,6 +220,70 @@ def _check_include_cycles(
     return findings
 
 
+def _check_include_single_source(
+    configs: dict[str, ConfigFile],
+    active_files: set[str] | None = None,
+) -> list[tuple[str, ValidationError]]:
+    """Klipper would define every section of a doubly-included file twice -> startup fail.
+
+    A basename appearing in 2+ ACTIVE include lines across files is an error
+    (mirror of the UI re-home law; globs match literally, same as every other
+    include consumer). An include line only counts in the file it is written
+    in; commented-out lines are inert. One finding per participating line,
+    each anchored on ITS holder + line (a line-0 finding never renders in the
+    editor gutter), and every message names all holders so the fix is obvious.
+    A pure one-line self-include stays the per-file include_cycle check's
+    job — that one already fires on a single occurrence, and double-reporting
+    a one-file loop here would be noise.
+    """
+    if active_files is None:
+        active_files = set(configs)
+    # basename -> [(holder_file, line_number, full_header)] over ACTIVE lines
+    seen: dict[str, list[tuple[str, int, str]]] = {}
+    for filename in sorted(configs):
+        if filename not in active_files:
+            continue
+        for section in configs[filename].sections:
+            if section.section_type != "include" or section.is_commented_out:
+                continue
+            spec = section.section_name.strip()
+            if not spec:
+                continue
+            # Globs are NOT expanded (documented conservative limit, F14): a
+            # 'cfg/*.cfg' line keys under its literal '*' tail and only ever
+            # collides with another identical glob.
+            seen.setdefault(_basename(spec), []).append(
+                (filename, section.line_number, section.full_header))
+
+    findings: list[tuple[str, ValidationError]] = []
+    for base, occurrences in seen.items():
+        if len(occurrences) < 2:
+            continue
+        holders = sorted({filename for filename, _line, _hdr in occurrences})
+        if len(holders) > 1:
+            lead = (f"'{base}' is included by {len(holders)} files "
+                    f"({', '.join(holders)}).")
+        else:
+            lead = (f"'{base}' is included {len(occurrences)} times in "
+                    f"{holders[0]}.")
+        message = (
+            lead + " Klipper loads it once per active [include] line and "
+            "would define its sections twice, so the printer will fail to "
+            "start — keep exactly one of these [include] lines (move the "
+            "definitions to a separate file if both holders need them)."
+        )
+        for filename, line, header in occurrences:
+            findings.append((filename, ValidationError(
+                severity="error",
+                section=header,
+                param="",
+                message=message,
+                line_number=line,
+                code="double_include",
+            )))
+    return findings
+
+
 def _project_duplicate_message(sec_type: str, other_files: list[str]) -> str:
     # Cross-file duplication of a singleton section is INFO: Klipper merges
     # duplicate sections (RawConfigParser(strict=False), later file wins) and
