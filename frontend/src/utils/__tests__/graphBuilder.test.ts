@@ -358,7 +358,36 @@ describe('buildProjectGraph primary-MCU flag (#66)', () => {
     };
   }
 
+  // The D2 tie-break words are "FIRST-DECLARED named MCU" — Klipper parses the
+  // root file's own sections before any include, so declaration order (include
+  // DFS from printer.cfg), NOT Object.entries/listing (alphabetical) order,
+  // picks the star. Found in the live-UI dogfood: an alphabetically-early
+  // aux_fan.cfg stole the star from the root file's mainboard.
+  it('#66 tie-break follows Klipper DECLARE order, not file-name order', () => {
+    const store = makeMockStore();
+    buildProjectGraph(
+      {
+        'aux_fan.cfg': config(
+          [section({ section_name: 'auxboard', full_header: 'mcu auxboard', params: [param('canbus_uuid', 'abc')] })],
+          { filename: 'aux_fan.cfg' },
+        ),
+        'printer.cfg': config([
+          section({ section_name: 'mainboard', full_header: 'mcu mainboard', params: [param('serial', '/dev/ttyAMA0')] }),
+          section({ section_type: 'include', section_name: 'aux_fan.cfg', full_header: 'include aux_fan.cfg' }),
+        ]),
+      },
+      store,
+      SCHEMAS,
+    );
+    const flaggedIds = [...new Set(primaryFlags(store).map((c) => c.args[0]))];
+    expect(flaggedIds).toHaveLength(1);
+    const hwCalls = store.calls.filter((c) => c.method === 'addHardwareNode');
+    const rootNode = hwCalls.find((c) => c.args[1] === 'mainboard')!;
+    expect(flaggedIds[0]).toBe(rootNode.id);
+  });
+
   it('named-only build: EXACTLY ONE isPrimary node — first declared, non-SBC', () => {
+
     const store = makeMockStore();
     buildProjectGraph(namedOnlyConfigs(), store, SCHEMAS);
     const flaggedIds = [...new Set(primaryFlags(store).map((c) => c.args[0]))];

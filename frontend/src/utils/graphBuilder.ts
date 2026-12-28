@@ -329,8 +329,33 @@ export function buildProjectGraph(
   // ── Phase 3: Map files to owner hardware & create include edges ──
   const fileOwner = new Map<string, string>(); // filename → hardware nodeId
 
-  // Primary MCU is the unnamed [mcu] or first non-SBC
-  const primaryMcu = mcuByName.get('') || nonSbcInfos[0] || mcuInfos[0];
+  // Primary MCU is the unnamed [mcu] or the first non-SBC by KLIPPER DECLARE
+  // ORDER — the root file's own sections, then each file's active includes,
+  // depth-first (Klipper parses a file's sections before expanding its
+  // includes). Object.entries order is file-LISTING order (alphabetical on a
+  // host load), which let an alphabetically-early include steal the star from
+  // the root board (#66 D2 tie-break: "first-declared named MCU").
+  const declaredOrder = (() => {
+    const order: string[] = [];
+    const seen = new Set<string>();
+    const keys = Object.keys(activeConfigs);
+    const visit = (fileKey: string) => {
+      if (seen.has(fileKey)) return;
+      seen.add(fileKey);
+      order.push(fileKey);
+      for (const inc of activeConfigs[fileKey]?.includes ?? []) {
+        const hit = activeConfigs[inc] ? inc : keys.find((k) => basename(k) === basename(inc));
+        if (hit) visit(hit);
+      }
+    };
+    visit(mainFile);
+    for (const k of keys) visit(k); // never-referenced files trail in listing order
+    return order;
+  })();
+  const firstDeclaredNonSbc = declaredOrder
+    .flatMap((f) => mcuInfos.filter((m) => m.sourceFile === f))
+    .find((m) => m.hwType !== 'sbc');
+  const primaryMcu = mcuByName.get('') || firstDeclaredNonSbc || nonSbcInfos[0] || mcuInfos[0];
   // #66: the star marks the node this resolution ALREADY picks — the flag
   // catches up to the de facto truth for named-only projects (idempotent with
   // the unnamed rule in the loop above; an SBC never wins, so an SBC-only
