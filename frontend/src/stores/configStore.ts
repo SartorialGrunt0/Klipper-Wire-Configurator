@@ -160,14 +160,19 @@ function textBufferIsAhead(s: ConfigState, filename: string): boolean {
 }
 
 /** Apply one op to a KNOWN text. Returns the new text, or null when the text
- *  needs nothing: an `add` whose occurrences already match the model's count
- *  (duplicate headers are legal in Klipper, so the law is a COUNT, not mere
- *  presence), a `delete` for text that never carried the header, or an
- *  `updateText` neither side carries. */
+ *  needs nothing. The `add` landing law: a section is LANDED only when its
+ *  header APPEARS in the text AND the text never carries MORE copies than the
+ *  model has (duplicate headers are legal in Klipper, so presence alone
+ *  cannot size a duplicate — a bare count check cannot size the parse
+ *  replace: model-0/text-0 is NOT "landed", it is the queued add about to be
+ *  murdered, see flushPendingTextOps' model repair). A `delete` for text that
+ *  never carried the header and an `updateText` neither side carries also
+ *  need nothing. */
 function applyTextOpToText(text: string, op: PendingTextOp, sections: ConfigSection[]): string | null {
   if (op.kind === 'add') {
     const header = op.section.full_header;
-    if (sectionHeaderOccurrences(text, header) >= headerCount(sections, header)) return null;
+    const occurrences = sectionHeaderOccurrences(text, header);
+    if (occurrences > 0 && occurrences >= headerCount(sections, header)) return null;
     return materializeFileText(text, op.section);
   }
   if (op.kind === 'updateText') {
@@ -370,8 +375,6 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
     set((s) => ({
       configFiles: { ...s.configFiles, [filename]: config },
     }));
-    // The file's text just landed: anything queued for it (#74) belongs on it
-    // now, before anything reads this file's text again.
     get().flushPendingTextOps(filename);
   },
 
@@ -737,7 +740,7 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
     set((s) => {
       const source = s.configFiles[sourceName];
       if (!source || s.configFiles[newName]) return s;
-      return {
+      const next: Partial<ConfigState> = {
         isDirty: true,
         configFiles: {
           ...s.configFiles,
@@ -757,6 +760,23 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
           },
         },
       };
+      // #74: the clone carries the source's MODEL — including sections whose
+      // TEXT half is still queued — and a clone of the source's raw_text, so
+      // the copy's text lacks exactly what its model carries. The copy must
+      // inherit its OWN copies of the source's queued adds or its text would
+      // ship a lie; the source keeps its own ops for its own buffer.
+      const sourceOps = s.pendingTextOps[sourceName];
+      if (sourceOps?.length) {
+        const carried = sourceOps.flatMap((op) =>
+          op.kind === 'add'
+            ? [{ ...op, section: { ...op.section, params: op.section.params.map((p) => ({ ...p })) } }]
+            : [],
+        );
+        if (carried.length > 0) {
+          next.pendingTextOps = { ...s.pendingTextOps, [newName]: carried };
+        }
+      }
+      return next;
     }),
 
   addInclude: (filename, includePath) =>
@@ -856,9 +876,14 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
       delete nextOps[filename];
 
       let text = cf.raw_text;
+      // The model half, repaired if the text that landed was parsed from a
+      // buffer that never carried a queued section (B1): the law is BOTH
+      // halves or neither, so a parse-replace must not eat a queued add.
+      let sections = cf.sections;
+      let modelChanged = false;
       let changed = false;
       for (const op of ops) {
-        const applied = applyTextOpToText(text, op, cf.sections);
+        const applied = applyTextOpToText(text, op, sections);
         if (applied === null) {
           if (op.kind === 'updateText') {
             // Defensive: nothing in the app should be able to queue an update
@@ -872,10 +897,20 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
         }
         text = applied;
         changed = true;
+        if (op.kind === 'add' && headerCount(sections, op.section.full_header) === 0) {
+          console.warn(
+            `configStore: the text that landed for ${filename} was parsed without [${op.section.full_header}] — re-adding the queued section to the model so #74's both-halves law holds.`,
+          );
+          sections = [...sections, op.section];
+          modelChanged = true;
+        }
       }
       if (!changed) return { pendingTextOps: nextOps };
       return {
-        configFiles: { ...s.configFiles, [filename]: { ...cf, raw_text: text } },
+        configFiles: {
+          ...s.configFiles,
+          [filename]: { ...cf, raw_text: text, ...(modelChanged ? { sections } : {}) },
+        },
         pendingTextOps: nextOps,
       };
     }),

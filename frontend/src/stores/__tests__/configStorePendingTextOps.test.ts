@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigFile, ConfigSection } from '@/types/config';
 import { useConfigStore } from '@/stores/configStore';
@@ -115,9 +116,13 @@ describe('addSection writes the file text at click time when the text is writabl
   });
 
   it('the queued add lands the moment the text arrives (setConfigFile)', () => {
+    // This pin drives the SECOND landing seam — `setConfigFile`, the load
+    // path. Every other land here flows through `landText` (updateConfigFile),
+    // so without this one the setConfigFile flush call is neuter-proof.
     seed('printer.cfg', null);
     useConfigStore.getState().addSection('printer.cfg', sec('fan', [['pin', '']]));
-    landText(PRINTER_TEXT);
+    const loaded = useConfigStore.getState().configFiles['printer.cfg'];
+    useConfigStore.getState().setConfigFile('printer.cfg', { ...loaded, raw_text: PRINTER_TEXT });
     expect(textOf()).toContain('[fan]');
     expect(textOf()).toContain('[mcu]\nserial: /dev/ttyUSB0');
     expect(opsOf()).toEqual([]);
@@ -351,5 +356,90 @@ describe('flush + save-path queue hygiene', () => {
     useConfigStore.getState().addSection('printer.cfg', sec('fan', [['pin', '']]));
     expect(occurrences(textOf(), 'fan')).toBe(2);
     expect(opsOf()).toEqual([]);
+  });
+});
+
+describe('a buffer parse that replaces the model must not kill the queued add (B1)', () => {
+  it('after the parse-replace settles, BOTH model and text carry the queued section', () => {
+    // The B1 shape: buffer ahead → the add queues → the debounced parse of
+    // the buffer lands via updateConfigFile as a model parsed FROM the
+    // buffer — which never carried [fan], so the model half LOST the section
+    // the queue was about to write. The old landing check (`occurrences >=
+    // headerCount`) read model-0/text-0 as "landed" and silently killed the
+    // op. The law (#74): a section is never in the model without being in the
+    // text and VICE VERSA — so the flush must write the text half and, when
+    // the parse dropped it from the model, re-add it there too, loudly.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const buffer = `${PRINTER_TEXT}\n[gcode_macro PARK]\n`;
+    useConfigStore.setState({ liveTexts: { 'printer.cfg': buffer } });
+    useConfigStore.getState().addSection('printer.cfg', sec('fan', [['pin', 'PB0']]));
+    expect(opsOf().map((o) => o.kind)).toEqual(['add']);
+    // The parse replace: model rebuilt from the buffer, [fan] in neither half.
+    useConfigStore.getState().updateConfigFile(
+      'printer.cfg',
+      cfg('printer.cfg', buffer, [sec('mcu', [['serial', '/dev/ttyUSB0']]), sec('gcode_macro PARK')]),
+    );
+    const state = useConfigStore.getState();
+    expect(
+      state.configFiles['printer.cfg'].sections.some((s) => s.full_header === 'fan'),
+      'the parse must not silently drop the queued section from the model',
+    ).toBe(true);
+    expect(state.configFiles['printer.cfg'].raw_text).toContain('[fan]');
+    expect(state.configFiles['printer.cfg'].raw_text).toContain('[gcode_macro PARK]');
+    expect(state.pendingTextOps['printer.cfg'] ?? []).toEqual([]);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});
+
+describe('copy/save/import queue hygiene (B3/B4/B7)', () => {
+  it('copyConfigFile hands the COPY its own queued adds; the source keeps its own', () => {
+    // The clone carries the source's MODEL (incl. queued-add sections) and a
+    // clone of raw_text — so the copy's text lacks exactly what its model
+    // carries. Without its own ops the copy would ship a text that lies.
+    const buffer = `${PRINTER_TEXT}\n[gcode_macro PARK]\n`;
+    useConfigStore.setState({ liveTexts: { 'printer.cfg': buffer } });
+    useConfigStore.getState().addSection('printer.cfg', sec('fan', [['pin', 'PB0']]));
+    expect(opsOf().map((o) => o.kind)).toEqual(['add']);
+
+    useConfigStore.getState().copyConfigFile('printer.cfg', 'copy.cfg');
+    expect(opsOf('copy.cfg').map((o) => o.kind)).toEqual(['add']);
+    expect(opsOf('copy.cfg')[0]).not.toBe(opsOf()[0]); // OWN copies, never aliases
+    expect(opsOf().map((o) => o.kind)).toEqual(['add']); // source keeps its own
+
+    // The copy is landable (no buffer of its own): its op flushes onto ITS text
+    // while the source keeps its text and its still-pending op.
+    useConfigStore.getState().flushPendingTextOps('copy.cfg');
+    expect(textOf('copy.cfg')).toContain('[fan]');
+    expect(textOf()).toBe(PRINTER_TEXT);
+    expect(opsOf()).toHaveLength(1);
+    expect(opsOf('copy.cfg')).toEqual([]);
+  });
+
+  it('a cleared queue cannot rewrite a later setConfigFile (import-merge law, B4)', () => {
+    // The store-level mechanism the import merge relies on: once the ops are
+    // cleared, the arriving text is ground truth and nothing rewrites it.
+    seed('printer.cfg', null);
+    useConfigStore.getState().addSection('printer.cfg', sec('fan'));
+    expect(opsOf()).toHaveLength(1);
+    useConfigStore.getState().clearPendingTextOps('printer.cfg');
+    useConfigStore.getState().setConfigFile('printer.cfg', cfg('printer.cfg', PRINTER_TEXT));
+    expect(textOf()).toBe(PRINTER_TEXT);
+    expect(opsOf()).toEqual([]);
+  });
+
+  it('the ApplyDialog save path clears the queue of every file it saved (B7 source lock)', () => {
+    // Ops that could not flush (buffer still ahead at export time) describe
+    // the PRE-save project; surviving a successful save they would resurrect
+    // stale text on the next flush. Lock the clear call into the save path's
+    // source, after the disk write succeeds.
+    const src = readFileSync(
+      new URL('../../components/dialogs/ApplyDialog.tsx', import.meta.url), 'utf8',
+    );
+    expect(/api\.applyNativeConfig\([\s\S]*?clearPendingTextOps/.test(src)).toBe(true);
+    // Self-test the detector: a save path without the clear never passes.
+    expect(/api\.applyNativeConfig\([\s\S]*?clearPendingTextOps/.test(
+      'const r = await api.applyNativeConfig(f, p, d); markClean();',
+    )).toBe(false);
   });
 });

@@ -426,6 +426,13 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       for (const [fn, text] of Object.entries(exportedFiles)) {
         configStore.setOriginalText(fn, text);
       }
+      // #74 save-path duty: on disk now is ground truth. A queued op that the
+      // pre-export flush could NOT apply (the editor still held a buffer
+      // ahead) describes the pre-save project — letting it live past the save
+      // would resurrect pre-save text into the file we just wrote.
+      for (const fn of Object.keys(exportedFiles)) {
+        configStore.clearPendingTextOps(fn);
+      }
       // Deleted files no longer have an original — drop them so the diff
       // doesn't keep showing them as deleted forever.
       configStore.removeOriginalTexts(deleted);

@@ -72,6 +72,12 @@ export function loadProjectIntoStores(
   const allConfigs: Record<string, ConfigFile> = {};
   const allValidations: Record<string, ValidationResult> = {};
   for (const [filename, fileResult] of Object.entries(result.files)) {
+    // #74: queued text ops describe the project this load REPLACES — flush
+    // them before the arriving text lands, or setConfigFile's flush seam
+    // writes stale edits (an updateText rewrite, a queued-add append) over
+    // content that is ground truth by definition (import merge, revert,
+    // host load alike).
+    configStore.clearPendingTextOps(filename);
     configStore.setConfigFile(filename, fileResult.config);
     configStore.setValidation(filename, fileResult.validation);
     allConfigs[filename] = fileResult.config;
