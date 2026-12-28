@@ -5,6 +5,7 @@ import { useConfigStore } from '../../stores/configStore';
 import { useVisibility } from '../../stores/validationSettingsStore';
 import type { HardwareType, SectionSchema } from '../../types/config';
 import type { AppNode, HardwareNodeData, ValidationStatus } from '../../types/graph';
+import { primaryButtonState } from '../../utils/mcuPrimary';
 import { validationDotsVisible } from '../../utils/validationVisibility';
 import WarningBadge from '../nodes/WarningBadge';
 import ChildNodesList from './ChildNodesList';
@@ -141,13 +142,10 @@ export default function HardwareOverviewPanel({
         <div className="flex flex-wrap gap-2 mt-2">
           <button
             onClick={onTogglePrimary}
-            className={`text-xs px-3 py-1 rounded transition-colors ${
-              (hwData as Record<string, unknown>).isPrimary
-                ? 'bg-[var(--color-accent)] text-[var(--color-on-accent)]'
-                : 'bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] text-[var(--color-text-secondary)]'
-            }`}
+            disabled={primaryButtonState(Boolean((hwData as Record<string, unknown>).isPrimary)).disabled}
+            className="text-xs px-3 py-1 rounded transition-colors bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-accent)] hover:text-[var(--color-on-accent)] text-[var(--color-text-secondary)] disabled:opacity-40 disabled:hover:bg-[var(--color-bg-tertiary)] disabled:hover:text-[var(--color-text-secondary)]"
           >
-            {(hwData as Record<string, unknown>).isPrimary ? '★ Primary (printer.cfg)' : 'Set as Primary'}
+            {primaryButtonState(Boolean((hwData as Record<string, unknown>).isPrimary)).label}
           </button>
           <button
             onClick={onOpenCommunication}

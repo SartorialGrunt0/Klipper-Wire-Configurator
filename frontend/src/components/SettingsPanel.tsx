@@ -492,6 +492,14 @@ export default function SettingsPanel() {
   // Toggle primary MCU - handles pin prefix updates, MCU section renaming, and config file renaming
   const handleTogglePrimary = useCallback(() => {
     if (!selectedNodeId) return;
+    // #66 follow-up (Cliff 2026-12-28): the primary card's button is
+    // display-only. The demote-only path below used planPrimarySwap with NO
+    // promote counterpart — it renamed printer.cfg to {name}.cfg and nothing
+    // took the name, leaving a project with no printer.cfg, which Klipper
+    // cannot load. Primary now moves only via another card's Set as Primary,
+    // whose swap renames printer.cfg onto the new file (printer.cfg-always-
+    // exists law). No pushHistory for a no-op click either (undo law).
+    if ((hwData as Record<string, unknown>)?.isPrimary) return;
     useGraphStore.getState().pushHistory();
     const currentIsPrimary = (hwData as Record<string, unknown>)?.isPrimary as boolean;
     const { renameConfigFile } = useConfigStore.getState();
@@ -565,10 +573,6 @@ export default function SettingsPanel() {
         applyMcuNameChange(selectedNodeId, newMcuName, '');
       }
       updateNodeData(selectedNodeId, { isPrimary: true } as Partial<AppNode['data']>);
-    } else {
-      // DEMOTING this node from primary — need an MCU name
-      setMcuNamePrompt({ nodeId: selectedNodeId, purpose: 'demote' });
-      updateNodeData(selectedNodeId, { isPrimary: false } as Partial<AppNode['data']>);
     }
   }, [selectedNodeId, hwData, nodes, updateNodeData, applyMcuNameChange]);
 

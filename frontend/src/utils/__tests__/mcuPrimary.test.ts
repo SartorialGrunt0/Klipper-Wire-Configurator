@@ -7,6 +7,7 @@ import {
   demotedConfigFilename,
   mcuHeaderFor,
   planPrimarySwap,
+  primaryButtonState,
   renameMcuSections,
   type PlanNode,
   type PrimarySwapPlan,
@@ -278,5 +279,14 @@ describe('applying a PrimarySwapPlan', () => {
         { sectionHeader: 'z_tilt', configFile: 'other.cfg' },
       ],
     }]);
+  });
+});
+
+describe('primaryButtonState (#66 follow-up, Cliff 2026-12-28)', () => {
+  it('primary card: label stays "Set as Primary", DISABLED, no star', () => {
+    expect(primaryButtonState(true)).toEqual({ label: 'Set as Primary', disabled: true });
+  });
+  it('non-primary card: same label, actionable', () => {
+    expect(primaryButtonState(false)).toEqual({ label: 'Set as Primary', disabled: false });
   });
 });

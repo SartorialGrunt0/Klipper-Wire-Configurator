@@ -9,6 +9,17 @@ import { updateAllSectionPins } from './pinUtils';
  * (MCU rename dialog, primary toggle, demote-with-name flow).
  */
 
+/**
+ * The Set-as-Primary button's presentation (#66 follow-up, Cliff 2026-12-28):
+ * the label NEVER changes and carries no star — the PRIMARY chip already says
+ * it, twice. The primary card's copy is only greyed/disabled: the old
+ * demote-only click renamed printer.cfg away with no promote counterpart,
+ * leaving a project with NO printer.cfg, which Klipper cannot load.
+ */
+export function primaryButtonState(isPrimary: boolean): { label: string; disabled: boolean } {
+  return { label: 'Set as Primary', disabled: isPrimary };
+}
+
 /** Demoted primary's config file name: "Main Board" → "main_board.cfg". */
 export function demotedConfigFilename(mcuName: string): string {
   return `${mcuName.toLowerCase().replace(/\s+/g, '_')}.cfg`;
