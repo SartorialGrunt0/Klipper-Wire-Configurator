@@ -12,6 +12,7 @@ import type { HardwareNodeData, GroupChildItem, AppNode, AppEdge, ValidationStat
 import { applyBoardTypeMarkerToMcuSections } from '../utils/boardTypeMarker';
 import { commToggleOps } from '../utils/commToggleParams';
 import { buildUniqueSectionDraft } from '../utils/sectionNaming';
+import { requiredEmptyParams } from '../utils/addMaterialize';
 import { getValidationStatusColor, hasValidationDot } from '../utils/validationStatus';
 import { filterFindings, validationDotsVisible } from '../utils/validationVisibility';
 import { useVisibility } from '../stores/validationSettingsStore';
@@ -355,7 +356,12 @@ export default function SettingsPanel() {
       section_name: draft.sectionName,
       full_header: draft.fullHeader,
       line_number: 0,
-      params: [],
+      // #74: the panel's add paths follow the same law as the add-menu — the
+      // section's own type picks the schema (a stacked stepper renumbers to a
+      // variant whose schema differs), the requested type is the fallback.
+      // Required params land as present-but-empty so the validator can anchor
+      // "Empty value for 'x'" to a line instead of a location-less missing.
+      params: requiredEmptyParams(schemas[draft.sectionType] ?? schemaDef),
       header_comments: [],
     });
     // Keep menu open for multi-select
@@ -381,7 +387,8 @@ export default function SettingsPanel() {
       section_name: draft.sectionName,
       full_header: draft.fullHeader,
       line_number: 0,
-      params: [],
+      // #74: same materialize-on-add law as the sub-component path.
+      params: requiredEmptyParams(schemas[draft.sectionType] ?? schemaDef),
       header_comments: [],
     });
     // Keep menu open for multi-select

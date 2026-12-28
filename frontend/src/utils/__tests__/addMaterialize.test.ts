@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { requiredEmptyParams } from '@/utils/addMaterialize';
-import type { ParamSchema } from '@/types/config';
+import {
+  materializeFileText,
+  removeSectionFromText,
+  replaceSectionInText,
+  requiredEmptyParams,
+  sectionTextBlock,
+  sectionHeaderOccurrences,
+} from '@/utils/addMaterialize';
+import type { ConfigSection, ParamSchema } from '@/types/config';
 
 /**
  * #74 part 1: adding a section from the add-menu must put the schema's
@@ -111,4 +118,214 @@ describe('[mcu] posture (#74): the shipped mcu schema marks nothing required', (
     expect(requiredEmptyParams(schemas.extruder).every((p) => p.value === '')).toBe(true);
     expect(requiredEmptyParams(schemas.extruder).length).toBeGreaterThan(0);
   });
+});
+
+/* ── #74 part 2: the FILE TEXT half — text materializes at click ─────────
+ *
+ * The law: a section is never in the model without also being in the file's
+ * text. `materializeFileText` is the pure text half of the add; the store
+ * (configStore pending-text-ops queue) decides WHEN to apply it. There is no
+ * frontend parser, so round-tripping through the backend is pytest's job
+ * (tests/test_section_lines_backfill.py); these pins assert the emitted
+ * header/param line SHAPE the backend parser is expected to read back.
+ */
+
+function section(overrides: Partial<ConfigSection> = {}): ConfigSection {
+  return {
+    section_type: 'fan',
+    section_name: '',
+    full_header: 'fan',
+    line_number: 0,
+    params: [],
+    header_comments: [],
+    ...overrides,
+  };
+}
+
+describe('sectionTextBlock', () => {
+  it('emits the header line then one line per param', () => {
+    const block = sectionTextBlock(section({
+      params: [
+        { key: 'pin', value: 'PB0', comment: '', is_commented_out: false },
+        { key: 'kick_start_time', value: '0.5', comment: '', is_commented_out: false },
+      ],
+    }));
+    expect(block.split('\n')).toEqual(['[fan]', 'pin: PB0', 'kick_start_time: 0.5']);
+  });
+
+  it('writes an empty value as a BARE "key:" so the parse reads it back as value ""', () => {
+    // This is the whole point of requiredEmptyParams reaching the text: a
+    // present-but-empty param must round-trip as PRESENT (the validator then
+    // says "Empty value for 'pin'" at a line, not "missing" nowhere).
+    const block = sectionTextBlock(section({ params: [{ key: 'pin', value: '', comment: '', is_commented_out: false }] }));
+    expect(block.split('\n')).toEqual(['[fan]', 'pin:']);
+    expect(block).not.toMatch(/pin:\s/);
+  });
+
+  it('keeps an empty value bare even when the param carries a comment', () => {
+    const block = sectionTextBlock(section({
+      params: [{ key: 'pin', value: '', comment: 'set me', is_commented_out: false }],
+    }));
+    expect(block.split('\n')).toEqual(['[fan]', 'pin:   # set me']);
+  });
+
+  it('skips the bookkeeping line_number param — it is not config content', () => {
+    const block = sectionTextBlock(section({
+      params: [
+        { key: 'line_number', value: '12', comment: '', is_commented_out: false },
+        { key: 'pin', value: 'PB0', comment: '', is_commented_out: false },
+      ],
+    }));
+    expect(block.split('\n')).toEqual(['[fan]', 'pin: PB0']);
+  });
+
+  it('emits a suppressed section and suppressed params with their # prefixes', () => {
+    const block = sectionTextBlock(section({
+      is_commented_out: true,
+      params: [
+        { key: 'pin', value: 'PB0', comment: '', is_commented_out: true },
+        { key: 'kick_start_time', value: '0.1', comment: '', is_commented_out: false },
+      ],
+    }));
+    expect(block.split('\n')).toEqual(['#[fan]', '#pin: PB0', 'kick_start_time: 0.1']);
+  });
+
+  it('carries a param comment and a multi-line value continuation', () => {
+    const block = sectionTextBlock(section({
+      section_type: 'gcode_macro',
+      section_name: 'PARK',
+      full_header: 'gcode_macro PARK',
+      params: [{ key: 'gcode', value: 'G1 Z5\nG1 X0', comment: 'safe', is_commented_out: false }],
+    }));
+    expect(block.split('\n')).toEqual(['[gcode_macro PARK]', 'gcode: G1 Z5   # safe', '    G1 X0']);
+  });
+
+  it('re-emits _comment_ pseudo-params as plain comment lines', () => {
+    const block = sectionTextBlock(section({
+      params: [{ key: '_comment_', value: '# a note', comment: '', is_commented_out: false }],
+    }));
+    expect(block.split('\n')).toEqual(['[fan]', '# a note']);
+  });
+});
+
+describe('materializeFileText', () => {
+  it('appends header + params below the existing text, one blank line apart', () => {
+    const out = materializeFileText('[printer]\nkinematics: corexy\n', section({
+      params: [{ key: 'pin', value: '', comment: '', is_commented_out: false }],
+    }));
+    expect(out).toBe('[printer]\nkinematics: corexy\n\n[fan]\npin:\n');
+    expect(out).toContain('[printer]\nkinematics: corexy');
+  });
+
+  it('never swallows existing content (trailing blanks collapse to one separator)', () => {
+    const out = materializeFileText('[mcu]\n\n\n\n', section());
+    expect(out).toBe('[mcu]\n\n[fan]\n');
+  });
+
+  it('empty existing text yields JUST the section', () => {
+    expect(materializeFileText('', section())).toBe('[fan]\n');
+    expect(materializeFileText('   \n', section())).toBe('[fan]\n');
+  });
+
+  it('is pure: the input string and section are untouched', () => {
+    const text = '[printer]\n';
+    const sec = section({ params: [{ key: 'pin', value: 'PB0', comment: '', is_commented_out: false }] });
+    const before = JSON.stringify(sec);
+    const out = materializeFileText(text, sec);
+    expect(text).toBe('[printer]\n');
+    expect(JSON.stringify(sec)).toBe(before);
+    expect(out).toContain('pin: PB0');
+  });
+
+  it('leaves existing bytes alone except trailing whitespace (CRLF files included)', () => {
+    const out = materializeFileText('[mcu]\r\nserial: /dev/ttyUSB0\r\n', section());
+    expect(out.startsWith('[mcu]\r\nserial: /dev/ttyUSB0')).toBe(true);
+    expect(out).toContain('[fan]');
+  });
+
+  it('shape pins: header line and param lines match the parser\'s own patterns', () => {
+    // backend SECTION_RE = ^\[([^\]]+)\]\s*(?:#.*)?$ / PARAM_RE = ^(\w+)\s*([:=])\s*...
+    const out = materializeFileText('', section({
+      params: [{ key: 'pin', value: '', comment: '', is_commented_out: false }],
+    }));
+    const lines = out.split('\n');
+    expect(lines[0]).toMatch(/^\[([^\]]+)\]\s*(?:#.*)?$/);
+    expect(lines[1]).toMatch(/^(\w+)\s*([:=])\s*(.*?)(?:\s*#(.*))?$/);
+  });
+});
+
+describe('sectionHeaderOccurrences / removeSectionFromText / replaceSectionInText', () => {
+  const text = '[printer]\nkinematics: corexy\n\n[fan]\npin: PB0\n\n[heater_bed]\nheater_pin: PA0\n';
+
+  it('counts header occurrences (the count law: text never lies about a section)', () => {
+    expect(sectionHeaderOccurrences(text, 'fan')).toBe(1);
+    expect(sectionHeaderOccurrences(text, 'extruder')).toBe(0);
+    expect(sectionHeaderOccurrences('[mcu]\n#[mcu toolhead]\n', 'mcu toolhead')).toBe(1);
+  });
+
+  it('removes the header AND its params, stopping at the next header', () => {
+    const out = removeSectionFromText(text, 'fan');
+    expect(out).not.toContain('[fan]');
+    expect(out).not.toContain('pin: PB0');
+    expect(out).toContain('kinematics: corexy');
+    expect(out).toContain('[heater_bed]\nheater_pin: PA0');
+    expect(out).not.toMatch(/\n\n\n/);
+  });
+
+  it('removes a section that ends the file, and a suppressed one', () => {
+    expect(removeSectionFromText('[fan]\npin: PB0\n', 'fan')).toBe('');
+    expect(removeSectionFromText('#[fan]\npin: PB0\n\n[printer]\n', 'fan')).toBe('[printer]\n');
+  });
+
+  it('is a no-op for a header the text never carried', () => {
+    expect(removeSectionFromText(text, 'extruder')).toBe(text);
+  });
+
+  it('replaces a section block in place; refuses a header that is absent', () => {
+    const block = '[fan]\npin: PC1\n';
+    const out = replaceSectionInText(text, 'fan', block);
+    expect(out).toContain('pin: PC1');
+    expect(out).not.toContain('pin: PB0');
+    expect(sectionHeaderOccurrences(out, 'fan')).toBe(1);
+    expect(out).toContain('[heater_bed]');
+    expect(replaceSectionInText(text, 'extruder', '[extruder]\n')).toBe(text);
+  });
+});
+
+describe('add entry points carry required params regardless of component (#74 law is entry-point-independent)', () => {
+  /** Every `addSection(` payload in a component source, as raw text.
+   *  Component-source assertion (the brief's "store-level or component-source"
+   *  choice): these are live add paths no store test can reach, so the pin
+   *  reads the payload they actually construct. */
+  function addPayloads(component: string): string[] {
+    const src = readFileSync(
+      fileURLToPath(new URL(`../../components/${component}`, import.meta.url)),
+      'utf-8',
+    );
+    const payloads: string[] = [];
+    const re = /(?:^|\W)(?:cs\.)?addSection\(/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(src))) {
+      let depth = 1;
+      let i = m.index + m[0].length;
+      for (; i < src.length && depth > 0; i += 1) {
+        const ch = src[i];
+        if (ch === '(') depth += 1;
+        else if (ch === ')') depth -= 1;
+      }
+      payloads.push(src.slice(m.index + m[0].length, i - 1));
+    }
+    return payloads;
+  }
+
+  for (const component of ['AddMenu.tsx', 'SettingsPanel.tsx']) {
+    it(`${component}: every addSection payload materializes required params`, () => {
+      const payloads = addPayloads(component);
+      expect(payloads.length).toBeGreaterThan(0);
+      for (const payload of payloads) {
+        expect(payload).toMatch(/requiredEmptyParams\(/);
+        expect(payload).not.toMatch(/params:\s*\[\s*\]/);
+      }
+    });
+  }
 });

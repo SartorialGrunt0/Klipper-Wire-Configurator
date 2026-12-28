@@ -392,6 +392,15 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
     setMessage('Exporting config files...');
 
     try {
+      // #74: drain every selected file's pending section-TEXT ops before
+      // anything reads that file's text. A section can sit in the model with
+      // its text still queued (the text view had a buffer ahead, or the file's
+      // text was never fetched); writing the file now without flushing would
+      // ship a text that lies about a section, and the next validation would
+      // anchor its findings to line 0.
+      const saver = useConfigStore.getState();
+      for (const fn of files) saver.flushPendingTextOps(fn);
+
       // Export each config file to text
       const exportedFiles: Record<string, string> = {};
       for (const fn of files) {

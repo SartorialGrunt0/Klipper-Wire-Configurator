@@ -1,4 +1,4 @@
-import type { ConfigParam, ParamSchema } from '../types/config';
+import type { ConfigParam, ConfigSection, ParamSchema } from '../types/config';
 
 /**
  * Required params of a fresh section as PRESENT-BUT-EMPTY params (#74).
@@ -12,8 +12,8 @@ import type { ConfigParam, ParamSchema } from '../types/config';
  * is silently written into the config is a value the user never chose, and it
  * hides the very finding materialization exists to surface.
  *
- * Intentionally pure: schema in, params out. Callers (AddMenu) own the
- * section payload; the file-text half of #74 ships separately in T10.
+ * Intentionally pure: schema in, params out. Callers (the add entry points)
+ * own the section payload; the file-text half of #74 is the rest of this file.
  */
 export function requiredEmptyParams(
   schema: { params?: ParamSchema[] } | undefined,
@@ -27,3 +27,150 @@ export function requiredEmptyParams(
       comment: '',
     }));
 }
+
+/* ── #74 part 2: the TEXT half — "text materializes at click" ───────────
+ *
+ * The law (Sir's call, #74): a section is never in a file's MODEL without
+ * also being in that file's TEXT. The add entry points put required params in
+ * the model; these helpers put the same section into the file's raw text, so
+ * the next validation reconstructs real line numbers instead of a line-0
+ * finding the editor cannot anchor.
+ *
+ * All of it is pure (text in, text out). WHO applies it when is configStore's
+ * pending-text-ops queue — the store owns ordering, these own the bytes.
+ *
+ * The line shapes are the parser's own: SECTION_RE `^\[([^\]]+)\]` and
+ * PARAM_RE `^(\w+)\s*([:=])\s*...` (backend/parser/config_parser.py). An empty
+ * value is written BARE (`key:`) — never `key: ` with a trailing space — so
+ * `parse_config` reads it back as present with value `''`, which is exactly
+ * what turns a location-less "missing" finding into an anchored
+ * "Empty value for 'key'". No schema defaults are ever written here: a value
+ * the user never chose would hide the very finding materialization surfaces.
+ */
+
+/** A line is a section boundary iff, ignoring a trailing CR, it is a
+ *  column-0 `[header]` or `#[header]` (optionally with a trailing comment).
+ *  `#*#` SAVE_CONFIG lines are NOT headers — they start with `#*`, not `#[`. */
+const HEADER_LINE_RE = /^#?\[([^\]]+)\]\s*(?:[;#].*)?$/;
+
+function headerOfLine(line: string): string | null {
+  const m = HEADER_LINE_RE.exec(line.replace(/\r$/, ''));
+  return m ? m[1].trim() : null;
+}
+
+function isSaveConfigLine(line: string): boolean {
+  return /^#\*#/.test(line.replace(/\r$/, '').trimStart());
+}
+
+/** How many times the text carries `full_header` (active or suppressed). */
+export function sectionHeaderOccurrences(text: string, fullHeader: string): number {
+  let n = 0;
+  for (const line of text.split('\n')) {
+    if (headerOfLine(line) === fullHeader) n += 1;
+  }
+  return n;
+}
+
+/** The section's own text block: header line, then one line per param.
+ *  No trailing newline — callers own separation. */
+export function sectionTextBlock(section: ConfigSection): string {
+  const lines: string[] = [`${section.is_commented_out ? '#' : ''}[${section.full_header}]`];
+  for (const p of section.params) {
+    // `_comment_` params are standalone comment lines, not config content.
+    if (p.key === '_comment_') {
+      lines.push(p.value);
+      continue;
+    }
+    // `line_number` is parse bookkeeping some loaders carry as a param; it is
+    // not Klipper content and writing it would ADD a finding, not anchor one.
+    if (p.key === 'line_number') continue;
+    const sep = p.separator ?? ':';
+    const prefix = p.is_commented_out ? '#' : '';
+    const comment = p.comment ? `   # ${p.comment}` : '';
+    const valueLines = p.value.split('\n');
+    const head = p.value === ''
+      ? `${prefix}${keyWithSeparator(p.key, sep)}`
+      : `${prefix}${keyWithSeparator(p.key, sep)} ${valueLines[0]}`;
+    lines.push(head + comment);
+    for (const cont of valueLines.slice(1)) {
+      lines.push(cont === '' ? '' : `    ${cont}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+function keyWithSeparator(key: string, sep: string): string {
+  return `${key}${sep}`;
+}
+
+/** Append `block` below `existingText`, exactly one blank line apart.
+ *  Existing bytes are preserved verbatim apart from trailing whitespace
+ *  (CRLF files keep their endings); an empty input yields just the section. */
+export function appendSectionBlock(existingText: string, block: string): string {
+  if (existingText.trim() === '') return `${block}\n`;
+  return `${existingText.replace(/\s+$/, '')}\n\n${block}\n`;
+}
+
+/** The file text for `existingText` plus `section` appended. Pure. */
+export function materializeFileText(existingText: string, section: ConfigSection): string {
+  return appendSectionBlock(existingText, sectionTextBlock(section));
+}
+
+/** [startIndex, endIndex) of the first block carrying `fullHeader`: from the
+ *  header line through its last non-blank line, stopping at the next header
+ *  (or the SAVE_CONFIG tail). -1 when the text never carried it. */
+function sectionBlockRange(lines: string[], fullHeader: string): [number, number] {
+  let start = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (headerOfLine(lines[i]) === fullHeader) {
+      start = i;
+      break;
+    }
+  }
+  if (start === -1) return [-1, -1];
+  let end = start + 1;
+  while (end < lines.length && headerOfLine(lines[end]) === null && !isSaveConfigLine(lines[end])) {
+    end += 1;
+  }
+  while (end - 1 > start && lines[end - 1].trim() === '') end -= 1;
+  return [start, end];
+}
+
+function joinLines(lines: string[]): string {
+  const body = lines.join('\n');
+  if (body.trim() === '') return '';
+  return `${body.replace(/\s+$/, '')}\n`;
+}
+
+/** Remove the first block carrying `fullHeader` (header + its params). The
+ *  blank-line separator it took with it is not doubled up. A header the text
+ *  never carried returns the input untouched. */
+export function removeSectionFromText(text: string, fullHeader: string): string {
+  return spliceSection(text, fullHeader, null);
+}
+
+/** Replace the first block carrying `fullHeader` with `block`, in place.
+ *  A header the text never carried returns the input untouched (callers who
+ *  mean "create it" go through `materializeFileText`). */
+export function replaceSectionInText(text: string, fullHeader: string, block: string): string {
+  return spliceSection(text, fullHeader, block.replace(/\s+$/, '').split('\n'));
+}
+
+/** Cut the block for `fullHeader` out of `text` and (when `blockLines` is
+ *  non-null) put a replacement block in its place, preserving the single
+ *  blank-line separation between sections. */
+function spliceSection(text: string, fullHeader: string, blockLines: string[] | null): string {
+  const lines = text.split('\n');
+  const [start, end] = sectionBlockRange(lines, fullHeader);
+  if (start === -1) return text;
+  // The blank lines that trailed the block are ITS separator, not the next
+  // section's — consume them, then re-establish exactly one blank line.
+  let after = end;
+  while (after < lines.length && lines[after].trim() === '') after += 1;
+  const hasAfter = after < lines.length;
+  const needsSeparator = blockLines !== null && hasAfter
+    && (start === 0 || lines[start - 1].trim() !== '');
+  const head = blockLines === null ? lines.slice(0, start) : [...lines.slice(0, start), ...blockLines];
+  return joinLines([...head, ...(needsSeparator ? [''] : []), ...lines.slice(after)]);
+}
+
