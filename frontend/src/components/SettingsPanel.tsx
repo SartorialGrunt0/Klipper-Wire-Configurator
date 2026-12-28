@@ -10,6 +10,7 @@ import { useGraphStore } from '../stores/graphStore';
 import type { ParamSchema, ConfigSection } from '../types/config';
 import type { HardwareNodeData, GroupChildItem, AppNode, AppEdge, ValidationStatus } from '../types/graph';
 import { applyBoardTypeMarkerToMcuSections } from '../utils/boardTypeMarker';
+import { commToggleOps } from '../utils/commToggleParams';
 import { buildUniqueSectionDraft } from '../utils/sectionNaming';
 import { getValidationStatusColor, hasValidationDot } from '../utils/validationStatus';
 import { filterFindings, validationDotsVisible } from '../utils/validationVisibility';
@@ -861,9 +862,6 @@ export default function SettingsPanel() {
           <div className="flex-1 overflow-y-auto">
             <div className="p-3 space-y-2">
               {(['usb', 'canbus', 'uart'] as const).map((type) => {
-                // Params that should be active for each comm type
-                const SERIAL_PARAMS = ['serial', 'baud'];
-                const CANBUS_PARAMS = ['canbus_uuid', 'canbus_interface'];
                 return (
                   <button
                     key={type}
@@ -875,34 +873,14 @@ export default function SettingsPanel() {
                       // detect field are the only visible difference between them.
                       // Serial params are only touched when the selected type
                       // actually differs (CAN ⇄ serial-family): switching to CAN
-                      // comments serials; switching back restores ONE serial only
-                      // if none is active — never uncomment a second serial, which
-                      // would silently swap which device is in use.
+                      // comments the serial family AND restart_method (#76);
+                      // switching back restores EVERY commented serial/baud when
+                      // none is active. The full decision table lives in commToggleOps.
                       if (mcuSection && targetConfigFile) {
                         const wantSerial = type === 'usb' || type === 'uart';
                         const wantCanbus = type === 'canbus';
-                        const serialParams = mcuSection.params.filter((p) => SERIAL_PARAMS.includes(p.key) && p.key !== '_comment_');
-                        const activeSerialCount = serialParams.filter((p) => !p.is_commented_out).length;
-                        for (const param of mcuSection.params) {
-                          if (param.key === '_comment_') continue;
-                          if (CANBUS_PARAMS.includes(param.key)) {
-                            // Ensure canbus params exist and are uncommented for CAN
-                            if (wantCanbus && param.is_commented_out) {
-                              toggleParamCommented(targetConfigFile, mcuSection.full_header, param.key);
-                            } else if (!wantCanbus && !param.is_commented_out) {
-                              toggleParamCommented(targetConfigFile, mcuSection.full_header, param.key);
-                            }
-                          } else if (SERIAL_PARAMS.includes(param.key)) {
-                            // CAN: comment every serial/baud param.
-                            if (wantCanbus && !param.is_commented_out) {
-                              toggleParamCommented(targetConfigFile, mcuSection.full_header, param.key);
-                            } else if (wantSerial && activeSerialCount === 0 && param.is_commented_out) {
-                              // Back from CAN with no active serial: restore the
-                              // first commented one only. If a serial is already
-                              // active, leave everything untouched.
-                              toggleParamCommented(targetConfigFile, mcuSection.full_header, param.key);
-                            }
-                          }
+                        for (const key of commToggleOps(mcuSection.params, type)) {
+                          toggleParamCommented(targetConfigFile, mcuSection.full_header, key);
                         }
                         // Add missing params for the selected comm type
                         const existingKeys = new Set(mcuSection.params.map((p) => p.key));
