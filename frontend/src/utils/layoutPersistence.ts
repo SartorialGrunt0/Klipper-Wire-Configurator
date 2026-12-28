@@ -345,9 +345,12 @@ export function applySavedEdgeLayout(
     if (!found) return edge;
     const next: Record<string, unknown> = { ...edge };
     if (found.data) {
+      // Routing restore ONLY — commType/isNotIncluded are config-derived display state and must
+      // survive a refresh at their freshly-rebuilt values (#77: the whole-data spread resurrected
+      // the UNSAVED comm type from the autosave side channel). customMiddlePoints is the only
+      // legit persisted display field (edgeBend is the sole writer).
       next.data = {
         ...edge.data,
-        ...found.data,
         customMiddlePoints: (found.data as Record<string, unknown>).customMiddlePoints,
       } as unknown as AppEdge['data'];
     }
