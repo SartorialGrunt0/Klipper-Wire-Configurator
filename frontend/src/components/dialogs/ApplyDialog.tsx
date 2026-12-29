@@ -392,22 +392,17 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
     setMessage('Exporting config files...');
 
     try {
-      // #74: drain every selected file's pending section-TEXT ops before
-      // anything reads that file's text. A section can sit in the model with
-      // its text still queued (the text view had a buffer ahead, or the file's
-      // text was never fetched); writing the file now without flushing would
-      // ship a text that lies about a section, and the next validation would
-      // anchor its findings to line 0.
-      const saver = useConfigStore.getState();
-      for (const fn of files) saver.flushPendingTextOps(fn);
-
-      // Export each config file to text
+      // #74/#90: every save export goes through the seam, which drains the
+      // file's pending section-TEXT ops before serializing. The payload must
+      // not trust the mount-time `currentTexts` diff snapshot either: an op
+      // queued after that snapshot would make the cached text lie about its
+      // model. Files that never reach this loop (deleted, no model) are
+      // handled by the removal path below.
       const exportedFiles: Record<string, string> = {};
       for (const fn of files) {
         const cf = configFiles[fn];
         if (!cf) continue;
-        const text = currentTexts[fn] ?? await api.exportConfig(cf);
-        exportedFiles[fn] = text;
+        exportedFiles[fn] = await exportConfigText(cf);
       }
 
       // Files selected that exist in the model are written; files selected
@@ -456,7 +451,7 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       setStatus('error');
       setMessage(errorMessage(err, 'Save failed'));
     }
-  }, [selectedFiles, configFiles, configPath, currentTexts, isNoteworthy]);
+  }, [selectedFiles, configFiles, configPath, isNoteworthy]);
 
   const pollKlipperStatusAfterRestart = useCallback(async () => {
     const maxAttempts = 24;

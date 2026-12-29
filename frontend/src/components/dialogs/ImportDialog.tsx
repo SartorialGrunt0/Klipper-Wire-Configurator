@@ -4,6 +4,7 @@ import { useConfigStore } from '../../stores/configStore';
 import { useGraphStore } from '../../stores/graphStore';
 import { useValidationSettingsStore } from '../../stores/validationSettingsStore';
 import * as api from '../../services/api';
+import { exportConfigText } from '../../utils/exportConfig';
 import { buildProjectGraph } from '../../utils/graphBuilder';
 import { filterFindings } from '../../utils/validationVisibility';
 import { restoreLayoutAfterRebuild } from '../../utils/layoutPersistence';
@@ -138,7 +139,7 @@ export default function ImportDialog({ onClose, motion }: ImportDialogProps) {
           hasChanges = true; // brand-new file = pending addition
           break;
         }
-        const current = await api.exportConfig(fileResult.config);
+        const current = await exportConfigText(fileResult.config);
         if (countChangedLines(createConfigPatch(filename, original, current)) > 0) {
           hasChanges = true;
           break;

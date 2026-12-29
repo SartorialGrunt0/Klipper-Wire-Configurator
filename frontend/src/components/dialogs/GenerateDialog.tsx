@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useConfigStore } from '../../stores/configStore';
 import { useGraphStore } from '../../stores/graphStore';
 import * as api from '../../services/api';
+import { exportConfigText } from '../../utils/exportConfig';
 import type { ExampleConfig, ConfigFile } from '../../types/config';
 import { buildGraphFromConfig } from '../../utils/graphBuilder';
 import { discardReview } from '../../services/changeSetReview';
@@ -78,7 +79,7 @@ export default function GenerateDialog({ onClose }: GenerateDialogProps) {
 
       // Capture original text for diff comparison
       try {
-        const originalText = await api.exportConfig(result.config);
+        const originalText = await exportConfigText(result.config);
         useConfigStore.getState().setOriginalText(result.config.filename, originalText);
       } catch { /* non-critical */ }
 

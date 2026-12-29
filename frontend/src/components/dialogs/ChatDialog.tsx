@@ -17,6 +17,7 @@ import { useConfigStore } from '../../stores/configStore';
 import { usePendingEditStore } from '../../stores/pendingEditStore';
 import { usePrinterMemoryStore, DEFAULT_PRINTER_MEMORY, type PrinterMemory } from '../../stores/printerMemoryStore';
 import * as api from '../../services/api';
+import { exportConfigText } from '../../utils/exportConfig';
 import { extractPrinterMemoryBlock } from '../../utils/printerMemory';
 import type { ApprovalCountdownAnchor } from '../../utils/approvalDiff';
 import { formApiKey, isServerStoredKey, saveApiKey } from '../../utils/apiKeyMask';
@@ -435,7 +436,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
       if (!filename) return null;
       const config = configFiles[filename];
       if (!config) return null;
-      return api.exportConfig(config);
+      return exportConfigText(config);
     },
     [configFiles],
   );
