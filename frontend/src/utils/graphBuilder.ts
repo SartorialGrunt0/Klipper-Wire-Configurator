@@ -449,7 +449,10 @@ export function buildProjectGraph(
         if (hasConfigData) {
           // Mark as broken/not-included if the file isn't in printer.cfg's include chain
           // SBC is to the left of MCUs in initial layout → right / left
-          graphStore.addCommunicationEdge(sbcMcu.nodeId, mcu.nodeId, mcu.commType, 'right', 'left', !isIncluded(mcu.sourceFile));
+          // #91: no flag at build time — sync step 5 decides it via
+          // isCommEdgeIncluded, which runs on every rebuild. The old static
+          // !isIncluded(sourceFile) was a third predicate sync overwrote anyway.
+          graphStore.addCommunicationEdge(sbcMcu.nodeId, mcu.nodeId, mcu.commType, 'right', 'left', undefined);
         }
       }
     }

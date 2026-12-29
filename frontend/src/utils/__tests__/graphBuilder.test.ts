@@ -316,8 +316,12 @@ describe('buildProjectGraph nested include-edge mirror (#78)', () => {
       (c) => c.method === 'addCommunicationEdge' && c.args[1] === idOf('B_Board'),
     );
     expect(commTo.length).toBeGreaterThan(0);
-    // addCommunicationEdge(source, target, commType, sHandle, tHandle, isNotIncluded)
-    expect(commTo[commTo.length - 1].args[5]).toBe(false);
+    // #91: the builder seeds NO flag (undefined) — sync step 5 decides it via
+    // isCommEdgeIncluded. Transitive-inclusion proof is the edge's EXISTENCE
+    // above (excluded MCUs get no comm edge at all, graphBuilder :305/:324);
+    // the flag flip itself is pinned by the step-5 tests in
+    // stores/__tests__/graphStore.test.ts.
+    expect(commTo[commTo.length - 1].args[5]).toBeUndefined();
     // …and B's hardware node must not be seeded as suppressed either.
     const suppressOnB = store.calls.filter(
       (c) => c.method === 'updateNodeData' && c.args[0] === idOf('B_Board')
@@ -559,10 +563,11 @@ describe('buildProjectGraph chains through MCU-less files (#A3)', () => {
     // Direction law holds: included → holder, holder = the chain ROOT file's
     // primary node (extras.cfg declares no MCU — walk past it).
     expect(configEdges.some((e) => e.args[0] === idOf('board') && e.args[1] === idOf('Mainboard'))).toBe(true);
-    // Comm line is NOT seeded disabled either (transitive include → enabled).
+    // Comm line exists (transitive include) and carries no build-time flag
+    // (#91: sync step 5 decides isNotIncluded through the shared predicate).
     const commTo = store.calls.filter((c) => c.method === 'addCommunicationEdge' && c.args[1] === idOf('board'));
     expect(commTo.length).toBeGreaterThan(0);
-    expect(commTo[commTo.length - 1].args[5]).toBe(false);
+    expect(commTo[commTo.length - 1].args[5]).toBeUndefined();
     // The board card parents under the BOARD node (its own file's MCU), not
     // the primary — fileOwner's first pass still owns declared files.
     const subCalls = store.calls.filter((c) => c.method === 'addSubComponentNode');

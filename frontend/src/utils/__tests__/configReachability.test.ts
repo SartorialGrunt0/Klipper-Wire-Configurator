@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildReachableIncludes,
+  isCommEdgeIncluded,
   reachableViaConfigEdges,
   resolveIncludeKey,
   resolvePrimaryHardwareNode,
@@ -36,6 +37,40 @@ describe('resolveIncludeKey (#88 shared include-target rule)', () => {
   it('miss returns undefined and never a prefix-loose guess', () => {
     expect(resolveIncludeKey(keys, 'notboard.cfg')).toBeUndefined();
     expect(resolveIncludeKey(keys, 'ead.cfg')).toBeUndefined();
+  });
+});
+
+describe('isCommEdgeIncluded (#91 single comm-edge display predicate)', () => {
+  // THREE former predicates (builder static include-set, sync step 5 literal
+  // + reachability, CommunicationEdge render memo) collapse into one. The
+  // runtime law: SBC endpoints and the primary never gray; a prefixed main
+  // file counts (webkitdirectory); everything else is transitive CONFIG-edge
+  // reachability from the resolved primary — react-to-trace-edges semantics.
+  const n = (id: string, data: Record<string, unknown>): AppNode =>
+    ({ id, type: 'hardware', position: { x: 0, y: 0 }, data: { label: id, ...data } }) as unknown as AppNode;
+  const cfgEdge = (s: string, t: string): AppEdge =>
+    ({ id: `${s}->${t}`, source: s, target: t, type: 'configuration', data: { edgeType: 'configuration' } }) as unknown as AppEdge;
+  it('SBC endpoint and primary are always included', () => {
+    expect(isCommEdgeIncluded(n('sbc', { hardwareType: 'sbc' }), [], [])).toBe(true);
+    expect(isCommEdgeIncluded(n('m1', { isPrimary: true, hardwareType: 'mainboard' }), [], [])).toBe(true);
+  });
+  it('prefixed main file counts as primary (no raw printer.cfg literal)', () => {
+    expect(isCommEdgeIncluded(n('m1', { configFile: 'sub/printer.cfg' }), [], [])).toBe(true);
+  });
+  it('reachability decides the rest, transitively', () => {
+    const nodes = [n('p', { isPrimary: true }), n('a', {}), n('b', {})];
+    expect(isCommEdgeIncluded(nodes[1], nodes, [cfgEdge('p', 'a')])).toBe(true);
+    expect(isCommEdgeIncluded(nodes[2], nodes, [cfgEdge('p', 'a'), cfgEdge('a', 'b')])).toBe(true);
+    expect(isCommEdgeIncluded(nodes[2], nodes, [cfgEdge('p', 'a')])).toBe(false);
+  });
+  it('source-lock: consumers read THE predicate, none re-derive it', async () => {
+    // The component memo stays for trace-edit freshness, but it must go
+    // through isCommEdgeIncluded — a component importing the raw reachability
+    // helper would silently re-create a second predicate (#91).
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../../components/edges/CommunicationEdge.tsx', import.meta.url), 'utf8');
+    expect(src).toContain('isCommEdgeIncluded');
+    expect(src).not.toContain('reachableViaConfigEdges');
   });
 });
 

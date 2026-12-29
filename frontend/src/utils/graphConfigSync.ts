@@ -29,7 +29,7 @@ import {
   sectionIdentity,
   sectionIdentityForSection,
 } from './graphSectionIdentity';
-import { reachableViaConfigEdges, resolveIncludeKey, resolvePrimaryHardwareNode } from './configReachability';
+import { isCommEdgeIncluded, reachableViaConfigEdges, resolveIncludeKey, resolvePrimaryHardwareNode } from './configReachability';
 import { sortNodesParentsFirst } from './graphNodeTree';
 import { nextNodeId } from './graphIdFactory';
 
@@ -388,20 +388,14 @@ export function syncGraphWithConfigFile(
         const nonSbcId = commEdge.source === sbcNode.id ? commEdge.target : commEdge.source;
         const hwNode = get().nodes.find((n) => n.id === nonSbcId);
         if (!hwNode) continue;
-        // Basename-normalized (graphSync.ts: webkitdirectory imports carry
-        // path prefixes in configFile) — the raw compare here was the same
-        // shadowing pattern step 5 just had, one line deeper.
-        const hwConfigFile = ((hwNode.data as Record<string, unknown>).configFile as string || '').replace(/^.*[\\/]/, '');
-        let isNotIncluded = true;
-        if (hwConfigFile === 'printer.cfg' || hwNode.id === sbcNode.id) {
-          isNotIncluded = false;
-        } else {
-          isNotIncluded = !reachableViaConfigEdges(hwNode.id, get().nodes, get().edges);
-        }
+        // #91: single predicate (isCommEdgeIncluded) — the former inline
+        // literal + reachability spelling disagreed with the component memo.
+        const isNotIncluded = !isCommEdgeIncluded(hwNode, get().nodes, get().edges);
         const prevData = commEdge.data as Record<string, unknown>;
         if (!!prevData.isNotIncluded !== isNotIncluded) {
           get().updateEdgeData(commEdge.id, { isNotIncluded });
         }
+
       }
 
       // Update commType for this file's communication edge if MCU params changed

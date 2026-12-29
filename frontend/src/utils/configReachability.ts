@@ -34,6 +34,30 @@ const basenameOf = (filename: string): string => filename.replace(/^.*[\\/]/, ''
  * endsWith('/base') variant was a subset of basename equality), so routing
  * them here is behavior-preserving by construction.
  */
+/**
+ * THE comm-edge display predicate (#91): one law that previously lived as
+ * three divergent predicates — the builder's static include-set flag, sync
+ * step 5's literal-plus-reachability recompute, and CommunicationEdge's
+ * render memo. Law: SBC endpoints and the primary never gray (isPrimary flag
+ * or a main-file basename match, prefix-safe for webkitdirectory imports);
+ * everything else is transitive CONFIG-edge reachability from the resolved
+ * primary, which is what keeps graying reactive to trace-line edits.
+ * Sync step 5 writes the flag through this (source of truth for persisted
+ * state); the component memo re-reads it through this (freshness between
+ * syncs). The builder no longer invents a flag at all — sync decides.
+ */
+export function isCommEdgeIncluded(
+  hwNode: AppNode,
+  nodes: AppNode[],
+  edges: AppEdge[],
+): boolean {
+  const d = hwNode.data as Record<string, unknown>;
+  if (d.hardwareType === 'sbc' || d.isPrimary === true) return true;
+  const file = (d.configFile as string) || '';
+  if (file && basenameOf(file) === 'printer.cfg') return true;
+  return reachableViaConfigEdges(hwNode.id, nodes, edges);
+}
+
 export function resolveIncludeKey(
   keys: readonly string[],
   pattern: string,

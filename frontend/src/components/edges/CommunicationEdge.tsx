@@ -4,7 +4,7 @@ import {
   type EdgeProps,
 } from '@xyflow/react';
 import { useEdgeGeometry } from '../../hooks/useEdgeGeometry';
-import { reachableViaConfigEdges } from '../../utils/configReachability';
+import { isCommEdgeIncluded } from '../../utils/configReachability';
 import type { AppEdge, AppNode } from '../../types/graph';
 import BendableEdgeChrome from './BendableEdgeChrome';
 import { COMM_COLORS, COMM_LABELS, COMM_DESCRIPTIONS } from '../../constants/graphColors';
@@ -39,32 +39,17 @@ function CommunicationEdge(props: EdgeProps) {
     customMiddlePoints: edgeData?.customMiddlePoints,
   });
 
-  // Dynamically compute whether the target MCU is reachable from the primary hardware
-  // node via a configuration (trace) edge. Reacts to user adding/removing trace lines.
+  // #91: freshness read through the SAME predicate sync step 5 writes with
+  // (isCommEdgeIncluded) — a trace-line edit changes graying immediately without
+  // waiting for the next sync, and display can no longer disagree with the
+  // persisted flag because there is only one law. SBC↔hardware endpoint order
+  // still varies with draw direction, so resolve the non-SBC side first.
   const isNotIncluded = useMemo(() => {
-    // The comm edge connects SBC ↔ hardware. Either endpoint could be source/target
-    // depending on which direction the user drew the edge — always check the non-SBC side.
-    const sourceNode = allNodes.find((n) => n.id === source);
-    const targetNode = allNodes.find((n) => n.id === target);
-    const sourceData = sourceNode?.data as Record<string, unknown> | undefined;
-    const targetData = targetNode?.data as Record<string, unknown> | undefined;
-
-    const hwNodeId = sourceData?.hardwareType === 'sbc' ? target : source;
-    const hwNodeData = sourceData?.hardwareType === 'sbc' ? targetData : sourceData;
-
-    // Primary mainboard is always included
-    if (hwNodeData?.isPrimary) return false;
-
-    // #78: reachability is TRANSITIVE — ANY chain of configuration edges counts
-    // (undirected BFS from the resolved primary). The old flag-lookup and
-    // direct-pair check die into the shared helper; its primary-resolution
-    // fallback keeps the fail-open law (`!primaryNode → enabled`) whenever any
-    // hardware node exists, and works with no isPrimary flag at all (#66/D2).
-    return !reachableViaConfigEdges(
-      hwNodeId,
-      allNodes as unknown as AppNode[],
-      allEdges as unknown as AppEdge[],
-    );
+    const sourceData = allNodes.find((n) => n.id === source)?.data as Record<string, unknown> | undefined;
+    const hwId = sourceData?.hardwareType === 'sbc' ? target : source;
+    const hwNode = allNodes.find((n) => n.id === hwId);
+    if (!hwNode) return false; // fail-open (unchanged #66/D2 law)
+    return !isCommEdgeIncluded(hwNode as unknown as AppNode, allNodes as unknown as AppNode[], allEdges as unknown as AppEdge[]);
   }, [allNodes, allEdges, source, target]);
 
   const activeColor = COMM_COLORS[commType] || COMM_COLORS.usb;
