@@ -9,7 +9,7 @@
 
 import type { ConfigFile, ConfigSection, ConfigParam, SectionSchema, ValidationResult } from '../types/config';
 import type { HardwareType, CommunicationType } from '../types/config';
-import { buildReachableIncludes } from './configReachability';
+import { buildReachableIncludes, resolveIncludeKey } from './configReachability';
 import { getBoardTypeMarker } from './boardTypeMarker';
 import { filterValidationMap } from './validationVisibility';
 import { useValidationSettingsStore } from '../stores/validationSettingsStore';
@@ -349,7 +349,7 @@ export function buildProjectGraph(
       seen.add(fileKey);
       order.push(fileKey);
       for (const inc of activeConfigs[fileKey]?.includes ?? []) {
-        const hit = activeConfigs[inc] ? inc : keys.find((k) => basename(k) === basename(inc));
+        const hit = resolveIncludeKey(keys, inc);
         if (hit) visit(hit);
       }
     };
@@ -379,10 +379,9 @@ export function buildProjectGraph(
   const parentsOf = new Map<string, string[]>();
   for (const holderFile of activeFilenames) {
     for (const inc of activeConfigs[holderFile]?.includes ?? []) {
-      const incFilename = inc.replace(/^.*[\\/]/, '');
-      const matchedFile = activeFilenames.find(
-        (fn) => fn === inc || fn === incFilename || fn.endsWith(`/${incFilename}`) || fn.endsWith(`\\${incFilename}`),
-      );
+      // C-88: shared rule — exact key or basename equality (the old inline
+      // endsWith('/base') clauses are a subset of basename equality).
+      const matchedFile = resolveIncludeKey(activeFilenames, inc);
       if (!matchedFile || matchedFile === holderFile) continue;
       const list = parentsOf.get(matchedFile);
       if (list) list.push(holderFile);

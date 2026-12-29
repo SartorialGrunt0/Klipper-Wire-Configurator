@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildReachableIncludes,
   reachableViaConfigEdges,
+  resolveIncludeKey,
   resolvePrimaryHardwareNode,
 } from '@/utils/configReachability';
 import type { AppEdge, AppNode } from '@/types/graph';
@@ -12,6 +13,31 @@ import type { AppEdge, AppNode } from '@/types/graph';
  * includes. These tests are the shared foundation for the builder,
  * graphConfigSync step 5 and the CommunicationEdge memo.
  */
+
+describe('resolveIncludeKey (#88 shared include-target rule)', () => {
+  // One rule, four former spellings (builder declaredOrder/parentsOf, sync
+  // matchesAnyInclude, store re-home). All accepted {exact, basename}; the
+  // endsWith('/base') variant was a strict subset of basename equality.
+  const keys = ['printer.cfg', 'boards/toolhead.cfg', 'sub/A.cfg'];
+  it('exact key match wins, even when a basename twin exists later', () => {
+    expect(resolveIncludeKey(keys, 'sub/A.cfg')).toBe('sub/A.cfg');
+    expect(resolveIncludeKey(keys, 'printer.cfg')).toBe('printer.cfg');
+  });
+  it('basename match resolves a bare pattern to a prefixed key', () => {
+    expect(resolveIncludeKey(keys, 'toolhead.cfg')).toBe('boards/toolhead.cfg');
+    expect(resolveIncludeKey(keys, 'A.cfg')).toBe('sub/A.cfg');
+  });
+  it('basename match resolves a prefixed pattern to a bare key', () => {
+    expect(resolveIncludeKey(['board.cfg', 'other.cfg'], 'boards/board.cfg')).toBe('board.cfg');
+  });
+  it('path-twin spellings resolve by basename (./x vs sub/x)', () => {
+    expect(resolveIncludeKey(['./sub/A.cfg'], 'sub/A.cfg')).toBe('./sub/A.cfg');
+  });
+  it('miss returns undefined and never a prefix-loose guess', () => {
+    expect(resolveIncludeKey(keys, 'notboard.cfg')).toBeUndefined();
+    expect(resolveIncludeKey(keys, 'ead.cfg')).toBeUndefined();
+  });
+});
 
 const hwNode = (id: string, overrides: Record<string, unknown> = {}): AppNode =>
   ({

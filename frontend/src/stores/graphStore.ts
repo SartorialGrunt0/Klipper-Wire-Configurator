@@ -42,7 +42,7 @@ import { syncGraphWithConfigFile } from '../utils/graphConfigSync';
 import { nextEdgeId, nextNodeId } from '../utils/graphIdFactory';
 import { computeHardwareSize, getNodeSlotHeight } from '../utils/graphLayoutMath';
 import { collectDescendantIds, removeNodesFromGraph, sortNodesParentsFirst } from '../utils/graphNodeTree';
-import { resolvePrimaryHardwareNode } from '../utils/configReachability';
+import { resolveIncludeKey, resolvePrimaryHardwareNode } from '../utils/configReachability';
 import { MAX_HISTORY, redoStack, undoStack } from '../utils/graphHistory';
 import { matchesSectionRef, sectionIdentity, type SectionRef } from '../utils/graphSectionIdentity';
 
@@ -525,7 +525,6 @@ export const useGraphStore = create<GraphState>((set, get) => ({
           // undo re-activates in place) and drop the now-stale configuration
           // edges, BEFORE writing the new include.
           const configStore = useConfigStore.getState();
-          const includedBase = includedFile.split(/[\\/]/).pop();
           for (const [holderPath, holderCfg] of Object.entries(configStore.configFiles)) {
             // rev-2 F11: NO skip for the destination file — a different path
             // spelling of the same basename ('./sub/A.cfg' vs 'sub/A.cfg')
@@ -534,7 +533,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
             // then addInclude re-activates/writes exactly ONE in the new holder.
             const holderSec = holderCfg.sections.find((sec) =>
               sec.section_type === 'include' && !sec.is_commented_out &&
-              sec.section_name.split(/[\\/]/).pop() === includedBase);
+              resolveIncludeKey([sec.section_name], includedFile) !== undefined);
             if (!holderSec) continue;
             // removeInclude matches the holder's OWN stored pattern string,
             // which may differ from the new holder's spelling — pass section_name.

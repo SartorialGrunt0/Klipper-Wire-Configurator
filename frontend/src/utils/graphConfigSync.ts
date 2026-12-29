@@ -29,7 +29,7 @@ import {
   sectionIdentity,
   sectionIdentityForSection,
 } from './graphSectionIdentity';
-import { reachableViaConfigEdges, resolvePrimaryHardwareNode } from './configReachability';
+import { reachableViaConfigEdges, resolveIncludeKey, resolvePrimaryHardwareNode } from './configReachability';
 import { sortNodesParentsFirst } from './graphNodeTree';
 import { nextNodeId } from './graphIdFactory';
 
@@ -314,10 +314,8 @@ export function syncGraphWithConfigFile(
     const commentedIncludes = (cf.sections || [])
       .filter((s) => s.section_type === 'include' && s.is_commented_out)
       .map((s) => s.section_name);
-    const matchesAnyInclude = (file: string, patterns: string[]) => {
-      const fileBase = file.replace(/^.*[\\/]/, '');
-      return patterns.some((inc) => inc === file || inc.replace(/^.*[\\/]/, '') === fileBase);
-    };
+    const matchesAnyInclude = (file: string, patterns: string[]) =>
+      patterns.some((inc) => resolveIncludeKey([file], inc) !== undefined);
     const adjacentConfigEdges = get().edges.filter(
       (e) =>
         (e.data as Record<string, unknown>)?.edgeType === 'configuration' &&

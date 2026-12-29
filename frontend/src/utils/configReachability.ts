@@ -25,15 +25,29 @@ const basenameOf = (filename: string): string => filename.replace(/^.*[\\/]/, ''
  * may carry path prefixes (webkitdirectory imports), patterns match on exact
  * string or basename. Returns BASENAMES so callers compare without path noise.
  */
+/**
+ * Resolve an include PATTERN to a project file KEY (C-88): exact string, or
+ * basename equality. THE one rule every include consumer shares — the
+ * builder's declaredOrder DFS + parentsOf matcher, the sync commented-include
+ * filter, and the store's re-home scan each used to hand-roll their own
+ * spelling; all four accepted the same {exact, basename} set (the
+ * endsWith('/base') variant was a subset of basename equality), so routing
+ * them here is behavior-preserving by construction.
+ */
+export function resolveIncludeKey(
+  keys: readonly string[],
+  pattern: string,
+): string | undefined {
+  const base = basenameOf(pattern);
+  return keys.find((k) => k === pattern || basenameOf(k) === base);
+}
+
 export function buildReachableIncludes(
   configFiles: Record<string, { includes: string[] }>,
   mainFile: string,
 ): Set<string> {
   const keys = Object.keys(configFiles);
-  const resolve = (pattern: string): string | undefined => {
-    const base = basenameOf(pattern);
-    return keys.find((k) => k === pattern || basenameOf(k) === base);
-  };
+  const resolve = (pattern: string): string | undefined => resolveIncludeKey(keys, pattern);
   const reachable = new Set<string>([basenameOf(mainFile)]);
   const start = resolve(mainFile);
   const visited = new Set<string>(start === undefined ? [] : [start]);
