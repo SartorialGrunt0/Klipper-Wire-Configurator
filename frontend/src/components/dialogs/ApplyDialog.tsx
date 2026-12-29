@@ -258,7 +258,7 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       map[fn] = { isDeleted, hasOriginal, hasChanges, unknownText };
     }
     return map;
-  }, [filenames, originalTexts, configFiles, currentTexts]);
+  }, [filenames, originalTexts, configFiles]);
 
   const isNoteworthy = useCallback((fn: string) => {
     const s = fileStatus[fn];

@@ -99,6 +99,10 @@ describe('isCommEdgeIncluded (#91 single comm-edge display predicate)', () => {
     // And a MISSING hardware endpoint grays (review F6): the old BFS fell
     // through to reachability for absent nodes; a hard false un-grayed them.
     expect(src).not.toMatch(/if \(!hwNode\) return false/);
+    // The stub must carry data:{} — an id-only stub re-introduces the RW-1
+    // deref crash that no runtime test of THIS file can see (component is
+    // never rendered). Lock the literal.
+    expect(src).toMatch(/\{\s*id:\s*hwId,\s*data:\s*\{\}\s*\}/);
   });
 });
 

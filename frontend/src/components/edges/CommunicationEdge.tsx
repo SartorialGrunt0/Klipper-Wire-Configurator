@@ -50,7 +50,8 @@ function CommunicationEdge(props: EdgeProps) {
     const hwNode = allNodes.find((n) => n.id === hwId);
     // A missing endpoint (transient: node removed, edge lingering) grays — the
     // old BFS fell through to reachability for absent nodes. Route it through
-    // the SAME predicate with an id-only stub: no configFile, no hardwareType,
+    // the SAME predicate with an id + empty-data stub: no configFile, no
+    // hardwareType (data MUST be present — the predicate derefs it),
     // so it decides purely by reachability, exactly like the old fallback.
     if (!hwNode) return !isCommEdgeIncluded({ id: hwId, data: {} } as unknown as AppNode, allNodes as unknown as AppNode[], allEdges as unknown as AppEdge[]);
     return !isCommEdgeIncluded(hwNode as unknown as AppNode, allNodes as unknown as AppNode[], allEdges as unknown as AppEdge[]);
