@@ -500,9 +500,11 @@ def _check_mcu_communication(ctx: _FileCheckContext, section: ConfigSection) -> 
     # Param findings anchor on THEIR line (house pattern: _unknown_param_-
     # finding, gcode_scan, hardware_checks pass param.line_number, and the
     # UI's resolveIssueLine trusts any backend line > 0 — a section number
-    # here would pin the gutter dot to the header forever). Last active
-    # occurrence wins, matching Klipper's getlast semantics.
-    active_param_objs = {p.key: p for p in section.params if not p.is_commented_out}
+    # here would pin the gutter dot to the header forever). Which
+    # occurrence of a duplicated key is active is NOT decided here anymore:
+    # ConfigSection.active_param_map (getlast, Klipper override semantics)
+    # is the one definition, shared with every other consumer (#93).
+    active_param_objs = section.active_param_map()
 
     def _param_line(key: str) -> int:
         p = active_param_objs.get(key)
