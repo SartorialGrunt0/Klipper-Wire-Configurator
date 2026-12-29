@@ -1,4 +1,32 @@
-import type { ConfigParam, ConfigSection, ParamSchema } from '../types/config';
+import type { ConfigParam, ConfigSection, ParamSchema, SectionSchema } from '../types/config';
+import { serializeSectionLines } from './sectionToText';
+
+/**
+ * THE addSection payload (#94). Five add paths (AddMenu x3, SettingsPanel x2)
+ * used to hand-build near-identical literals; one of them (AddMenu's
+ * hardware/mcu path) had silently diverged — it keyed the required-params
+ * schema lookup on the section's FINAL type with no requested-type fallback,
+ * so a lookup miss added a section with no required params while every other
+ * path fell back to the requested type's schema. This helper is the payload:
+ * the section's OWN schema (it may have renumbered to a variant) falling back
+ * to the REQUESTED type's schema, materialized present-but-empty per #74.
+ */
+export function sectionDraftPayload(
+  schemas: Record<string, SectionSchema | undefined>,
+  draft: { sectionType: string; sectionName: string; fullHeader: string },
+  requestedSchema?: SectionSchema | undefined,
+  headerComments: string[] = [],
+): ConfigSection {
+  return {
+    section_type: draft.sectionType,
+    section_name: draft.sectionName,
+    full_header: draft.fullHeader,
+    line_number: 0,
+    params: requiredEmptyParams(schemas[draft.sectionType] ?? requestedSchema),
+    header_comments: headerComments,
+  };
+}
+
 
 /**
  * Required params of a fresh section as PRESENT-BUT-EMPTY params (#74).
@@ -72,35 +100,11 @@ export function sectionHeaderOccurrences(text: string, fullHeader: string): numb
 }
 
 /** The section's own text block: header line, then one line per param.
- *  No trailing newline — callers own separation. */
+ *  No trailing newline — callers own separation.
+ *  #94: the bytes come from the ONE serializer, in the #74 materialize
+ *  shape (bare empty values, no `line_number` bookkeeping). */
 export function sectionTextBlock(section: ConfigSection): string {
-  const lines: string[] = [`${section.is_commented_out ? '#' : ''}[${section.full_header}]`];
-  for (const p of section.params) {
-    // `_comment_` params are standalone comment lines, not config content.
-    if (p.key === '_comment_') {
-      lines.push(p.value);
-      continue;
-    }
-    // `line_number` is parse bookkeeping some loaders carry as a param; it is
-    // not Klipper content and writing it would ADD a finding, not anchor one.
-    if (p.key === 'line_number') continue;
-    const sep = p.separator ?? ':';
-    const prefix = p.is_commented_out ? '#' : '';
-    const comment = p.comment ? `   # ${p.comment}` : '';
-    const valueLines = p.value.split('\n');
-    const head = p.value === ''
-      ? `${prefix}${keyWithSeparator(p.key, sep)}`
-      : `${prefix}${keyWithSeparator(p.key, sep)} ${valueLines[0]}`;
-    lines.push(head + comment);
-    for (const cont of valueLines.slice(1)) {
-      lines.push(cont === '' ? '' : `    ${cont}`);
-    }
-  }
-  return lines.join('\n');
-}
-
-function keyWithSeparator(key: string, sep: string): string {
-  return `${key}${sep}`;
+  return serializeSectionLines(section, { emptyValueBare: true, skipLineNumber: true }).join('\n');
 }
 
 /** Append `block` below `existingText`, exactly one blank line apart.

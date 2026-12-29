@@ -200,6 +200,41 @@ describe('sectionTextBlock', () => {
     expect(block.split('\n')).toEqual(['[gcode_macro PARK]', 'gcode: G1 Z5   # safe', '    G1 X0']);
   });
 
+  it('#94 canonical shape: continuation lines of a COMMENTED multi-line param carry the # prefix', () => {
+    // The old sectionTextBlock left continuations unprefixed while
+    // sectionToText prefixed them — one serializer, one answer (and the
+    // backend writer's): every line of a commented param is a comment line.
+    const block = sectionTextBlock(section({
+      section_type: 'gcode_macro',
+      section_name: 'PARK',
+      full_header: 'gcode_macro PARK',
+      params: [{ key: 'gcode', value: 'G1 Z5\nG1 X0', comment: '', is_commented_out: true }],
+    }));
+    expect(block.split('\n')).toEqual(['#[gcode_macro PARK]', '#gcode: G1 Z5', '#    G1 X0']);
+  });
+
+  it('#94 canonical shape: all-real-params commented suppresses the header too', () => {
+    // The shared suppression rule: flag OR all real params commented. An
+    // active header over fully-commented params would materialize an
+    // empty-section finding the model does not have.
+    const block = sectionTextBlock(section({
+      params: [
+        { key: 'pin', value: 'PB0', comment: '', is_commented_out: true },
+        { key: 'kick_start_time', value: '0.5', comment: '', is_commented_out: true },
+      ],
+    }));
+    expect(block.split('\n')).toEqual(['#[fan]', '#pin: PB0', '#kick_start_time: 0.5']);
+  });
+
+  it('#94 canonical shape: a param "=" separator keeps its style', () => {
+    const block = sectionTextBlock(section({
+      section_type: 'printer',
+      full_header: 'printer',
+      params: [{ key: 'kinematics', value: 'cartesian', comment: '', is_commented_out: false, separator: '=' }],
+    }));
+    expect(block.split('\n')).toEqual(['[printer]', 'kinematics = cartesian']);
+  });
+
   it('re-emits _comment_ pseudo-params as plain comment lines', () => {
     const block = sectionTextBlock(section({
       params: [{ key: '_comment_', value: '# a note', comment: '', is_commented_out: false }],
@@ -296,7 +331,7 @@ describe('sectionHeaderOccurrences / removeSectionFromText / replaceSectionInTex
   });
 });
 
-describe('add entry points carry required params regardless of component (#74 law is entry-point-independent)', () => {
+describe('add entry points carry required params regardless of component (#74 law; #94 single payload)', () => {
   /** Every `addSection(` payload in a component source, as raw text.
    *  Component-source assertion (the brief's "store-level or component-source"
    *  choice): these are live add paths no store test can reach, so the pin
@@ -324,10 +359,13 @@ describe('add entry points carry required params regardless of component (#74 la
 
   for (const component of ['AddMenu.tsx', 'SettingsPanel.tsx']) {
     it(`${component}: every addSection payload materializes required params`, () => {
+      // #94: the requiredEmptyParams call moved into the shared
+      // sectionDraftPayload — the law now reads "go through the helper",
+      // whose params behavior is pinned in sectionDraftPayload.test.ts.
       const payloads = addPayloads(component);
       expect(payloads.length).toBeGreaterThan(0);
       for (const payload of payloads) {
-        expect(payload).toMatch(/requiredEmptyParams\(/);
+        expect(payload).toMatch(/sectionDraftPayload\(/);
         expect(payload).not.toMatch(/params:\s*\[\s*\]/);
       }
     });

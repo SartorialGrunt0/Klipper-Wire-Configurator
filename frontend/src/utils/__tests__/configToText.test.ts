@@ -78,19 +78,22 @@ describe('configToText', () => {
         ],
       }],
     });
-    expect(text).toContain('gcode: G28\n    G1 Z5');
+    // #94: the comment now rides the multi-line head line (see the dedicated
+    // carry-the-comment test below) instead of being silently dropped.
+    expect(text).toContain('gcode: G28   # home then lift\n    G1 Z5');
     expect(text).toContain('#disabled: true');
     expect(text).toContain('plain: 1');
   });
 
-  it('drops the inline comment on a multiline value', () => {
+  it('carries the inline comment on a multiline value head line (#94)', () => {
     const text = configToText({
       header_comments: [],
       includes: [],
       sections: [{ section_type: 'gcode_macro', full_header: 'gcode_macro X', params: [param('gcode', 'G28\nG1 Z5', 'home')] }],
     });
-    // NOTE: the fallback serializer drops the comment on multiline values —
-    // the backend export is the source of truth for it.
-    expect(text).toContain('gcode: G28\n    G1 Z5\n');
+    // #94: the fallback serializer shared the canonical writer's shape, so it
+    // now keeps the comment on the head line — byte-identical to the backend
+    // `_format_param` rule it used to silently drop.
+    expect(text).toContain('gcode: G28   # home\n    G1 Z5\n');
   });
 });
