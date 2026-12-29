@@ -9,6 +9,7 @@ import {
   planPrimarySwap,
   primaryButtonState,
   renameMcuSections,
+  swapMcuHeadersInPlace,
   type PlanNode,
   type PrimarySwapPlan,
 } from '../mcuPrimary';
@@ -279,6 +280,161 @@ describe('applying a PrimarySwapPlan', () => {
         { sectionHeader: 'z_tilt', configFile: 'other.cfg' },
       ],
     }]);
+  });
+});
+
+describe('same-file promote (#95)', () => {
+  // Degenerate single-file project: BOTH MCUs' sections live in printer.cfg.
+  // Renaming printer.cfg to {oldName}.cfg (rename #1) while rename #2 is
+  // skipped (newConfigFile is already printer.cfg) leaves a project with NO
+  // printer.cfg. Law: a valid [mcu] must remain in the main file, so the
+  // same-file swap renames NO files — it swaps the [mcu] headers in place.
+  const sameFileNodes: PlanNode[] = [
+    { id: 'mainboard', parentId: null, data: { configFile: 'printer.cfg', mcuName: 'mainboard', isPrimary: true } },
+    { id: 'toolhead', parentId: null, data: { configFile: 'printer.cfg', mcuName: 'toolhead' } },
+    { id: 'c1', parentId: 'mainboard', data: { configFile: 'printer.cfg' } },
+  ];
+
+  const sameFileOpts = {
+    oldPrimaryId: 'mainboard',
+    oldMcuName: 'mainboard',
+    newPrimaryId: 'toolhead',
+    newConfigFile: 'printer.cfg',
+    nodes: sameFileNodes,
+  };
+
+  it('emits NO file renames and NO node updates when both endpoints share printer.cfg', () => {
+    const plan = planPrimarySwap(sameFileOpts);
+    expect(plan.renames).toEqual([]);
+    expect(plan.nodeUpdates).toEqual([]);
+    expect(plan.groupChildRenames).toEqual([]);
+  });
+
+  it('carries an in-place headerSwap naming the promoted/demoted MCUs', () => {
+    const plan = planPrimarySwap(sameFileOpts);
+    expect(plan.headerSwap).toEqual({
+      file: 'printer.cfg',
+      promotedMcuName: 'toolhead',
+      demotedMcuName: 'mainboard',
+    });
+  });
+
+  it('detects the shared file from the old primary node, not a hardcoded printer.cfg', () => {
+    // Both endpoints in one NON-printer.cfg file: still no renames.
+    const nodes: PlanNode[] = [
+      { id: 'a', parentId: null, data: { configFile: 'boards.cfg', mcuName: 'alpha', isPrimary: true } },
+      { id: 'b', parentId: null, data: { configFile: 'boards.cfg', mcuName: 'beta' } },
+    ];
+    const plan = planPrimarySwap({
+      oldPrimaryId: 'a',
+      oldMcuName: 'alpha',
+      newPrimaryId: 'b',
+      newConfigFile: 'boards.cfg',
+      nodes,
+    });
+    expect(plan.renames).toEqual([]);
+    expect(plan.headerSwap).toEqual({ file: 'boards.cfg', promotedMcuName: 'beta', demotedMcuName: 'alpha' });
+  });
+
+  it('cross-file swaps keep the two renames and carry NO headerSwap', () => {
+    const nodes: PlanNode[] = [
+      { id: 'mainboard', parentId: null, data: { configFile: 'printer.cfg', mcuName: 'mainboard', isPrimary: true } },
+      { id: 'toolhead', parentId: null, data: { configFile: 'toolhead_board.cfg', mcuName: 'toolhead' } },
+    ];
+    const plan = planPrimarySwap({
+      oldPrimaryId: 'mainboard',
+      oldMcuName: 'mainboard',
+      newPrimaryId: 'toolhead',
+      newConfigFile: 'toolhead_board.cfg',
+      nodes,
+    });
+    expect(plan.renames).toEqual([
+      { from: 'printer.cfg', to: 'mainboard.cfg' },
+      { from: 'toolhead_board.cfg', to: 'printer.cfg' },
+    ]);
+    expect(plan.headerSwap).toBeUndefined();
+  });
+
+  it('promote with NO old primary stays rename-only (no headerSwap)', () => {
+    const plan = planPrimarySwap({
+      oldPrimaryId: null,
+      oldMcuName: '',
+      newPrimaryId: 'toolhead',
+      newConfigFile: 'printer.cfg',
+      nodes: sameFileNodes,
+    });
+    expect(plan.renames).toEqual([]);
+    expect(plan.headerSwap).toBeUndefined();
+  });
+});
+
+describe('swapMcuHeadersInPlace (#95)', () => {
+  function stepper(label: string, stepPin: string) {
+    return {
+      section_type: 'stepper_x', section_name: label, full_header: 'stepper_x', line_number: 10,
+      params: [{ key: 'step_pin', value: stepPin, is_commented_out: false, comment: '', separator: ':' }],
+      header_comments: [], trailing_comments: [], is_commented_out: false,
+    };
+  }
+
+  it('named demoted primary: promoted takes [mcu], demoted stays [mcu name], pins follow', () => {
+    const sections = [
+      mcuSection('mainboard'),
+      mcuSection('toolhead'),
+      stepper('s1', 'toolhead:PB0'),
+      stepper('s2', 'mainboard:PA0'),
+      mcuSection('expander'),
+    ];
+    const out = swapMcuHeadersInPlace(sections, 'toolhead', 'mainboard');
+    expect(out[0].full_header).toBe('mcu mainboard');
+    expect(out[0].section_name).toBe('mainboard');
+    expect(out[1].full_header).toBe('mcu');
+    expect(out[1].section_name).toBe('');
+    // Promoted pins lose the prefix; demoted pins keep theirs.
+    expect(out[2].params[0].value).toBe('PB0');
+    expect(out[3].params[0].value).toBe('mainboard:PA0');
+    // Unrelated MCU untouched.
+    expect(out[4].full_header).toBe('mcu expander');
+    // Input untouched.
+    expect(sections[1].full_header).toBe('mcu toolhead');
+    // The main-file law: exactly one bare [mcu] remains.
+    expect(out.filter((s) => s.full_header === 'mcu')).toHaveLength(1);
+  });
+
+  it('bare [mcu] demoted primary: it becomes [mcu name], promoted becomes [mcu], bare pins get prefixed FIRST', () => {
+    const sections = [
+      mcuSection(''),
+      mcuSection('toolhead'),
+      stepper('s1', 'PA0'),
+      stepper('s2', 'toolhead:PB0'),
+    ];
+    const out = swapMcuHeadersInPlace(sections, 'toolhead', 'mainboard');
+    expect(out[0].full_header).toBe('mcu mainboard');
+    expect(out[0].section_name).toBe('mainboard');
+    expect(out[1].full_header).toBe('mcu');
+    // Demoted's bare pins gain the prefix BEFORE promoted's are stripped —
+    // otherwise the promoted MCU's freshly-stripped pins would be re-prefixed.
+    expect(out[2].params[0].value).toBe('mainboard:PA0');
+    expect(out[3].params[0].value).toBe('PB0');
+    expect(out.filter((s) => s.full_header === 'mcu')).toHaveLength(1);
+  });
+
+  it('is a no-op when the promoted header is absent (swap already applied)', () => {
+    const sections = [
+      mcuSection(''),
+      mcuSection('mainboard'),
+      stepper('s1', 'PA0'),
+      stepper('s2', 'mainboard:PB0'),
+    ];
+    const out = swapMcuHeadersInPlace(sections, 'toolhead', 'mainboard');
+    expect(out).toEqual(sections);
+    expect(out.filter((s) => s.full_header === 'mcu')).toHaveLength(1);
+  });
+
+  it('needs both MCU names; missing names leave the sections untouched', () => {
+    const sections = [mcuSection(''), mcuSection('toolhead')];
+    expect(swapMcuHeadersInPlace(sections, '', 'mainboard')).toEqual(sections);
+    expect(swapMcuHeadersInPlace(sections, 'toolhead', '')).toEqual(sections);
   });
 });
 

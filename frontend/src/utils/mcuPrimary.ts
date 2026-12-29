@@ -53,6 +53,46 @@ export function renameMcuSections(
 }
 
 /**
+ * Swap the [mcu] headers of a same-file promote (#95) without touching any
+ * file name: sections under [mcu promotedMcuName] take the bare [mcu] and
+ * the bare [mcu] (the old primary) becomes [mcu demotedMcuName], keeping a
+ * valid [mcu] in the main file. Pin prefixes follow: the demoted MCU's bare
+ * pins are prefixed FIRST, then the promoted MCU's prefix is stripped — the
+ * reverse order would re-prefix the promoted MCU's freshly-stripped pins.
+ *
+ * The header match is against the INPUT headers (atomic — no intermediate
+ * two-[mcu] state) and the swap is idempotent: with the promoted header
+ * absent the swap has already been applied and the list is returned
+ * unchanged. Returns a new array; inputs are untouched.
+ */
+export function swapMcuHeadersInPlace(
+  sections: ConfigSection[],
+  promotedMcuName: string,
+  demotedMcuName: string,
+  schemas?: Record<string, SectionSchema>,
+): ConfigSection[] {
+  if (!promotedMcuName || !demotedMcuName) return sections;
+  const promotedHeader = mcuHeaderFor(promotedMcuName);
+  if (!sections.some((s) => s.full_header === promotedHeader)) return sections;
+
+  const swapped = sections.map((sec) => {
+    if (sec.full_header === promotedHeader) {
+      return { ...sec, section_name: '', full_header: 'mcu' };
+    }
+    if (sec.full_header === 'mcu') {
+      return { ...sec, section_name: demotedMcuName, full_header: mcuHeaderFor(demotedMcuName) };
+    }
+    return sec;
+  });
+
+  let next = swapped;
+  if (sections.some((s) => s.full_header === 'mcu')) {
+    next = updateAllSectionPins(next, '', demotedMcuName, schemas);
+  }
+  return updateAllSectionPins(next, promotedMcuName, '', schemas);
+}
+
+/**
  * Apply an MCU rename across a target file plus any child config files that
  * may reference the MCU's pins. Returns a NEW configFiles record (only the
  * affected files replaced); inputs are untouched.
@@ -95,10 +135,26 @@ export interface GroupChildRename {
   to: string;
 }
 
+/**
+ * In-place [mcu] header swap for the SAME-FILE promote (#95): when the old
+ * primary and the promoted MCU's sections live in one file, no file rename
+ * may happen (renaming printer.cfg away leaves a project with NO
+ * printer.cfg, which Klipper cannot load — the valid-[mcu]-in-the-main-file
+ * law). Instead the promoted MCU's sections take the bare [mcu] header and
+ * the demoted primary's become [mcu demotedMcuName], inside the same file.
+ */
+export interface McuHeaderSwap {
+  file: string;
+  promotedMcuName: string;
+  demotedMcuName: string;
+}
+
 export interface PrimarySwapPlan {
   renames: FileRename[];
   nodeUpdates: NodeFileUpdate[];
   groupChildRenames: GroupChildRename[];
+  /** Present ONLY for a same-file swap — the renames array is then empty. */
+  headerSwap?: McuHeaderSwap;
 }
 
 export interface PlanNode {
@@ -116,6 +172,13 @@ export interface PlanNode {
  * each record their own configFile — those are repointed via
  * groupChildRenames so sidebar section resolution never hits a stale
  * filename. Pure — returns a plan for the caller to apply via store actions.
+ *
+ * Same-file exception (#95): when the old primary and the promoted MCU live
+ * in the SAME file, no rename may fire — renaming printer.cfg to
+ * {oldName}.cfg while nothing takes the name leaves a project with NO
+ * printer.cfg. The plan then carries an empty renames list plus a
+ * headerSwap for swapMcuHeadersInPlace to apply in place. Renames are for
+ * cross-file swaps only.
  */
 export function planPrimarySwap(opts: {
   oldPrimaryId: string | null;
@@ -126,8 +189,30 @@ export function planPrimarySwap(opts: {
 }): PrimarySwapPlan {
   const renames: FileRename[] = [];
 
-  const fileOf = (n: PlanNode): string | undefined =>
-    (n.data as { configFile?: string } | undefined)?.configFile;
+  const fileOf = (n: PlanNode | undefined): string | undefined =>
+    (n?.data as { configFile?: string } | undefined)?.configFile;
+  const mcuNameOf = (n: PlanNode | undefined): string =>
+    (n?.data as { mcuName?: string } | undefined)?.mcuName ?? '';
+
+  // Same-file promote (#95): both endpoints share one file → swap the [mcu]
+  // headers in place instead of renaming anything. The old primary's file is
+  // its node's configFile (printer.cfg by convention when unknown).
+  const isSwap = !!(opts.oldPrimaryId && opts.oldMcuName);
+  const oldPrimaryNode = opts.oldPrimaryId
+    ? opts.nodes.find((n) => n.id === opts.oldPrimaryId)
+    : undefined;
+  if (isSwap && opts.newConfigFile && opts.newConfigFile === (fileOf(oldPrimaryNode) ?? 'printer.cfg')) {
+    return {
+      renames: [],
+      nodeUpdates: [],
+      groupChildRenames: [],
+      headerSwap: {
+        file: opts.newConfigFile,
+        promotedMcuName: mcuNameOf(opts.nodes.find((n) => n.id === opts.newPrimaryId)),
+        demotedMcuName: opts.oldMcuName,
+      },
+    };
+  }
 
   // Old primary: printer.cfg → {oldMcuName}.cfg
   if (opts.oldPrimaryId && opts.oldMcuName) {
