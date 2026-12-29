@@ -30,8 +30,8 @@ function makeMockStore() {
     toggleHardwareCollapse: (...args: unknown[]) => {
       calls.push({ method: 'toggleHardwareCollapse', args });
     },
-    autoArrange: (...args: unknown[]) => {
-      calls.push({ method: 'autoArrange', args });
+    arrangeStructurally: (...args: unknown[]) => {
+      calls.push({ method: 'arrangeStructurally', args });
     },
   };
   return store;
@@ -244,9 +244,11 @@ describe('buildProjectGraph', () => {
     buildProjectGraph({ 'printer.cfg': config([section({})]) }, store, SCHEMAS);
     const collapseCalls = store.calls.filter((c) => c.method === 'toggleHardwareCollapse');
     expect(collapseCalls.length).toBeGreaterThan(0);
-    expect(store.calls[store.calls.length - 1].method).toBe('autoArrange');
-    // #79: the builder-driven arrange must be the non-recording variant.
-    expect(store.calls[store.calls.length - 1].args).toEqual([false]);
+    expect(store.calls[store.calls.length - 1].method).toBe('arrangeStructurally');
+    // #79/#89: the builder-driven arrange is the named layout-only call; the
+    // history-recording toolbar autoArrange must never appear in a build.
+    expect(store.calls[store.calls.length - 1].args).toEqual([]);
+    expect(store.calls.some((c) => c.method === 'autoArrange')).toBe(false);
   });
 });
 
@@ -255,7 +257,7 @@ describe('buildGraphFromConfig', () => {
     const store = makeMockStore();
     buildGraphFromConfig(config([section({})]), store, SCHEMAS);
     expect(store.calls.some((c) => c.method === 'addHardwareNode')).toBe(true);
-    expect(store.calls.some((c) => c.method === 'autoArrange')).toBe(true);
+    expect(store.calls.some((c) => c.method === 'arrangeStructurally')).toBe(true);
   });
 });
 

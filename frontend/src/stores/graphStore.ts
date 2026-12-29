@@ -44,7 +44,7 @@ import { computeHardwareSize, getNodeSlotHeight } from '../utils/graphLayoutMath
 import { collectDescendantIds, removeNodesFromGraph, sortNodesParentsFirst } from '../utils/graphNodeTree';
 import { basenameOf } from '../utils/pathName';
 import { resolveIncludeKey, resolvePrimaryHardwareNode } from '../utils/configReachability';
-import { MAX_HISTORY, redoStack, undoStack } from '../utils/graphHistory';
+import { MAX_HISTORY, type HistoryEntry } from '../utils/graphHistory';
 import { matchesSectionRef, sectionIdentity, type SectionRef } from '../utils/graphSectionIdentity';
 
 /**
@@ -220,16 +220,28 @@ interface GraphState {
   syncGraphWithConfig: (filename: string) => void;
 
   /* Auto-arrange */
-  autoArrange: (recordHistory?: boolean) => void;
+  /** Toolbar arrange: a structural user gesture, so it records history. */
+  autoArrange: () => void;
+  /**
+   * Builder/sync-driven arrange (#89): layout-only — renames the old
+   * autoArrange(false) positional and never touches history.
+   */
+  arrangeStructurally: () => void;
   fitViewTrigger: number;
 
-  /* Undo / Redo */
+  /* Undo / Redo — #89: the stacks are store state and toolbar availability is
+     DERIVED from them (selectCanUndo / selectCanRedo). Do not reintroduce
+     canUndo/canRedo mirror flags. */
+  undoStack: HistoryEntry[];
+  redoStack: HistoryEntry[];
   undo: () => void;
   redo: () => void;
-  canUndo: boolean;
-  canRedo: boolean;
   pushHistory: () => void;
 }
+
+/** Derived toolbar availability (#89) — single source of truth is the stacks. */
+export const selectCanUndo = (s: { undoStack: unknown[] }): boolean => s.undoStack.length > 0;
+export const selectCanRedo = (s: { redoStack: unknown[] }): boolean => s.redoStack.length > 0;
 
 /**
  * Remove the config-model sections (or config file for hardware) backing a
@@ -311,6 +323,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   dragHoverHardwareId: null,
   selectedEdgeId: null,
   fitViewTrigger: 0,
+  undoStack: [],
+  redoStack: [],
 
   onNodesChange: (changes) => {
     // ReactFlow dispatches Delete-key node removals through onNodesChange as
@@ -1702,9 +1716,9 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     // #79 (D1): a wholesale rebuild boundary is a NEW baseline — undo across it is never
     // meaningful (and a boot build used to leave a line-up snapshot behind). All rebuild call
     // sites (graphSync/useProjectBoot catch/Generate/OpenFromPi/Revert/Import/useEditorFileOps)
-    // funnel through here.
-    undoStack.length = 0; redoStack.length = 0;
-    set({ nodes: [], edges: [], selectedNodeId: null, selectedEdgeId: null, dragHoverHardwareId: null, canUndo: false, canRedo: false });
+    // funnel through here. #89: draining the stacks IN STATE is the flag reset — no mirror
+    // writes needed; selectCanUndo/selectCanRedo re-derive to false.
+    set({ nodes: [], edges: [], selectedNodeId: null, selectedEdgeId: null, dragHoverHardwareId: null, undoStack: [], redoStack: [] });
   },
 
   syncGraphWithConfig: (filename) => {
@@ -1715,41 +1729,46 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     syncGraphWithConfigFile(filename, cf, { get, set, detectNodeCommType });
   },
 
-  autoArrange: (recordHistory = true) => {
-    if (recordHistory) get().pushHistory();   // #79: builder-driven arrange is structural, not a gesture
+  autoArrange: () => {
+    get().pushHistory();   // #79: a toolbar arrange is a structural user gesture
     set((s) => arrangeGraphLayout(s.nodes, s.edges));
     // Increment to signal that a fitView should be triggered
     set((s) => ({ fitViewTrigger: s.fitViewTrigger + 1 }));
   },
 
-  canUndo: false,
-  canRedo: false,
+  arrangeStructurally: () => {
+    // #79/#89: builder-driven arrange — layout-only, NEVER records history.
+    set((s) => arrangeGraphLayout(s.nodes, s.edges));
+    set((s) => ({ fitViewTrigger: s.fitViewTrigger + 1 }));
+  },
 
   pushHistory: () => {
-    const { nodes, edges } = get();
+    const { nodes, edges, undoStack } = get();
     const { configFiles, activeFile } = useConfigStore.getState();
-    undoStack.push({
+    const entry: HistoryEntry = {
       nodes: cloneSnapshot(nodes),
       edges: cloneSnapshot(edges),
       configFiles: cloneSnapshot(configFiles),
       activeFile,
-    });
-    if (undoStack.length > MAX_HISTORY) undoStack.shift();
-    redoStack.length = 0;
-    set({ canUndo: true, canRedo: false });
+    };
+    const nextUndo = [...undoStack, entry];
+    if (nextUndo.length > MAX_HISTORY) nextUndo.shift();
+    // #89: stack changes ARE the flag changes — pushing a snapshot drains redo
+    // by returning a new empty array; no mirror writes.
+    set({ undoStack: nextUndo, redoStack: [] });
   },
 
   undo: () => {
+    const { undoStack, redoStack, nodes, edges } = get();
     if (undoStack.length === 0) return;
-    const { nodes, edges } = get();
     const configState = useConfigStore.getState();
-    redoStack.push({
+    const prev = undoStack[undoStack.length - 1];
+    const redoEntry: HistoryEntry = {
       nodes: cloneSnapshot(nodes),
       edges: cloneSnapshot(edges),
       configFiles: cloneSnapshot(configState.configFiles),
       activeFile: configState.activeFile,
-    });
-    const prev = undoStack.pop()!;
+    };
     useConfigStore.setState((state) => ({
       ...state,
       configFiles: cloneSnapshot(prev.configFiles),
@@ -1758,26 +1777,26 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       isDirty: true,
     }));
     set({
+      undoStack: undoStack.slice(0, -1),
+      redoStack: [...redoStack, redoEntry],
       nodes: prev.nodes,
       edges: prev.edges,
       dragHoverHardwareId: null,
-      canUndo: undoStack.length > 0,
-      canRedo: true,
     });
     revalidateConfigFiles(prev.configFiles);
   },
 
   redo: () => {
+    const { undoStack, redoStack, nodes, edges } = get();
     if (redoStack.length === 0) return;
-    const { nodes, edges } = get();
     const configState = useConfigStore.getState();
-    undoStack.push({
+    const next = redoStack[redoStack.length - 1];
+    const undoEntry: HistoryEntry = {
       nodes: cloneSnapshot(nodes),
       edges: cloneSnapshot(edges),
       configFiles: cloneSnapshot(configState.configFiles),
       activeFile: configState.activeFile,
-    });
-    const next = redoStack.pop()!;
+    };
     useConfigStore.setState((state) => ({
       ...state,
       configFiles: cloneSnapshot(next.configFiles),
@@ -1786,11 +1805,11 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       isDirty: true,
     }));
     set({
+      undoStack: [...undoStack, undoEntry],
+      redoStack: redoStack.slice(0, -1),
       nodes: next.nodes,
       edges: next.edges,
       dragHoverHardwareId: null,
-      canUndo: true,
-      canRedo: redoStack.length > 0,
     });
     revalidateConfigFiles(next.configFiles);
   },

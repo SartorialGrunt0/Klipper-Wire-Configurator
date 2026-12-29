@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppNode, AppEdge } from '@/types/graph';
 import type { ConfigFile, ConfigSection } from '@/types/config';
-import { useGraphStore } from '@/stores/graphStore';
+import { useGraphStore, selectCanUndo, selectCanRedo } from '@/stores/graphStore';
+import { MAX_HISTORY } from '@/utils/graphHistory';
 import { useConfigStore } from '@/stores/configStore';
-import { redoStack, undoStack } from '../../utils/graphHistory';
 import { buildProjectGraph } from '@/utils/graphBuilder';
 import {
   CHILD_LEFT_X,
@@ -366,7 +366,7 @@ describe('graphStore bulk + clear', () => {
     expect(state.nodes).toHaveLength(0);
     // Config section must be gone too — no orphan resurrection on next sync
     expect(useConfigStore.getState().configFiles['printer.cfg'].sections).toHaveLength(0);
-    expect(state.canUndo).toBe(true);
+    expect(selectCanUndo(state)).toBe(true);
 
     // Undo restores both the node and the section
     state.undo();
@@ -396,7 +396,7 @@ describe('graphStore bulk + clear', () => {
     const state = useGraphStore.getState();
     expect(state.nodes.map((n) => n.id)).toEqual(['hw2']);
     expect(state.edges).toHaveLength(0);
-    expect(state.canUndo).toBe(true);
+    expect(selectCanUndo(state)).toBe(true);
 
     // ONE undo must restore hw1 AND both edges (the edge push captured the
     // full pre-delete state; the node push was deduped)
@@ -413,11 +413,11 @@ describe('graphStore undo/redo', () => {
     useGraphStore.getState().pushHistory();
     useGraphStore.getState().addNode(makeHwNode('n2'));
     expect(useGraphStore.getState().nodes).toHaveLength(2);
-    expect(useGraphStore.getState().canUndo).toBe(true);
+    expect(selectCanUndo(useGraphStore.getState())).toBe(true);
 
     useGraphStore.getState().undo();
     expect(useGraphStore.getState().nodes.map((n) => n.id)).toEqual(['n1']);
-    expect(useGraphStore.getState().canRedo).toBe(true);
+    expect(selectCanRedo(useGraphStore.getState())).toBe(true);
 
     useGraphStore.getState().redo();
     expect(useGraphStore.getState().nodes).toHaveLength(2);
@@ -1839,13 +1839,11 @@ describe('node-deletion selection re-resolution (#84)', () => {
 });
 
 describe('graph history boundaries (#79)', () => {
-  // Rev-2: this file has NO stack-draining beforeEach — undoStack/redoStack are module
-  // singletons and canUndo/canRedo are plain state flags, so every #79 pin here is
-  // execution-order dependent without an explicit drain + flag reset.
+  // #89: undoStack/redoStack are store state now, so the drain below is the
+  // WHOLE reset — availability re-derives from the emptied stacks, no flag
+  // write to forget.
   beforeEach(() => {
-    undoStack.length = 0;
-    redoStack.length = 0;
-    useGraphStore.setState({ canUndo: false, canRedo: false });
+    useGraphStore.setState({ undoStack: [], redoStack: [] });
   });
 
   it('buildProjectGraph does not arm undo (#79)', () => {
@@ -1864,21 +1862,33 @@ describe('graph history boundaries (#79)', () => {
       useGraphStore.getState(),
       {},
     );
-    expect(useGraphStore.getState().canUndo).toBe(false);
+    // #89: the recording law is asserted on the stack itself (truth), and the
+    // toolbar flag is just its derivation.
+    expect(useGraphStore.getState().undoStack).toHaveLength(0);
+    expect(selectCanUndo(useGraphStore.getState())).toBe(false);
+  });
+
+  it('arrangeStructurally is the non-recording builder arrange (#89)', () => {
+    useGraphStore.getState().clearGraph();
+    useGraphStore.getState().addNode(makeHwNode('hw1'));
+    const undoStackBefore = useGraphStore.getState().undoStack;
+    useGraphStore.getState().arrangeStructurally();
+    expect(useGraphStore.getState().undoStack).toBe(undoStackBefore);
+    expect(useGraphStore.getState().nodes[0].position.x).toBeGreaterThan(0);
   });
 
   it('toolbar autoArrange still arms undo (pin)', () => {
     useGraphStore.getState().autoArrange();
-    expect(useGraphStore.getState().canUndo).toBe(true);
+    expect(selectCanUndo(useGraphStore.getState())).toBe(true);
   });
 
   it('clearGraph resets history (rebuild = new baseline, #79)', () => {
     useGraphStore.getState().setNodes([makeHwNode('hw1')]);
     useGraphStore.getState().pushHistory();
-    expect(useGraphStore.getState().canUndo).toBe(true);
+    expect(selectCanUndo(useGraphStore.getState())).toBe(true);
     useGraphStore.getState().clearGraph();
-    expect(useGraphStore.getState().canUndo).toBe(false);
-    expect(useGraphStore.getState().canRedo).toBe(false);
+    expect(selectCanUndo(useGraphStore.getState())).toBe(false);
+    expect(selectCanRedo(useGraphStore.getState())).toBe(false);
     // undo() across the rebuild boundary is a no-op: the graph stays empty.
     useGraphStore.getState().undo();
     expect(useGraphStore.getState().nodes).toHaveLength(0);
@@ -1886,13 +1896,13 @@ describe('graph history boundaries (#79)', () => {
 
   it('reparentNode no-op guards do not arm undo (#79)', () => {
     useGraphStore.getState().setNodes([makeHwNode('hw1')]);
-    expect(useGraphStore.getState().canUndo).toBe(false);
+    expect(selectCanUndo(useGraphStore.getState())).toBe(false);
     // guard 1 — node not found
     useGraphStore.getState().reparentNode('ghost', 'hw1');
-    expect(useGraphStore.getState().canUndo).toBe(false);
+    expect(selectCanUndo(useGraphStore.getState())).toBe(false);
     // guard 2 — same parent (a zero-effect drag-in-place / snap-back drop)
     useGraphStore.getState().reparentNode('hw1', null);
-    expect(useGraphStore.getState().canUndo).toBe(false);
+    expect(selectCanUndo(useGraphStore.getState())).toBe(false);
   });
 });
 
@@ -2080,8 +2090,7 @@ describe('graphStore configuration re-home + self-connect (#75)', () => {
     });
     // Pre-existing configuration edge toolhead -> mainboard (builder-made, no history).
     useGraphStore.getState().addConfigurationEdge('toolhead', 'mainboard', 'toolhead');
-    undoStack.length = 0; redoStack.length = 0;
-    useGraphStore.setState({ canUndo: false, canRedo: false });
+    useGraphStore.setState({ undoStack: [], redoStack: [] });
 
     useGraphStore.getState().onConnect({ source: 'toolhead', target: 'secondary', sourceHandle: null, targetHandle: null });
 
@@ -2116,8 +2125,7 @@ describe('graphStore configuration re-home + self-connect (#75)', () => {
     });
     useConfigStore.getState().markClean();
     useGraphStore.setState({ nodes: [makeHwNode('hw1')], edges: [], selectedNodeId: null });
-    undoStack.length = 0; redoStack.length = 0;
-    useGraphStore.setState({ canUndo: false, canRedo: false });
+    useGraphStore.setState({ undoStack: [], redoStack: [] });
     const edgesBefore = useGraphStore.getState().edges;
 
     useGraphStore.getState().onConnect({ source: 'hw1', target: 'hw1', sourceHandle: null, targetHandle: null });
@@ -2126,8 +2134,8 @@ describe('graphStore configuration re-home + self-connect (#75)', () => {
     const cf = useConfigStore.getState().configFiles['printer.cfg'];
     expect(cf.includes).toEqual([]);
     expect(cf.sections.some((s) => s.section_type === 'include')).toBe(false);
-    expect(undoStack.length).toBe(0);
-    expect(useGraphStore.getState().canUndo).toBe(false);
+    expect(useGraphStore.getState().undoStack).toHaveLength(0);
+    expect(selectCanUndo(useGraphStore.getState())).toBe(false);
   });
 
   it('a trace line between TWO nodes that share one config file is a no-op (rev-2 F09)', () => {
@@ -2147,8 +2155,7 @@ describe('graphStore configuration re-home + self-connect (#75)', () => {
       ],
       edges: [], selectedNodeId: null,
     });
-    undoStack.length = 0; redoStack.length = 0;
-    useGraphStore.setState({ canUndo: false, canRedo: false });
+    useGraphStore.setState({ undoStack: [], redoStack: [] });
     const edgesBefore = useGraphStore.getState().edges;
 
     useGraphStore.getState().onConnect({ source: 'board2', target: 'main', sourceHandle: null, targetHandle: null });
@@ -2157,8 +2164,8 @@ describe('graphStore configuration re-home + self-connect (#75)', () => {
     const cf = useConfigStore.getState().configFiles['printer.cfg'];
     expect(cf.includes).toEqual([]);
     expect(cf.sections.some((s) => s.section_type === 'include')).toBe(false);
-    expect(undoStack.length).toBe(0);
-    expect(useGraphStore.getState().canUndo).toBe(false);
+    expect(useGraphStore.getState().undoStack).toHaveLength(0);
+    expect(selectCanUndo(useGraphStore.getState())).toBe(false);
 
     // SBC pairs sharing printer.cfg still pass (comm branch, not config).
     useGraphStore.getState().addNode(makeHwNode('sbc', { configFile: 'printer.cfg', hardwareType: 'sbc', mcuName: 'host_mcu' }));
@@ -2325,9 +2332,7 @@ describe('reparent decision map keys by file (A4)', () => {
 // A5: same law as reparentNode (#79) — no-op guards return BEFORE pushHistory.
 describe('removeFromGroup history boundary (A5)', () => {
   beforeEach(() => {
-    undoStack.length = 0;
-    redoStack.length = 0;
-    useGraphStore.setState({ canUndo: false, canRedo: false });
+    useGraphStore.setState({ undoStack: [], redoStack: [] });
   });
 
   it('no-op removeFromGroup calls never arm undo; a real removal does (#A5)', () => {
@@ -2347,11 +2352,11 @@ describe('removeFromGroup history boundary (A5)', () => {
     useGraphStore.getState().removeFromGroup('ghost', 0); // unknown node
     useGraphStore.getState().removeFromGroup('hw1', 0);   // not a group
     useGraphStore.getState().removeFromGroup('g1', 5);   // index past the end
-    expect(useGraphStore.getState().canUndo).toBe(false);
-    expect(undoStack.length).toBe(0);
+    expect(selectCanUndo(useGraphStore.getState())).toBe(false);
+    expect(useGraphStore.getState().undoStack).toHaveLength(0);
 
     useGraphStore.getState().removeFromGroup('g1', 0);   // the REAL removal
-    expect(useGraphStore.getState().canUndo).toBe(true);
+    expect(selectCanUndo(useGraphStore.getState())).toBe(true);
   });
 });
 
@@ -2391,9 +2396,7 @@ describe('selectedEdgeId lifecycle (A6)', () => {
 
 describe('onConnect primary leg + guard pins (T5, T12, T13)', () => {
   beforeEach(() => {
-    undoStack.length = 0;
-    redoStack.length = 0;
-    useGraphStore.setState({ canUndo: false, canRedo: false });
+    useGraphStore.setState({ undoStack: [], redoStack: [] });
   });
 
   it('connecting the PRIMARY as source re-homes the include into printer.cfg (#T5)', () => {
@@ -2486,8 +2489,8 @@ describe('onConnect primary leg + guard pins (T5, T12, T13)', () => {
 
     expect(useGraphStore.getState().edges).toBe(edgesBefore);
     expect(useConfigStore.getState().configFiles['printer.cfg'].includes).toEqual([]);
-    expect(undoStack.length).toBe(0);
-    expect(useGraphStore.getState().canUndo).toBe(false);
+    expect(useGraphStore.getState().undoStack).toHaveLength(0);
+    expect(selectCanUndo(useGraphStore.getState())).toBe(false);
   });
 });
 
@@ -2623,5 +2626,55 @@ describe('main-file detection by basename (R2A)', () => {
     expect(includeSec?.is_commented_out).toBe(true);
     const subSecs = useConfigStore.getState().configFiles['proj/sub.cfg'].sections;
     expect(subSecs.some((s) => s.section_type === 'include')).toBe(false);
+  });
+});
+
+// #89: canUndo/canRedo are DERIVED from the undo/redo stacks — a mirror flag
+// drifts the moment any path empties a stack without resetting it, and the
+// toolbar keeps an armed button whose undo() early-returns (dead control).
+// These pins must FAIL if the flags ever go back to being stored booleans,
+// and must still FAIL if a real mutation path stops recording history (every
+// flag assertion below is paired with the stack length it claims to mirror).
+describe('history availability is derived from the stacks (#89)', () => {
+  beforeEach(() => {
+    useGraphStore.getState().clearGraph();
+  });
+
+  it('a stack emptied outside pushHistory/undo/redo cannot leave an armed undo (dead-control pin)', () => {
+    useGraphStore.getState().pushHistory();
+    expect(selectCanUndo(useGraphStore.getState())).toBe(true);
+    // Any path that empties the stack — bypassing the action wiring included —
+    // MUST disarm the toolbar, because the stacks are the only source.
+    useGraphStore.setState({ undoStack: [] });
+    expect(useGraphStore.getState().undoStack).toHaveLength(0);
+    expect(selectCanUndo(useGraphStore.getState())).toBe(false);
+  });
+
+  it('every store-driven stack mutation keeps flag === (stack.length > 0)', () => {
+    const avail = () => ({
+      undo: selectCanUndo(useGraphStore.getState()),
+      redo: selectCanRedo(useGraphStore.getState()),
+      u: useGraphStore.getState().undoStack.length,
+      r: useGraphStore.getState().redoStack.length,
+    });
+
+    expect(avail()).toEqual({ undo: false, redo: false, u: 0, r: 0 });
+
+    useGraphStore.getState().addNode(makeHwNode('h1'));
+    expect(avail()).toEqual({ undo: true, redo: false, u: 1, r: 0 });
+
+    // undo to the bottom: canUndo must fall with the stack, canRedo arm.
+    useGraphStore.getState().undo();
+    expect(avail()).toEqual({ undo: false, redo: true, u: 0, r: 1 });
+
+    // a fresh mutation on top of a redo-armed history drains redo (stack AND flag).
+    useGraphStore.getState().addNode(makeHwNode('h2'));
+    expect(avail()).toEqual({ undo: true, redo: false, u: 1, r: 0 });
+  });
+
+  it('MAX_HISTORY trimming keeps undo armed (the stack never empties itself)', () => {
+    for (let i = 0; i < MAX_HISTORY + 5; i++) useGraphStore.getState().pushHistory();
+    expect(useGraphStore.getState().undoStack).toHaveLength(MAX_HISTORY);
+    expect(selectCanUndo(useGraphStore.getState())).toBe(true);
   });
 });

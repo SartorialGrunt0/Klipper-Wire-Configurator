@@ -12,7 +12,7 @@ import {
   useReactFlow,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { useGraphStore } from './stores/graphStore';
+import { useGraphStore, selectCanUndo, selectCanRedo } from './stores/graphStore';
 import { useConfigStore } from './stores/configStore';
 import * as api from './services/api';
 import { cssVar } from './utils/theme';
@@ -91,11 +91,13 @@ export default function App() {
     autoArrange,
     undo,
     redo,
-    canUndo,
-    canRedo,
     fitViewTrigger,
     setNodes,
   } = useGraphStore();
+  // #89: toolbar availability is DERIVED from the undo/redo stacks — the store
+  // keeps no canUndo/canRedo booleans to go stale.
+  const canUndo = useGraphStore(selectCanUndo);
+  const canRedo = useGraphStore(selectCanRedo);
 
   const { selectedSection, setSelectedSection, validation } = useConfigStore();
   const startupPhase = useConfigStore((s) => s.startupPhase);
@@ -484,7 +486,7 @@ export default function App() {
                   </svg>
                 </button>
                 <button
-                  onClick={() => autoArrange()}
+                  onClick={autoArrange}
                   title="Auto-arrange layout"
                   className="flex items-center gap-1.5 px-3 h-9 rounded-lg bg-[var(--color-bg-secondary)] border border-[var(--color-bg-tertiary)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-tertiary)] transition-colors text-xs font-medium"
                 >

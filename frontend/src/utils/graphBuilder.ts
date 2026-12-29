@@ -43,7 +43,8 @@ interface GraphStore {
   addCommunicationEdge: (sourceId: string, targetId: string, commType: CommunicationType, sourceHandle?: string, targetHandle?: string, isNotIncluded?: boolean) => string;
   updateNodeData: (id: string, data: Record<string, unknown>) => void;
   toggleHardwareCollapse: (id: string) => void;
-  autoArrange: (recordHistory?: boolean) => void;
+  /** #89: layout-only arrange for rebuild paths — the old autoArrange(false). */
+  arrangeStructurally: () => void;
 }
 
 /** Info about a discovered MCU across the project */
@@ -626,8 +627,8 @@ export function buildProjectGraph(
   }
 
   // ── Phase 6: Auto-arrange into radial layout ─────────────────────
-  // #79: non-recording — boot build must not arm undo.
-  graphStore.autoArrange(false);
+  // #79/#89: named layout-only call — builder runs must never arm undo.
+  graphStore.arrangeStructurally();
 }
 
 /**
