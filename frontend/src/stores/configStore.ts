@@ -151,7 +151,11 @@ function headerCount(sections: ConfigSection[], fullHeader: string): number {
 /** True while the file's text must NOT be written directly: the editor holds
  *  a buffer ahead of the model, or that buffer currently fails to parse (so
  *  the model is the stale half and any write races it). */
-function textBufferIsAhead(s: ConfigState, filename: string): boolean {
+/** The fields the queue/merge helpers actually read — the narrow contract
+ *  withSectionTextOp needs, so callers never fabricate a full state. */
+type TextOpState = Pick<ConfigState, 'configFiles' | 'pendingTextOps' | 'liveTexts' | 'textParseErrors'>;
+
+function textBufferIsAhead(s: TextOpState, filename: string): boolean {
   if (s.textParseErrors[filename] != null) return true;
   const live = s.liveTexts[filename];
   if (live == null) return false;
@@ -187,7 +191,7 @@ function applyTextOpToText(text: string, op: PendingTextOp, sections: ConfigSect
  *  is writable, otherwise queue the op behind anything already pending.
  *  `nextFile` MUST already carry the model change (the text law reads it). */
 function withSectionTextOp(
-  s: ConfigState,
+  s: TextOpState,
   filename: string,
   nextFile: ConfigFile,
   op: PendingTextOp,
@@ -572,11 +576,13 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
       const nextOps = { ...s.pendingTextOps };
       if (purged.length > 0) nextOps[filename] = purged;
       else delete nextOps[filename];
-      const afterPurge: ConfigState = { ...s, pendingTextOps: nextOps };
       return {
         isDirty: true,
         pendingTextOps: nextOps,
-        ...withSectionTextOp(afterPurge, filename, { ...cf, sections }, { kind: 'delete', header: fullHeader }),
+        ...withSectionTextOp(
+          { configFiles: s.configFiles, pendingTextOps: nextOps, liveTexts: s.liveTexts, textParseErrors: s.textParseErrors },
+          filename, { ...cf, sections }, { kind: 'delete', header: fullHeader },
+        ),
       };
     });
     scheduleRevalidation(get, set);

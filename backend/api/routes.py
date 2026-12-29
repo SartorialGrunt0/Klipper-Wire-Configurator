@@ -551,6 +551,35 @@ async def get_section_schema(section_type: str):
 # ── Helpers ─────────────────────────────────────────────────────
 
 
+def _match_sections_to_parsed(
+    sections: list[ConfigSection], parsed: list[ConfigSection], *, skip_commented: bool = False,
+):
+    """Yield (submitted, original) pairs over one shared consumed-pool walk.
+
+    Match by `full_header`, preferring an equal real line, and never handing
+    two submitted sections the same text section. `skip_commented` keeps inert
+    '#[x]' blocks out of the pool (line backfill must not anchor onto them);
+    param reconciliation deliberately includes them — it copies LINES from
+    key order, which is identical for a commented copy.
+    """
+    by_header: dict[str, list[ConfigSection]] = {}
+    for sec in parsed:
+        if skip_commented and sec.is_commented_out:
+            continue
+        by_header.setdefault(sec.full_header, []).append(sec)
+    consumed: set[int] = set()
+    for sec in sections:
+        pool = [s for s in by_header.get(sec.full_header, []) if id(s) not in consumed]
+        if not pool:
+            continue
+        original = next(
+            (s for s in pool if sec.line_number and s.line_number == sec.line_number),
+            pool[0],
+        )
+        consumed.add(id(original))
+        yield sec, original
+
+
 def _reconcile_param_lines(sections: list[ConfigSection], originals: list[ConfigSection]) -> None:
     """Restore param line numbers onto rebuilt sections from a fresh parse.
 
@@ -564,19 +593,7 @@ def _reconcile_param_lines(sections: list[ConfigSection], originals: list[Config
     param lines while the key order agrees; renamed/inserted params stay 0
     and the frontend heuristic re-resolves them as designed.
     """
-    by_header: dict[str, list[ConfigSection]] = {}
-    for sec in originals:
-        by_header.setdefault(sec.full_header, []).append(sec)
-    consumed: set[int] = set()
-    for sec in sections:
-        pool = [s for s in by_header.get(sec.full_header, []) if id(s) not in consumed]
-        if not pool:
-            continue
-        original = next(
-            (s for s in pool if sec.line_number and s.line_number == sec.line_number),
-            pool[0],
-        )
-        consumed.add(id(original))
+    for sec, original in _match_sections_to_parsed(sections, originals):
         for param, orig_param in zip(sec.params, original.params):
             if param.key != orig_param.key:
                 break
@@ -593,33 +610,20 @@ def _backfill_section_lines(sections: list[ConfigSection], parsed: list[ConfigSe
     into the text. Every SECTION-anchored finding (`_check_missing_required_params`
     and friends) was then filed at line 0 and the editor could not anchor it.
 
-    Lines only, never content: a section that exists in the text but not in the
+    Pool discipline lives in `_match_sections_to_parsed` (shared with
+    `_reconcile_param_lines`). Lines only, never content: a section that exists in the text but not in the
     submitted model stays absent, and a section whose header the text never
     carried KEEPS line 0 — the ApplyDialog/ExportDialog `line_number < 1`
     guards remain the honest floor for that case (Sir's call on #74: fix the
     add, do not paper over the line-0 sources).
 
-    Matching follows `_reconcile_param_lines`' consumed-pool discipline: by
-    `full_header`, preferring an equal real line, and never handing two
-    sections the same text header. COMMENTED headers never join the pool:
-    a '#[fan]' block is inert text, and an active line-0 section claiming
-    its line would anchor a finding onto a line Klipper never loads.
+    Matching follows `_reconcile_param_lines`' consumed-pool discipline — the
+    shared `_match_sections_to_parsed` walk. COMMENTED headers never join the
+    pool here (skip_commented): a '#[fan]' block is inert text, and an active
+    line-0 section claiming its line would anchor a finding onto a line
+    Klipper never loads.
     """
-    by_header: dict[str, list[ConfigSection]] = {}
-    for sec in parsed:
-        if sec.is_commented_out:
-            continue
-        by_header.setdefault(sec.full_header, []).append(sec)
-    consumed: set[int] = set()
-    for sec in sections:
-        pool = [s for s in by_header.get(sec.full_header, []) if id(s) not in consumed]
-        if not pool:
-            continue
-        original = next(
-            (s for s in pool if sec.line_number and s.line_number == sec.line_number),
-            pool[0],
-        )
-        consumed.add(id(original))
+    for sec, original in _match_sections_to_parsed(sections, parsed, skip_commented=True):
         if not sec.line_number and original.line_number:
             sec.line_number = original.line_number
 

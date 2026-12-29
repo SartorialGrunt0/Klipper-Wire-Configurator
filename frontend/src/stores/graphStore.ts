@@ -41,7 +41,8 @@ import {
 import { syncGraphWithConfigFile } from '../utils/graphConfigSync';
 import { nextEdgeId, nextNodeId } from '../utils/graphIdFactory';
 import { computeHardwareSize, getNodeSlotHeight } from '../utils/graphLayoutMath';
-import { removeNodesFromGraph, sortNodesParentsFirst } from '../utils/graphNodeTree';
+import { collectDescendantIds, removeNodesFromGraph, sortNodesParentsFirst } from '../utils/graphNodeTree';
+import { resolvePrimaryHardwareNode } from '../utils/configReachability';
 import { MAX_HISTORY, redoStack, undoStack } from '../utils/graphHistory';
 import { matchesSectionRef, sectionIdentity, type SectionRef } from '../utils/graphSectionIdentity';
 
@@ -294,26 +295,13 @@ function firstSurvivingAncestor(nodesBefore: AppNode[], removedIds: Set<string>,
   return cur && !removedIds.has(cur) ? cur : null;
 }
 
-// Full cascade closure (root + ALL transitive descendants) mirroring the BFS in
-// removeNodesFromGraph (utils/graphNodeTree.ts:9-21), returned as an id set. The
-// removedNodes list removeNode builds is root+direct children only — never trust
-// it for selection: grandchildren under removed containers die in the same cascade.
+// Full cascade closure (root + ALL transitive descendants) — the shared
+// definition in utils/graphNodeTree, the same closure removeNodesFromGraph
+// applies. The removedNodes list removeNode builds is root+direct children
+// only — never trust it for selection: grandchildren under removed
+// containers die in the same cascade.
 function cascadeRemovedIds(nodesBefore: AppNode[], rootId: string): Set<string> {
-  const removedIds = new Set<string>();
-  const queue = [rootId];
-
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
-    if (removedIds.has(currentId)) continue;
-    removedIds.add(currentId);
-    for (const node of nodesBefore) {
-      if (node.parentId === currentId && !removedIds.has(node.id)) {
-        queue.push(node.id);
-      }
-    }
-  }
-
-  return removedIds;
+  return collectDescendantIds(nodesBefore, rootId);
 }
 
 /** Module-level flag: deleteElements fires edge removes before node removes in
@@ -557,9 +545,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
             const holderBase = holderPath.replace(/^.*[\\/]/, '');
             const holderCands = get().nodes.filter((n) => n.type === 'hardware' &&
               ((((n.data as Record<string, unknown>).configFile as string) || '').replace(/^.*[\\/]/, '') === holderBase));
-            const holderId = (holderCands.find((n) => (n.data as Record<string, unknown>).isPrimary)
-              ?? holderCands.find((n) => (n.data as Record<string, unknown>).hardwareType !== 'sbc')
-              ?? holderCands[0])?.id;
+            const holderId = resolvePrimaryHardwareNode(holderCands)?.id;
             if (holderId) set((s) => ({ edges: s.edges.filter((e) =>
               // Either direction of the stale pair dies; the edge just written
               // for the NEW holder is not stale — the mirror must stay

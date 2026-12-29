@@ -29,7 +29,7 @@ import {
   sectionIdentity,
   sectionIdentityForSection,
 } from './graphSectionIdentity';
-import { reachableViaConfigEdges } from './configReachability';
+import { reachableViaConfigEdges, resolvePrimaryHardwareNode } from './configReachability';
 import { sortNodesParentsFirst } from './graphNodeTree';
 import { nextNodeId } from './graphIdFactory';
 
@@ -286,15 +286,11 @@ export function syncGraphWithConfigFile(
     const filenameBasename = filename.replace(/^.*[\\/]/, '');
     return nodeFile === filename || nodeBasename === filenameBasename;
   });
-  const thisHwNode = matchingHwNodes.find(
-    (n) => Boolean((n.data as Record<string, unknown>).isPrimary),
-  )
   // SBC-never-wins law: the builder flags the resolved primary (#66), but a
   // layout restored over flagless nodes or a pre-flag save can still arrive
-  // without one — fall to the first NON-SBC candidate, never to array
-  // position 0 (the SBC).
-  ?? matchingHwNodes.find((n) => (n.data as Record<string, unknown>).hardwareType !== 'sbc')
-  ?? matchingHwNodes[0];
+  // without one — the shared resolver falls to the first NON-SBC candidate,
+  // never to array position 0 (the SBC).
+  const thisHwNode = resolvePrimaryHardwareNode(matchingHwNodes);
 
   if (thisHwNode) {
     const includes = cf.includes || [];

@@ -1,5 +1,7 @@
-export interface ParamLike { key: string; is_commented_out: boolean }
-export type CommType = 'usb' | 'canbus' | 'uart';
+import type { ConfigParam, CommunicationType } from '../types/config';
+
+export type ParamLike = Pick<ConfigParam, 'key' | 'is_commented_out'>;
+export type CommType = CommunicationType;
 
 /** Pure ops for the Communication Link panel: which MCU param keys to toggle-comment on a comm-type
  *  switch (#76 fix 3 = restart_method joins the CAN-commented set; everything else replicates the
