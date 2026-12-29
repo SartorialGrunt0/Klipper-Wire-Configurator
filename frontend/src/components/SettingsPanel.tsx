@@ -19,7 +19,7 @@ import { useVisibility } from '../stores/validationSettingsStore';
 import { resolveSection } from '../utils/sectionResolver';
 import { hasFeatureSectionType as hasFeatureSectionTypeInFiles } from '../utils/featureSections';
 import { toggleSectionSuppressed } from '../utils/sectionSuppress';
-import { applyMcuRenameToFiles, planPrimarySwap, applyNodeUpdates, applyGroupChildRenames, mcuHeaderFor } from '../utils/mcuPrimary';
+import { applyMcuRenameToFiles, planPrimarySwap, applyRenames, applyNodeUpdates, applyGroupChildRenames, mcuHeaderFor } from '../utils/mcuPrimary';
 import { ackKindForSection, GCODE_REGISTRY_CODES } from '../utils/warningAcknowledgment';
 import { acknowledgeWarning, acknowledgeDuplicateWarning, acknowledgeWarningsBulk } from '../services/api';
 import McuNameDialog from './dialogs/McuNameDialog';
@@ -515,7 +515,7 @@ export default function SettingsPanel() {
         newConfigFile,
         nodes,
       });
-      for (const r of plan.renames) renameConfigFile(r.from, r.to);
+      applyRenames(plan, renameConfigFile);
       applyNodeUpdates(plan, (nodeId, data) => updateNodeData(nodeId, data as Partial<AppNode['data']>));
       applyGroupChildRenames(plan, nodes, (nodeId, data) => updateNodeData(nodeId, data as Partial<AppNode['data']>));
     };
@@ -562,7 +562,7 @@ export default function SettingsPanel() {
           newConfigFile,
           nodes,
         });
-        for (const r of plan.renames) renameConfigFile(r.from, r.to);
+        applyRenames(plan, renameConfigFile);
         applyNodeUpdates(plan, (nodeId, data) => updateNodeData(nodeId, data as Partial<AppNode['data']>));
         applyGroupChildRenames(plan, nodes, (nodeId, data) => updateNodeData(nodeId, data as Partial<AppNode['data']>));
       }
@@ -610,7 +610,7 @@ export default function SettingsPanel() {
           : '',
         nodes,
       });
-      for (const r of plan.renames) renameConfigFile(r.from, r.to);
+      applyRenames(plan, renameConfigFile);
       applyNodeUpdates(plan, (nodeId, data) => updateNodeData(nodeId, data as Partial<AppNode['data']>));
       applyGroupChildRenames(plan, nodes, (nodeId, data) => updateNodeData(nodeId, data as Partial<AppNode['data']>));
     }

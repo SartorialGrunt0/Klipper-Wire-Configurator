@@ -775,9 +775,7 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
             ? { ...op, section: { ...op.section, params: op.section.params.map((p) => ({ ...p })) } }
             : { ...op },
         );
-        if (carried.length > 0) {
-          next.pendingTextOps = { ...s.pendingTextOps, [newName]: carried };
-        }
+        next.pendingTextOps = { ...s.pendingTextOps, [newName]: carried };
       }
       return next;
     }),

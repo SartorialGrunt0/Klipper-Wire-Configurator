@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Connection } from '@xyflow/react';
 import type { AppNode, AppEdge } from '@/types/graph';
 import type { ConfigFile, ConfigSection } from '@/types/config';
 import { useGraphStore } from '@/stores/graphStore';

@@ -45,16 +45,16 @@ import { removeNodesFromGraph, sortNodesParentsFirst } from '../utils/graphNodeT
 import { MAX_HISTORY, redoStack, undoStack } from '../utils/graphHistory';
 import { matchesSectionRef, sectionIdentity, type SectionRef } from '../utils/graphSectionIdentity';
 
-/**
- * Detect the communication type for a hardware node by inspecting its MCU section
- * in the config store. Returns the comm type if determinable, or 'usb' as fallback.
- */
 // Basename of a (possibly prefixed) project key — 'proj/printer.cfg' →
 // 'printer.cfg'. Main-file detection is basename law everywhere
 // (findMainFile, step-5, the reachability same-file rule); onConnect/repoint
 // must not be the exact-equality holdouts (#R2A).
 const basenameOf = (filename: string): string => filename.replace(/^.*[\\/]/, '');
 
+/**
+ * Detect the communication type for a hardware node by inspecting its MCU section
+ * in the config store. Returns the comm type if determinable, or 'usb' as fallback.
+ */
 function detectNodeCommType(nodeData: Record<string, unknown>): CommunicationType {
   const configFile = nodeData.configFile as string;
   const mcuName = (nodeData.mcuName as string) ?? '';
