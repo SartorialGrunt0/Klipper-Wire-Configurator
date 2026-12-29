@@ -30,8 +30,10 @@ import { basenameOf } from './pathName';
  * builder's declaredOrder DFS + parentsOf matcher, the sync commented-include
  * filter, and the store's re-home scan each used to hand-roll their own
  * spelling; all four accepted the same {exact, basename} set (the
- * endsWith('/base') variant was a subset of basename equality), so routing
- * them here is behavior-preserving by construction.
+ * endsWith('/base') variant was a subset of basename equality). Precedence
+ * is EXACT-FIRST — Klipper's glob matches the exactly-named file, and the
+ * builder DFS this absorbed was exact-first; single-pass find would let a
+ * basename twin earlier in the key list steal the tie (review FC-1).
  */
 /**
  * THE comm-edge display predicate (#91): one law that previously lived as

@@ -209,6 +209,13 @@ describe('export seam source locks (#90)', () => {
     expect(/api\.applyNativeConfig\([\s\S]*?clearPendingTextOps/.test(src)).toBe(true);
   });
 
+  it('ApplyDialog AI-analyze text reads through the seam too (#90 parity, RW-2)', () => {
+    const src = readFileSync(path.join(srcDir, 'components', 'dialogs', 'ApplyDialog.tsx'), 'utf8');
+    // No payload-side currentTexts[filename] preference survives anywhere in
+    // the file (diff previews index with other variables; this is precise).
+    expect(src).not.toMatch(/currentTexts\[filename\]/);
+  });
+
   it('ExportDialog payload reads through the seam, not its mount-time cache (#90 parity)', () => {
     // Fresh-context review FC-2/F1: the diff PREVIEW may read the cache, but a
     // text op queued while the modal sits open must not ship stale text.

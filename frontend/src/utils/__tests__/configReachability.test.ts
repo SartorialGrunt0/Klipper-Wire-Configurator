@@ -70,6 +70,24 @@ describe('isCommEdgeIncluded (#91 single comm-edge display predicate)', () => {
     expect(isCommEdgeIncluded(nodes[2], nodes, [cfgEdge('p', 'a'), cfgEdge('a', 'b')])).toBe(true);
     expect(isCommEdgeIncluded(nodes[2], nodes, [cfgEdge('p', 'a')])).toBe(false);
   });
+  it('a missing endpoint routed via the component stub decides by reachability, not a crash (F6)', () => {
+    // CommunicationEdge passes { id, data: {} } when the endpoint node is
+    // gone. A prior fix passed an id-only stub and isCommEdgeIncluded threw
+    // on the data deref — a regex lock could not see it. This is the runtime
+    // pin: the stub must decide, gray-first, exactly like the old BFS fallback.
+    const ghost = { id: 'hw-gone', data: {} } as unknown as AppNode;
+    const nodes = [
+      { id: 'mcu', type: 'hardware', data: { configFile: 'boards/m.cfg', isPrimary: true } },
+      { id: 'sbc', type: 'hardware', data: { hardwareType: 'sbc', configFile: 'printer.cfg' } },
+    ] as unknown as AppNode[];
+    expect(isCommEdgeIncluded(ghost, nodes, [])).toBe(false); // unreachable -> edge grays
+    const cfgEdge = { id: 'e-cfg', source: 'sbc', target: 'mcu', data: { edgeType: 'configuration' } };
+    expect(isCommEdgeIncluded(ghost, nodes, [cfgEdge] as never)).toBe(false);
+    // The primary resolved from the NODES (not the stub's empty data) still
+    // never grays — #66/D2 fail-open survives the stub path.
+    expect(isCommEdgeIncluded({ id: 'mcu', data: {} } as unknown as AppNode, nodes, [])).toBe(true);
+  });
+
   it('source-lock: consumers read THE predicate, none re-derive it', async () => {
     // The component memo stays for trace-edit freshness, but it must go
     // through isCommEdgeIncluded — a component importing the raw reachability

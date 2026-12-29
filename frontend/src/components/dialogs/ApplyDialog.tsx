@@ -529,11 +529,8 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
           return null;
         }
 
-        const existingText = currentTexts[filename];
-        if (typeof existingText === 'string') {
-          return existingText;
-        }
-
+        // #90 law: analysis text comes from the seam, never the mount cache
+        // (review RW-2 — a queued text op must not make the AI read stale config).
         const configFile = configFiles[filename];
         if (!configFile) {
           return null;

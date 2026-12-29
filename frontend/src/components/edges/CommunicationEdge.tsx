@@ -52,7 +52,7 @@ function CommunicationEdge(props: EdgeProps) {
     // old BFS fell through to reachability for absent nodes. Route it through
     // the SAME predicate with an id-only stub: no configFile, no hardwareType,
     // so it decides purely by reachability, exactly like the old fallback.
-    if (!hwNode) return !isCommEdgeIncluded({ id: hwId } as unknown as AppNode, allNodes as unknown as AppNode[], allEdges as unknown as AppEdge[]);
+    if (!hwNode) return !isCommEdgeIncluded({ id: hwId, data: {} } as unknown as AppNode, allNodes as unknown as AppNode[], allEdges as unknown as AppEdge[]);
     return !isCommEdgeIncluded(hwNode as unknown as AppNode, allNodes as unknown as AppNode[], allEdges as unknown as AppEdge[]);
   }, [allNodes, allEdges, source, target]);
 
