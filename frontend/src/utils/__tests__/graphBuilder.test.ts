@@ -386,6 +386,73 @@ describe('buildProjectGraph primary-MCU flag (#66)', () => {
     expect(flaggedIds[0]).toBe(rootNode.id);
   });
 
+  it('#78 mirror across an MCU-less main file: non-primary included MCU -> primary', () => {
+    // nearestMcuHolderNode's `file === mainFile` termination is the ONLY line
+    // that can find a holder here: printer.cfg declares no MCU (the builder
+    // auto-adds the SBC), the chain b.cfg -> hub.cfg -> printer.cfg carries no
+    // MCU-holding ancestor, and the walk must still resolve the primary
+    // (FM9: delete the termination and this edge silently vanishes at boot —
+    // the exact #78 disabled-line bug class).
+    const store = makeMockStore();
+    buildProjectGraph(
+      {
+        'printer.cfg': config([
+          section({ section_type: 'include', section_name: 'a.cfg', full_header: 'include a.cfg' }),
+          section({ section_type: 'include', section_name: 'hub.cfg', full_header: 'include hub.cfg' }),
+        ], { includes: ['a.cfg', 'hub.cfg'] }),
+        'a.cfg': config(
+          [section({ section_name: 'a1', full_header: 'mcu a1', params: [param('canbus_uuid', 'aaa')] })],
+          { filename: 'a.cfg' },
+        ),
+        'hub.cfg': config(
+          [section({ section_type: 'include', section_name: 'b.cfg', full_header: 'include b.cfg' })],
+          { filename: 'hub.cfg', includes: ['b.cfg'] },
+        ),
+        'b.cfg': config(
+          [section({ section_name: 'b1', full_header: 'mcu b1', params: [param('canbus_uuid', 'bbb')] })],
+          { filename: 'b.cfg' },
+        ),
+      },
+      store,
+      SCHEMAS,
+    );
+    const hw = store.calls.filter((c) => c.method === 'addHardwareNode');
+    const a1 = hw.find((c) => c.args[1] === 'a1')!.id; // first declared -> primary
+    const b1 = hw.find((c) => c.args[1] === 'b1')!.id;
+    expect(
+      store.calls.some((c) => c.method === 'addConfigurationEdge' && c.args[0] === b1 && c.args[1] === a1),
+    ).toBe(true);
+  });
+
+  it('#R2B SBC-only included file: sections parent to the PRIMARY, never the SBC', () => {
+    // nearestMcuHolderNode's `?? primaryMcu` clause: host.cfg's only MCU
+    // candidate is the SBC; the SBC-never-wins law sends its sections to the
+    // primary (FM8: candidates[0] instead of the clause parents them to sbc).
+    const store = makeMockStore();
+    buildProjectGraph(
+      {
+        'printer.cfg': config([
+          section({}),
+          section({ section_type: 'include', section_name: 'host.cfg', full_header: 'include host.cfg' }),
+        ], { includes: ['host.cfg'] }),
+        'host.cfg': config([
+          section({ section_name: 'host_mcu', full_header: 'mcu host_mcu', params: [param('serial', '/tmp/klipper_host_mcu')] }),
+          section({ section_type: 'gcode_macro', section_name: 'HELLO', full_header: 'gcode_macro HELLO', params: [param('gcode', 'M105')] }),
+        ], { filename: 'host.cfg' }),
+      },
+      store,
+      SCHEMAS,
+    );
+    const hw = store.calls.filter((c) => c.method === 'addHardwareNode');
+    // addHardwareNode(role, label, file, pos, name): role rides in args[0].
+    const primary = hw.find((c) => c.args[0] === 'mainboard')!.id;
+    const sbc = hw.find((c) => c.args[0] === 'sbc')!.id;
+    const features = store.calls.filter((c) => c.method === 'addFeatureNode');
+    expect(features.length).toBeGreaterThan(0);
+    expect(features.some((c) => c.args[0] === primary)).toBe(true);
+    expect(features.some((c) => c.args[0] === sbc)).toBe(false);
+  });
+
   it('named-only build: EXACTLY ONE isPrimary node — first declared, non-SBC', () => {
 
     const store = makeMockStore();

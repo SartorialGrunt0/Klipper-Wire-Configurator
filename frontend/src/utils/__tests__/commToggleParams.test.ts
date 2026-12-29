@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { commToggleOps, type CommType, type ParamLike } from '../commToggleParams';
 
@@ -89,15 +90,29 @@ describe('commToggleOps — comm-type toggle param ops (#76)', () => {
   });
 
   it('clicking the ALREADY-ACTIVE type yields zero toggle ops (A8 early-return predicate)', () => {
-    // The SettingsPanel comm-type button early-returns before pushHistory when
-    // the clicked type equals the edge's current one — this is the pure half of
-    // that law: an unchanged family (canbus→canbus, serial→uart/usb) must have
-    // nothing to toggle, which is what makes the early return a faithful no-op.
+    // The pure half of the A8 law: an unchanged family (canbus→canbus,
+    // serial→uart/usb) has nothing to toggle, which is what makes the
+    // SettingsPanel early return a faithful no-op. The EARLY RETURN itself is
+    // call-site code no jsdom test can invoke here — it is pinned by the
+    // source lock below, not by this predicate's fixtures.
     const canActive = [P('canbus_uuid'), P('canbus_interface'), P('serial', true), P('baud', true)];
     expect(commToggleOps(canActive, 'canbus')).toEqual([]);
     expect(applyType(canActive, 'canbus')).toEqual(canActive);
     const serialActive = [P('serial'), P('canbus_uuid', true)];
     expect(commToggleOps(serialActive, 'uart')).toEqual([]);
     expect(commToggleOps(serialActive, 'usb')).toEqual([]);
+  });
+
+  it('SettingsPanel early-returns on the already-active type BEFORE pushHistory (A8 source lock)', () => {
+    // No jsdom here, so the click path is locked at the source level (house
+    // pattern): the guard must sit BEFORE pushHistory — a dropped guard arms
+    // undo for a click that changes nothing (undo-history pollution).
+    const src = readFileSync(
+      new URL('../../components/SettingsPanel.tsx', import.meta.url), 'utf8',
+    );
+    const lock = /if \(type === commType\) return;[\s\S]{0,120}?useGraphStore\.getState\(\)\.pushHistory\(\)/;
+    expect(lock.test(src)).toBe(true);
+    // Self-test the detector: a pushHistory without the early return fails.
+    expect(lock.test('useGraphStore.getState().pushHistory(); updateEdgeData();')).toBe(false);
   });
 });

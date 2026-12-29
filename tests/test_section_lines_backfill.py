@@ -230,6 +230,8 @@ def test_backfill_never_adds_a_section_the_model_lacks():
 
 def test_no_raw_text_leaves_every_line_as_submitted():
     """A model posted with no text at all (the AI loop's shape) must be
-    untouched by the backfill — there is no text to read lines from."""
-    rebuilt = _rebuild('', [_section_update('fan', [('pin', 'PB0')])])
-    assert _section(rebuilt, 'fan').line_number == 0
+    untouched by the backfill — there is no text to read lines from. The
+    submitted line must SURVIVE (asserting on a submitted 0 would be a
+    fixture tautology: nothing could make it fail)."""
+    rebuilt = _rebuild('', [_section_update('fan', [('pin', 'PB0')], line_number=7)])
+    assert _section(rebuilt, 'fan').line_number == 7

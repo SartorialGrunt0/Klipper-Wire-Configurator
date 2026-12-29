@@ -342,6 +342,11 @@ describe('flush + save-path queue hygiene', () => {
     expect(opsOf()).toHaveLength(1);
     useConfigStore.getState().loadConfigs({ other: cfg('other', '') });
     expect(useConfigStore.getState().pendingTextOps).toEqual({});
+    // Queue a FRESH op after loadConfigs — asserting clearAll's wipe on an
+    // already-empty ledger is decided by the fixture, not the code (FM5).
+    useConfigStore.getState().setConfigFile('printer.cfg', cfg('printer.cfg', null));
+    useConfigStore.getState().addSection('printer.cfg', sec('fan'));
+    expect(opsOf()).toHaveLength(1);
     useConfigStore.getState().clearAll();
     expect(useConfigStore.getState().pendingTextOps).toEqual({});
   });

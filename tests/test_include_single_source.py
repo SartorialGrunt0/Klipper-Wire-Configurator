@@ -141,6 +141,21 @@ def test_same_basename_different_path_spelling_collides():
         assert "a.cfg" in e.message
 
 
+def test_inactive_holder_line_does_not_collide():
+    # The ACTIVE-only half of the docstring contract: include lines in
+    # loaded-but-UNREACHABLE files are inert — deleting the active_files
+    # filter (mutation M11) turns dormant.cfg's line into a false
+    # "macros.cfg has two holders" error on a project Klipper loads fine.
+    configs = {
+        "printer.cfg": parse_config("[include macros.cfg]\n" + PRINTER, "printer.cfg"),
+        "macros.cfg": parse_config(MACRO, "macros.cfg"),
+        "dormant.cfg": parse_config("[include macros.cfg]\n", "dormant.cfg"),
+    }
+    findings = project_checks._check_include_single_source(
+        configs, active_files={"printer.cfg", "macros.cfg"})
+    assert findings == []
+
+
 def test_check_signature_defaults_active_files():
     # active_files=None means "all loaded files" (plan docstring contract).
     configs = {

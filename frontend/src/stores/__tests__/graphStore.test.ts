@@ -1836,39 +1836,6 @@ describe('node-deletion selection re-resolution (#84)', () => {
     expect(state.selectedNodeId).toBe('hw1');
   });
 
-  it('pin: selection never references a deleted node (all 3 paths)', () => {
-    const assertSelectionIsLive = () => {
-      const s = useGraphStore.getState();
-      expect(s.selectedNodeId === null || s.nodes.some((n) => n.id === s.selectedNodeId)).toBe(true);
-    };
-
-    // site 1 — dissolve branch
-    useGraphStore.setState({ nodes: [makeHwNode('hw1'), groupNode('g1', 'hw1', 2)], edges: [], selectedNodeId: 'g1' });
-    useGraphStore.getState().removeFromGroup('g1', 0);
-    assertSelectionIsLive();
-
-    // site 2 — removeNode cascade (grandchild selected)
-    useGraphStore.setState({
-      nodes: [makeHwNode('hw1'), groupNode('g1', 'hw1', 0), makeChildNode('gc1', 'g1', 'fan_generic _gc')],
-      edges: [],
-      selectedNodeId: 'gc1',
-    });
-    useGraphStore.getState().removeNode('hw1');
-    assertSelectionIsLive();
-
-    // site 3 — Delete-key batch (selected node removed alongside a sibling)
-    useGraphStore.setState({
-      nodes: [
-        makeHwNode('hw1'),
-        makeChildNode('fan1', 'hw1', 'fan_generic _fan1'),
-        makeChildNode('fan2', 'hw1', 'fan_generic _fan2'),
-      ],
-      edges: [],
-      selectedNodeId: 'fan1',
-    });
-    useGraphStore.getState().onNodesChange([{ type: 'remove', id: 'fan1' }, { type: 'remove', id: 'fan2' }]);
-    assertSelectionIsLive();
-  });
 });
 
 describe('graph history boundaries (#79)', () => {

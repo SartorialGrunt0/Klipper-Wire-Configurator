@@ -251,6 +251,10 @@ describe('materializeFileText', () => {
     const lines = out.split('\n');
     expect(lines[0]).toMatch(/^\[([^\]]+)\]\s*(?:#.*)?$/);
     expect(lines[1]).toMatch(/^(\w+)\s*([:=])\s*(.*?)(?:\s*#(.*))?$/);
+    // PARAM_RE tolerates trailing whitespace, so the shape regex alone never
+    // sees the 'pin: ' regression the sibling bare-key tests pin — byte-pin
+    // the empty-value line too, or this guard stays unfalsifiable.
+    expect(lines[1]).toBe('pin:');
   });
 });
 
