@@ -14,6 +14,7 @@ import { commToggleOps } from '../utils/commToggleParams';
 import { buildUniqueSectionDraft } from '../utils/sectionNaming';
 import { sectionDraftPayload } from '../utils/addMaterialize';
 import { getValidationStatusColor, hasValidationDot } from '../utils/validationStatus';
+import { basenameOf } from '../utils/pathName';
 import { filterFindings, validationDotsVisible } from '../utils/validationVisibility';
 import { useVisibility } from '../stores/validationSettingsStore';
 import { resolveSection } from '../utils/sectionResolver';
@@ -41,10 +42,6 @@ type PinUse = {
 
 function isPinParam(paramName: string): boolean {
   return PIN_PARAM_NAMES.has(paramName) || paramName.endsWith('_pin');
-}
-
-function basename(filename: string): string {
-  return filename.replace(/^.*[\\/]/, '');
 }
 
 /** Build a map of pin value → list of sections using it (excluding inversion prefix) */
@@ -199,11 +196,11 @@ export default function SettingsPanel() {
 
   const includeParents = useMemo(() => {
     if (!sectionConfigFile) return [] as string[];
-    const targetBasename = basename(sectionConfigFile);
+    const targetBasename = basenameOf(sectionConfigFile);
     return Object.entries(configFiles)
       .filter(([filename, cf]) => (
         filename !== sectionConfigFile
-        && cf.includes.some((includePath) => basename(includePath) === targetBasename)
+        && cf.includes.some((includePath) => basenameOf(includePath) === targetBasename)
       ))
       .map(([filename]) => filename);
   }, [sectionConfigFile, configFiles]);
@@ -212,9 +209,9 @@ export default function SettingsPanel() {
     if (!sectionConfigFile) return null;
     if (includeParents.length === 0) return `Defined in ${sectionConfigFile}`;
     if (includeParents.length === 1) {
-      return `Defined in ${sectionConfigFile} via [include ${basename(sectionConfigFile)}] from ${includeParents[0]}`;
+      return `Defined in ${sectionConfigFile} via [include ${basenameOf(sectionConfigFile)}] from ${includeParents[0]}`;
     }
-    return `Defined in ${sectionConfigFile} via [include ${basename(sectionConfigFile)}] from ${includeParents.join(', ')}`;
+    return `Defined in ${sectionConfigFile} via [include ${basenameOf(sectionConfigFile)}] from ${includeParents.join(', ')}`;
   }, [sectionConfigFile, includeParents]);
 
   // Pin conflict detection
@@ -967,8 +964,8 @@ export default function SettingsPanel() {
       const srcFile = (srcNode?.data as Record<string, unknown> | undefined)?.configFile as string | undefined;
       const tgtFile = (tgtNode?.data as Record<string, unknown> | undefined)?.configFile as string | undefined;
       // Include direction: the primary file includes the non-primary one
-      const srcIsPrimary = !!(srcNode?.data as Record<string, unknown> | undefined)?.isPrimary || basename(srcFile ?? '') === 'printer.cfg';
-      const tgtIsPrimary = !!(tgtNode?.data as Record<string, unknown> | undefined)?.isPrimary || basename(tgtFile ?? '') === 'printer.cfg';
+      const srcIsPrimary = !!(srcNode?.data as Record<string, unknown> | undefined)?.isPrimary || basenameOf(srcFile ?? '') === 'printer.cfg';
+      const tgtIsPrimary = !!(tgtNode?.data as Record<string, unknown> | undefined)?.isPrimary || basenameOf(tgtFile ?? '') === 'printer.cfg';
       const includingFile = srcIsPrimary && !tgtIsPrimary ? srcFile : tgtFile;
       const includedFile = srcIsPrimary && !tgtIsPrimary ? tgtFile : srcFile;
       return (
@@ -1034,7 +1031,7 @@ export default function SettingsPanel() {
                 useGraphStore.getState().removeEdge(configEdge.id);
                 // Comment out the include in the primary file (direction-agnostic)
                 if (srcFile && tgtFile && srcFile !== tgtFile) {
-                  const srcIsPrimary2 = !!(srcNode?.data as Record<string, unknown> | undefined)?.isPrimary || basename(srcFile ?? '') === 'printer.cfg';
+                  const srcIsPrimary2 = !!(srcNode?.data as Record<string, unknown> | undefined)?.isPrimary || basenameOf(srcFile ?? '') === 'printer.cfg';
                   if (srcIsPrimary2) {
                     useConfigStore.getState().removeInclude(srcFile, tgtFile);
                   } else {

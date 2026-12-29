@@ -42,15 +42,10 @@ import { syncGraphWithConfigFile } from '../utils/graphConfigSync';
 import { nextEdgeId, nextNodeId } from '../utils/graphIdFactory';
 import { computeHardwareSize, getNodeSlotHeight } from '../utils/graphLayoutMath';
 import { collectDescendantIds, removeNodesFromGraph, sortNodesParentsFirst } from '../utils/graphNodeTree';
+import { basenameOf } from '../utils/pathName';
 import { resolveIncludeKey, resolvePrimaryHardwareNode } from '../utils/configReachability';
 import { MAX_HISTORY, redoStack, undoStack } from '../utils/graphHistory';
 import { matchesSectionRef, sectionIdentity, type SectionRef } from '../utils/graphSectionIdentity';
-
-// Basename of a (possibly prefixed) project key — 'proj/printer.cfg' →
-// 'printer.cfg'. Main-file detection is basename law everywhere
-// (findMainFile, step-5, the reachability same-file rule); onConnect/repoint
-// must not be the exact-equality holdouts (#R2A).
-const basenameOf = (filename: string): string => filename.replace(/^.*[\\/]/, '');
 
 /**
  * Detect the communication type for a hardware node by inspecting its MCU section
@@ -430,8 +425,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     // pass: they belong to the comm branch, where they legitimately cohabit.
     if (srcType === 'hardware' && tgtType === 'hardware' &&
       srcData.hardwareType !== 'sbc' && tgtData.hardwareType !== 'sbc') {
-      const srcFileBase = (((srcData.configFile as string) || '').split(/[\\/]/).pop() ?? '');
-      const tgtFileBase = (((tgtData.configFile as string) || '').split(/[\\/]/).pop() ?? '');
+      const srcFileBase = basenameOf((srcData.configFile as string) || '');
+      const tgtFileBase = basenameOf((tgtData.configFile as string) || '');
       if (srcFileBase !== '' && srcFileBase === tgtFileBase) return;
     }
 
@@ -541,9 +536,9 @@ export const useGraphStore = create<GraphState>((set, get) => ({
             // rev-3 R2-5: basename filter-then-prefer-isPrimary — a variable-
             // equality find can return the SBC on printer.cfg (the builder
             // inserts it FIRST).
-            const holderBase = holderPath.replace(/^.*[\\/]/, '');
+            const holderBase = basenameOf(holderPath);
             const holderCands = get().nodes.filter((n) => n.type === 'hardware' &&
-              ((((n.data as Record<string, unknown>).configFile as string) || '').replace(/^.*[\\/]/, '') === holderBase));
+              (basenameOf(((n.data as Record<string, unknown>).configFile as string) || '') === holderBase));
             const holderId = resolvePrimaryHardwareNode(holderCands)?.id;
             if (holderId) set((s) => ({ edges: s.edges.filter((e) =>
               // Either direction of the stale pair dies; the edge just written

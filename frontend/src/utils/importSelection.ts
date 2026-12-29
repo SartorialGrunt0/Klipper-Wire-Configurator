@@ -1,4 +1,5 @@
 import { isBackupConfigFilename } from './backupFiles';
+import { basenameOf } from './pathName';
 
 /**
  * Non-Klipper files that must never be auto-selected in import/staging UIs.
@@ -14,7 +15,7 @@ const NON_KLIPPER_CONFIG_NAMES = new Set([
 ]);
 
 function shouldSkipFilename(name: string): boolean {
-  const base = name.split(/[\\/]/).pop() ?? name;
+  const base = basenameOf(name);
   const lower = base.toLowerCase();
   if (isBackupConfigFilename(base)) return true;
   if (NON_KLIPPER_CONFIG_NAMES.has(lower)) return true;

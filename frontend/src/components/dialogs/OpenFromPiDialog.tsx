@@ -7,6 +7,7 @@ import * as api from '../../services/api';
 import { buildProjectGraph } from '../../utils/graphBuilder';
 import { buildLayoutPayload, restoreLayoutAfterRebuild } from '../../utils/layoutPersistence';
 import { isBackupConfigFilename } from '../../utils/backupFiles';
+import { basenameOf } from '../../utils/pathName';
 import { discardReview } from '../../services/changeSetReview';
 import { loadProjectIntoStores } from '../../services/graphSync';
 import Modal, { DialogHeader } from '../Modal';
@@ -43,10 +44,6 @@ export default function OpenFromPiDialog({ onClose, motion }: OpenFromPiDialogPr
   const loadFiles = useCallback(async (path: string) => {
     setStatus('loading');
     setMessage('');
-    // Extract the filename component from a relative POSIX path returned by the backend.
-    // The backend (Linux/Raspberry Pi) always uses forward slashes, so splitting on '/'
-    // is safe here.
-    const basename = (p: string) => p.split('/').pop() ?? p;
     try {
       const result = await api.listNativeConfigFiles(path);
       // Filter out Klipper SAVE_CONFIG backups like printer-20251130_014641.cfg
@@ -55,7 +52,7 @@ export default function OpenFromPiDialog({ onClose, motion }: OpenFromPiDialogPr
       // Auto-select all .cfg files, deselect known non-klipper ones
       const sel: Record<string, boolean> = {};
       for (const f of visible) {
-        const base = basename(f.name).toLowerCase();
+        const base = basenameOf(f.name).toLowerCase();
         const skip = base === 'moonraker.conf' || base === 'crowsnest.conf' ||
           base === 'klipperscreen.conf' || base === 'sonar.conf' ||
           base.endsWith('.bak') || base.endsWith('.old');

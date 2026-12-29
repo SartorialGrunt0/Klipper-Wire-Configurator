@@ -23,6 +23,7 @@ import { useConfigStore } from '../stores/configStore';
 import type { ConfigFile, ValidationResult } from '../types/config';
 import { useGraphStore } from '../stores/graphStore';
 import { buildProjectGraph } from '../utils/graphBuilder';
+import { basenameOf } from '../utils/pathName';
 import { restoreLayoutAfterRebuild } from '../utils/layoutPersistence';
 
 /**
@@ -93,11 +94,11 @@ export function loadProjectIntoStores(
  *  webkitdirectory imports carry path prefixes; mirrors the fallback inside
  *  syncGraphWithConfig). */
 function hasHardwareNodeFor(file: string): boolean {
-  const bn = file.replace(/^.*[\\/]/, '');
+  const bn = basenameOf(file);
   return useGraphStore.getState().nodes.some((n) => {
     if (n.type !== 'hardware') return false;
     const nodeFile = ((n.data as Record<string, unknown>).configFile as string) || '';
-    return nodeFile === file || nodeFile.replace(/^.*[\\/]/, '') === bn;
+    return nodeFile === file || basenameOf(nodeFile) === bn;
   });
 }
 

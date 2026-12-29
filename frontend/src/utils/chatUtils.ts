@@ -9,6 +9,7 @@
  * path in the Phase-4 ratchet (2026-09-22).
  */
 import type { ConfigFile, ConfigSection } from '../types/config';
+import { basenameOf } from './pathName';
 
 // ── Config Context Helpers ──────────────────────────────────────────
 
@@ -116,7 +117,7 @@ export function extractAssistantFileHint(
     const lower = filename.toLowerCase();
     availableByLower.set(lower, filename);
     // Also map the bare basename so "printer.cfg" matches "path/to/printer.cfg"
-    const base = filename.replace(/^.*[\\/]/, '').toLowerCase();
+    const base = basenameOf(filename).toLowerCase();
     if (base && base !== lower) {
       // Only set if not already taken by an exact match
       if (!availableByLower.has(base)) {
@@ -174,17 +175,12 @@ function scoreAssistantTargetFile(
   return { exactMatches, sectionTypeMatches };
 }
 
-/** Strip path prefix, returning just the basename. */
-function basename(filename: string): string {
-  return filename.replace(/^.*[\\/]/, '');
-}
-
 /** Find an available config key by exact name or basename fallback. */
 function resolveFilename(hint: string, configFiles: Record<string, ConfigFile>): string | null {
   if (configFiles[hint]) return hint;
-  const hintBase = basename(hint).toLowerCase();
+  const hintBase = basenameOf(hint).toLowerCase();
   for (const key of Object.keys(configFiles)) {
-    if (basename(key).toLowerCase() === hintBase) return key;
+    if (basenameOf(key).toLowerCase() === hintBase) return key;
   }
   return null;
 }

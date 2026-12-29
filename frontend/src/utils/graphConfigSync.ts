@@ -17,6 +17,7 @@
 
 import type { AppNode, AppEdge } from '../types/graph';
 import type { CommunicationType, ConfigFile, HardwareType } from '../types/config';
+import { basenameOf } from './pathName';
 import { CHILD_NODE_Z_INDEX } from '../constants/graphLayout';
 import {
   FEATURE_TYPES,
@@ -193,9 +194,9 @@ export function syncGraphWithConfigFile(
   ) ?? parentCandidates[0];
   // Fallback: match by basename in case the path format differs
   if (!parentNode) {
-    const bn = filename.replace(/^.*[\\/]/, '');
+    const bn = basenameOf(filename);
     const byBasename = updatedNodes.filter(
-      (n) => n.type === 'hardware' && ((n.data as Record<string, unknown>).configFile as string || '').replace(/^.*[\\/]/, '') === bn,
+      (n) => n.type === 'hardware' && basenameOf((n.data as Record<string, unknown>).configFile as string || '') === bn,
     );
     parentNode = byBasename.find(
       (n) => Boolean((n.data as Record<string, unknown>).isPrimary),
@@ -282,9 +283,7 @@ export function syncGraphWithConfigFile(
   const matchingHwNodes = get().nodes.filter((n) => {
     if (n.type !== 'hardware') return false;
     const nodeFile = (n.data as Record<string, unknown>).configFile as string || '';
-    const nodeBasename = nodeFile.replace(/^.*[\\/]/, '');
-    const filenameBasename = filename.replace(/^.*[\\/]/, '');
-    return nodeFile === filename || nodeBasename === filenameBasename;
+    return nodeFile === filename || basenameOf(nodeFile) === basenameOf(filename);
   });
   // SBC-never-wins law: the builder flags the resolved primary (#66), but a
   // layout restored over flagless nodes or a pre-flag save can still arrive
@@ -334,7 +333,7 @@ export function syncGraphWithConfigFile(
       const legacyHolderSideEdge =
         edge.source === thisHwNode.id &&
         (Boolean((thisHwNode.data as Record<string, unknown>).isPrimary) ||
-          cf.filename.replace(/^.*[\\/]/, '') === 'printer.cfg') &&
+          basenameOf(cf.filename) === 'printer.cfg') &&
         !Boolean((otherNode.data as Record<string, unknown>).isPrimary);
       const declaredByThisFile =
         edge.target === thisHwNode.id || matchesAnyInclude(otherFile, commentedIncludes) || legacyHolderSideEdge;
@@ -355,12 +354,11 @@ export function syncGraphWithConfigFile(
     // direction (a holder→included arrow disagreed with both and made step 5
     // and the comm-edge memo disagree with the text).
     for (const inc of includes) {
-      const incBasename = inc.replace(/^.*[\\/]/, '');
+      const incBasename = basenameOf(inc);
       const includedHwNode = get().nodes.find((n) => {
         if (n.type !== 'hardware') return false;
         const nodeFile = (n.data as Record<string, unknown>).configFile as string || '';
-        const nodeBasename = nodeFile.replace(/^.*[\\/]/, '');
-        return nodeBasename === incBasename || nodeFile === inc;
+        return basenameOf(nodeFile) === incBasename || nodeFile === inc;
       });
       if (!includedHwNode || includedHwNode.id === thisHwNode.id) continue;
       const edgeExists = get().edges.some((e) => isPairEdge(e, includedHwNode.id, thisHwNode.id));

@@ -10,6 +10,7 @@
 import type { ConfigFile, ConfigSection, ConfigParam, SectionSchema, ValidationResult } from '../types/config';
 import type { HardwareType, CommunicationType } from '../types/config';
 import { buildReachableIncludes, resolveIncludeKey } from './configReachability';
+import { basenameOf } from './pathName';
 import { getBoardTypeMarker } from './boardTypeMarker';
 import { filterValidationMap } from './validationVisibility';
 import { useValidationSettingsStore } from '../stores/validationSettingsStore';
@@ -122,15 +123,10 @@ function detectMcuReference(section: ConfigSection, mcuNames: string[]): string 
  * Determine the main config file from a set of files.
  * Priority: printer.cfg > file with most [include] directives > file with unnamed [mcu] > first file.
  */
-/** Strip any leading path components and return just the basename. */
-function basename(filename: string): string {
-  return filename.replace(/^.*[\\/]/, '');
-}
-
 function findMainFile(configs: Record<string, ConfigFile>): string {
   const filenames = Object.keys(configs);
   // 1. printer.cfg always wins (match by basename in case browser adds a path prefix)
-  const printerKey = filenames.find((fn) => basename(fn) === 'printer.cfg');
+  const printerKey = filenames.find((fn) => basenameOf(fn) === 'printer.cfg');
   if (printerKey) return printerKey;
   // 2. File with the most includes (it's the root)
   let maxIncludes = -1;
@@ -220,7 +216,7 @@ export function buildProjectGraph(
   // BASENAMES only, so path-prefixed filenames (webkitdirectory uploads) match.
   const includedBasenames = buildReachableIncludes(activeConfigs, mainFile);
   /** Returns true if the given filename is reachable from the main config. */
-  const isIncluded = (filename: string): boolean => includedBasenames.has(basename(filename));
+  const isIncluded = (filename: string): boolean => includedBasenames.has(basenameOf(filename));
 
   // ── Phase 1: Discover all MCU sections across all files ──────────
   const mcuInfos: McuInfo[] = [];

@@ -16,8 +16,7 @@
  */
 
 import type { AppEdge, AppNode } from '../types/graph';
-
-const basenameOf = (filename: string): string => filename.replace(/^.*[\\/]/, '');
+import { basenameOf } from './pathName';
 
 /**
  * File-level: basenames reachable from the main file via ACTIVE includes,

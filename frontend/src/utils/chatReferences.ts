@@ -23,6 +23,7 @@
  */
 import type { ValidationError } from '../types/config';
 import { severityVisible, type SeverityVisibility } from './validationVisibility';
+import { basenameOf } from './pathName';
 
 // ── Types ───────────────────────────────────────────────────────────
 
@@ -93,10 +94,6 @@ const SEVERITY_RANK: Record<ValidationError['severity'], number> = {
 const MENTION_QUERY_RE = /^[A-Za-z0-9_.\-[\]]*$/;
 
 // ── Helpers ─────────────────────────────────────────────────────────
-
-export function basename(file: string): string {
-  return file.replace(/^.*[\\/]/, '');
-}
 
 /** Worst-first, then by line — the order the user reads findings in. */
 export function worstFindings(findings: readonly ValidationError[]): ValidationError[] {
@@ -402,7 +399,7 @@ export function dedupeReferences(references: readonly ChatReference[]): ChatRefe
 
 /** The chip label / prompt-block heading for a reference. */
 export function referenceLabel(reference: ChatReference): string {
-  const name = basename(reference.file);
+  const name = basenameOf(reference.file);
   switch (reference.kind) {
     case 'lines':
       return reference.startLine === reference.endLine
