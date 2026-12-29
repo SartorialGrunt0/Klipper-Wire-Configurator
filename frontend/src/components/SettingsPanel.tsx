@@ -19,7 +19,7 @@ import { useVisibility } from '../stores/validationSettingsStore';
 import { resolveSection } from '../utils/sectionResolver';
 import { hasFeatureSectionType as hasFeatureSectionTypeInFiles } from '../utils/featureSections';
 import { toggleSectionSuppressed } from '../utils/sectionSuppress';
-import { applyMcuRenameToFiles, planPrimarySwap, applyRenames, applyNodeUpdates, applyGroupChildRenames, mcuHeaderFor } from '../utils/mcuPrimary';
+import { applyMcuRenameToFiles, planPrimarySwap, applyRenames, applyHeaderSwap, applyNodeUpdates, applyGroupChildRenames, mcuHeaderFor } from '../utils/mcuPrimary';
 import { ackKindForSection, GCODE_REGISTRY_CODES } from '../utils/warningAcknowledgment';
 import { acknowledgeWarning, acknowledgeDuplicateWarning, acknowledgeWarningsBulk } from '../services/api';
 import McuNameDialog from './dialogs/McuNameDialog';
@@ -504,6 +504,9 @@ export default function SettingsPanel() {
         nodes,
       });
       applyRenames(plan, renameConfigFile);
+      // #95: same-file promotes rename nothing (printer.cfg must survive) —
+      // the headerSwap is what actually moves [mcu].
+      applyHeaderSwap(plan, useConfigStore.getState().configFiles, updateConfigFile);
       applyNodeUpdates(plan, (nodeId, data) => updateNodeData(nodeId, data as Partial<AppNode['data']>));
       applyGroupChildRenames(plan, nodes, (nodeId, data) => updateNodeData(nodeId, data as Partial<AppNode['data']>));
     };
@@ -599,6 +602,7 @@ export default function SettingsPanel() {
         nodes,
       });
       applyRenames(plan, renameConfigFile);
+      applyHeaderSwap(plan, useConfigStore.getState().configFiles, updateConfigFile); // #95
       applyNodeUpdates(plan, (nodeId, data) => updateNodeData(nodeId, data as Partial<AppNode['data']>));
       applyGroupChildRenames(plan, nodes, (nodeId, data) => updateNodeData(nodeId, data as Partial<AppNode['data']>));
     }

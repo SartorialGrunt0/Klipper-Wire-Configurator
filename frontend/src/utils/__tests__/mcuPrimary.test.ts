@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   applyGroupChildRenames,
+  applyHeaderSwap,
   applyMcuRenameToFiles,
   applyNodeUpdates,
   applyRenames,
@@ -444,5 +445,56 @@ describe('primaryButtonState (#66 follow-up, Cliff 2026-12-28)', () => {
   });
   it('non-primary card: same label, actionable', () => {
     expect(primaryButtonState(false)).toEqual({ label: 'Set as Primary', disabled: false });
+  });
+});
+
+
+// C-95 wiring: the pure plan layer emits headerSwap for same-file promotes;
+// applyHeaderSwap is the store-side applier SettingsPanel calls right after
+// applyRenames (which no-ops for these plans — renames are empty).
+describe('applyHeaderSwap (#95)', () => {
+  const mkFile = (headers: Array<[string, string]>) => ({
+    filename: 'printer.cfg',
+    sections: headers.map(([full_header, section_name], i) => ({
+      section_type: 'mcu', section_name, full_header,
+      line_number: i, params: [], header_comments: [], trailing_comments: [], is_commented_out: false,
+    })),
+    raw_text: '',
+    includes: [],
+  }) as never;
+  it('swaps the two [mcu] headers in place through updateConfigFile', () => {
+    const written: Array<{ file: string; headers: string[] }> = [];
+    const configFiles = { 'printer.cfg': mkFile([['mcu', ''], ['mcu toolhead', 'toolhead']]) } as never;
+    applyHeaderSwap(
+      { renames: [], nodeUpdates: [], groupChildRenames: [], headerSwap: { file: 'printer.cfg', promotedMcuName: 'toolhead', demotedMcuName: 'main' } },
+      configFiles,
+      (file, cf) => written.push({ file, headers: cf.sections.map((s: { full_header: string }) => s.full_header) }),
+    );
+    expect(written).toHaveLength(1);
+    expect(written[0].file).toBe('printer.cfg');
+    // Position-stable: each header is rewritten where it sits.
+    expect(written[0].headers).toEqual(['mcu main', 'mcu']);
+  });
+  it('no-ops without a headerSwap and when the promoted header is already swapped', () => {
+    let calls = 0;
+    applyHeaderSwap({ renames: [], nodeUpdates: [], groupChildRenames: [] }, {} as never, () => { calls++; });
+    expect(calls).toBe(0);
+    const already = { 'printer.cfg': mkFile([['mcu', ''], ['mcu main', 'main']]) } as never;
+    applyHeaderSwap(
+      { renames: [], nodeUpdates: [], groupChildRenames: [], headerSwap: { file: 'printer.cfg', promotedMcuName: 'toolhead', demotedMcuName: 'main' } },
+      already,
+      () => { calls++; },
+    );
+    expect(calls).toBe(0); // helper no-op means unchanged sections -> nothing written
+  });
+  it('source-lock: every SettingsPanel plan-apply site also applies headerSwap', async () => {
+    // Same-file promotes do NOTHING without this call (empty renames) — a
+    // future plan-apply site that forgot it would silently dead-end promote.
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../../components/SettingsPanel.tsx', import.meta.url), 'utf8');
+    // swap + demote-confirm sites (>= 2 each); the no-old-primary promote
+    // site is rename-only by definition (no headerSwap can exist there).
+    expect(src.match(/applyRenames\(plan, renameConfigFile\)/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+    expect(src.match(/applyHeaderSwap\(plan/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
   });
 });

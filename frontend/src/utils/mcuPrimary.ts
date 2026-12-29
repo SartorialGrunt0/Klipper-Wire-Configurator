@@ -93,6 +93,29 @@ export function swapMcuHeadersInPlace(
 }
 
 /**
+ * Apply a same-file headerSwap plan (#95) to the config store: swap the two
+ * [mcu] headers inside ONE file via swapMcuHeadersInPlace and write the file
+ * back through updateConfigFile. No-ops when the plan carries no headerSwap,
+ * the file is gone, or the swap is already applied (helper returns identity).
+ * The sibling of applyRenames — same-file promotes have empty renames, so
+ * this is the call that makes them do anything.
+ */
+export function applyHeaderSwap(
+  plan: PrimarySwapPlan,
+  configFiles: Record<string, ConfigFile>,
+  updateConfigFile: (filename: string, cf: ConfigFile) => void,
+  schemas?: Record<string, SectionSchema>,
+): void {
+  const hs = plan.headerSwap;
+  if (!hs) return;
+  const cf = configFiles[hs.file];
+  if (!cf) return;
+  const next = swapMcuHeadersInPlace(cf.sections, hs.promotedMcuName, hs.demotedMcuName, schemas);
+  if (next === cf.sections) return;
+  updateConfigFile(hs.file, { ...cf, sections: next });
+}
+
+/**
  * Apply an MCU rename across a target file plus any child config files that
  * may reference the MCU's pins. Returns a NEW configFiles record (only the
  * affected files replaced); inputs are untouched.
