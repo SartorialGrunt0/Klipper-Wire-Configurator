@@ -554,8 +554,8 @@ async def get_section_schema(section_type: str):
 def _reconcile_param_lines(sections: list[ConfigSection], originals: list[ConfigSection]) -> None:
     """Restore param line numbers onto rebuilt sections from a fresh parse.
 
-    ParamUpdate cannot carry line_number (and to_dict() never serialized
-    params' lines), so every reconstructed param is 0. Section-level errors
+    ParamUpdate can carry line_number, but to_dict() never serialized the
+    params' lines, so UI payloads arrive with 0 on every param. Section-level errors
     survive, but findings computed FROM a param's line — macro Jinja body
     offsets (param.line + body offset) above all — produce a confident but
     wrong line_number (offset-only), which the frontend treats as fresh and
@@ -652,7 +652,9 @@ def _config_update_to_config_file(data: ConfigUpdate) -> ConfigFile:
         sections.append(section)
 
     # Parse-time fields do not survive the API model: to_dict() drops the
-    # #*# SAVE_CONFIG tail and ParamUpdate has no line_number. Klipper
+    # #*# SAVE_CONFIG tail and the params' line numbers (ParamUpdate's field
+    # only rides for direct API callers; the UI's payloads get lines from the
+    # rederive+reconcile below). Klipper
     # appends the autosave data into the loaded config (its values satisfy
     # required params), so dropping the tail made delta/vendor configs with
     # tail-only position_endstop/arm_length/delta_radius false-error

@@ -12,9 +12,10 @@ class ParamUpdate(BaseModel):
     is_commented_out: bool = False
     comment: str = ""
     separator: str = ":"
-    # Source line in the editor text (present whenever the sections came from
-    # a backend parse; see test_api_payload_param_line_survives_into_findings —
-    # param-level findings anchor here, so it must not be silently dropped).
+    # Source line in the editor text. Optional: /parse payloads drop param
+    # lines in to_dict(), so raw_text-bearing flows keep anchoring via the
+    # converter's fresh-parse reconcile; this field carries lines for direct
+    # API callers (pinned by test_api_payload_param_line_survives_into_findings).
     line_number: int = 0
 
 

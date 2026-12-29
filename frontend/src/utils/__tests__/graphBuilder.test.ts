@@ -358,11 +358,11 @@ describe('buildProjectGraph primary-MCU flag (#66)', () => {
     };
   }
 
-  // The D2 tie-break words are "FIRST-DECLARED named MCU" — Klipper parses the
-  // root file's own sections before any include, so declaration order (include
-  // DFS from printer.cfg), NOT Object.entries/listing (alphabetical) order,
-  // picks the star. Found in the live-UI dogfood: an alphabetically-early
-  // aux_fan.cfg stole the star from the root file's mainboard.
+  // The D2 tie-break words are "FIRST-DECLARED named MCU" — declaration order
+  // (include DFS from printer.cfg; Klipper expands includes in place) picks
+  // the star, NOT Object.entries/listing (alphabetical) order. Found in the
+  // live-UI dogfood: an alphabetically-early aux_fan.cfg stole the star from
+  // the root file's mainboard.
   it('#66 tie-break follows Klipper DECLARE order, not file-name order', () => {
     const store = makeMockStore();
     buildProjectGraph(

@@ -330,11 +330,16 @@ export function buildProjectGraph(
   const fileOwner = new Map<string, string>(); // filename → hardware nodeId
 
   // Primary MCU is the unnamed [mcu] or the first non-SBC by KLIPPER DECLARE
-  // ORDER — the root file's own sections, then each file's active includes,
-  // depth-first (Klipper parses a file's sections before expanding its
-  // includes). Object.entries order is file-LISTING order (alphabetical on a
-  // host load), which let an alphabetically-early include steal the star from
-  // the root board (#66 D2 tie-break: "first-declared named MCU").
+  // ORDER — include DFS from the root file. Klipper expands [include] IN
+  // PLACE (configfile.py _parse_config buffers lines up to each include and
+  // parses them as a unit), so a file's own sections written AFTER an include
+  // parse after the include's contents; a file-granular DFS matches its linear
+  // order exactly when includes trail the file's sections (the common
+  // layout). An include placed above a file's remaining named MCU can
+  // diverge — star is UI identity only, worst case benign. Object.entries
+  // order is file-LISTING order (alphabetical on a host load), which let an
+  // alphabetically-early include steal the star from the root board (#66 D2
+  // tie-break: "first-declared named MCU").
   const declaredOrder = (() => {
     const order: string[] = [];
     const seen = new Set<string>();
