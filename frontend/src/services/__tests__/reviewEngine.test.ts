@@ -22,9 +22,9 @@ import {
   keepAll,
   keepAllIn,
   keepRun,
-  ledgerFor,
   ledgerFrom,
   mirrorRowsFor,
+  reviewFiles,
   reviewStops,
   setLiveApplier,
   stopsFrom,
@@ -34,6 +34,10 @@ import {
 import type { LedgerSnapshot } from '@/services/reviewEngine';
 
 const L = (...lines: string[]) => lines.join('\n');
+
+/** Per-file ledger runs via the public store-reading API
+ *  (`ledgerFor` was a test-only seam — #97). */
+const ledgerFor = (file: string) => reviewFiles().find((entry) => entry.file === file)?.runs ?? [];
 
 const snap = (over: Partial<LedgerSnapshot> = {}): LedgerSnapshot => ({
   reviewFrames: {},

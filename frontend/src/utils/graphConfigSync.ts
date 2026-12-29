@@ -30,7 +30,7 @@ import {
   sectionIdentity,
   sectionIdentityForSection,
 } from './graphSectionIdentity';
-import { isCommEdgeIncluded, reachableViaConfigEdges, resolveIncludeKey, resolvePrimaryHardwareNode } from './configReachability';
+import { isCommEdgeIncluded, resolveIncludeKey, resolvePrimaryHardwareNode } from './configReachability';
 import { sortNodesParentsFirst } from './graphNodeTree';
 import { nextNodeId } from './graphIdFactory';
 

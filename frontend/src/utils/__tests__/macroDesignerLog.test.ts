@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  flushMacroDesignerLog,
   logMacroDesignerEvent,
 } from '@/utils/macroDesignerLog';
 
@@ -14,12 +13,14 @@ describe('macroDesignerLog', () => {
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
+    vi.useFakeTimers();
     // Simulate a browser environment.
     Object.defineProperty(globalThis, 'window', { value: {}, configurable: true, writable: true });
     globalThis.fetch = vi.fn().mockResolvedValue(new Response('{"ok":true}', { status: 200 }));
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     Object.defineProperty(globalThis, 'window', { value: originalWindow, configurable: true, writable: true });
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
@@ -30,7 +31,7 @@ describe('macroDesignerLog', () => {
     const fetchSpy = vi.fn();
     globalThis.fetch = fetchSpy;
     logMacroDesignerEvent({ event: 'section:build', title: 'X' });
-    flushMacroDesignerLog();
+    vi.advanceTimersByTime(500); // the module's FLUSH_INTERVAL_MS
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -38,7 +39,7 @@ describe('macroDesignerLog', () => {
     const fetchSpy = vi.mocked(globalThis.fetch);
     logMacroDesignerEvent({ event: 'section:build', title: 'PRINT_START' });
     logMacroDesignerEvent({ event: 'apply', title: 'PRINT_START', action: 'update' });
-    flushMacroDesignerLog();
+    vi.advanceTimersByTime(500); // the module's FLUSH_INTERVAL_MS
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [url, init] = fetchSpy.mock.calls[0];
@@ -52,7 +53,7 @@ describe('macroDesignerLog', () => {
   it('includes a timestamp on each event', () => {
     const fetchSpy = vi.mocked(globalThis.fetch);
     logMacroDesignerEvent({ event: 'sim:plan', macro: 'PRINT_START' });
-    flushMacroDesignerLog();
+    vi.advanceTimersByTime(500); // the module's FLUSH_INTERVAL_MS
 
     const body = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body));
     expect(typeof body.events[0].ts).toBe('string');
@@ -63,7 +64,7 @@ describe('macroDesignerLog', () => {
     globalThis.fetch = vi.fn().mockRejectedValue(new Error('network down'));
     expect(() => {
       logMacroDesignerEvent({ event: 'apply', title: 'X' });
-      flushMacroDesignerLog();
+      vi.advanceTimersByTime(500); // the module's FLUSH_INTERVAL_MS
     }).not.toThrow();
   });
 });

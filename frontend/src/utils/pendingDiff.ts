@@ -26,9 +26,6 @@ import type { ApprovalCard } from '../services/api';
 import type { DiffLine } from './configDiff';
 import type { ChatReference } from './chatReferences';
 import { buildApprovalDiffLines } from './approvalDiff';
-import { parsePatch } from './configDiff';
-import type { ChangeSetRow } from './changeSet';
-import { sectionLabel } from './changeSet';
 import { diffLines } from 'diff';
 
 export interface PendingDiffModel {
@@ -131,80 +128,7 @@ export function buildPendingDiffModel(card: ApprovalCard | null): PendingDiffMod
   };
 }
 
-/**
- * The two halves of one file the pane diffs to draw the document.
- *
- * `before` is server truth — the file as it stood before the review's first
- * edit (shipped per file on the change-set payload). `after` is the text the
- * editor is holding right now: it is the buffer, so it is current by
- * construction, which is also what makes an UNDO show up here without a
- * round trip.
- */
-export interface PendingFrame {
-  before: string;
-  after: string;
-}
 
-/**
- * The pane's view of the UNREVIEWED change set for one file.
- *
- * Same surface as `buildPendingDiffModel`, different source: the post-hoc
- * review's rows (each carrying its op's own unified diff) instead of an
- * approval card. That is what makes the pane behave identically whichever
- * chat made the edits — the top-bar AI Chat dialog and the docked text-view
- * panel both write into the same change set, so switching to the text view
- * shows the red and green lines either way (Sir, 2026-10-02).
- *
- * **With a frame, the pane renders the WHOLE DOCUMENT** — every unchanged
- * line as context, the changed ones marked — through the same uncapped,
- * whole-file-context builder the approval card path uses. That is the law
- * (Sir 2026-10-02, re-affirmed 2026-10-03 after the pane was repointed at
- * the change set and silently went back to showing a hunk window): standing
- * in for the buffer means showing all of it.
- *
- * Without a frame — a payload from a server that predates it — it falls back
- * to concatenating the rows' own compact unified diffs, which renders the
- * neighbourhood of each change rather than the document.
- *
- * `approvalId` is deliberately stable per file: deciding one edit must not
- * re-take the pane over after the user asked to keep editing.
- */
-export function buildUnreviewedDiffModel(
-  rows: readonly ChangeSetRow[],
-  file: string,
-  frame?: PendingFrame | null,
-): PendingDiffModel | null {
-  if (!file || rows.length === 0) return null;
-  const labels: string[] = [];
-  for (const row of rows) {
-    const label = sectionLabel(row);
-    if (!labels.includes(label)) labels.push(label);
-  }
-  const lines: DiffLine[] = frame
-    ? buildApprovalDiffLines(
-      file, frame.before, frame.after, Number.POSITIVE_INFINITY, PANE_DIFF_CONTEXT,
-    )
-    : rows.flatMap((row) => parsePatch(row.diffText));
-  // Counted from the rows actually rendered, so the header's `+A −R` always
-  // describes what is on screen.
-  let added = 0;
-  let removed = 0;
-  for (const line of lines) {
-    if (line.type === 'added') added += 1;
-    else if (line.type === 'removed') removed += 1;
-  }
-  return {
-    approvalId: `changeset:${file}`,
-    file,
-    op: labels.join(', '),
-    summary: `${rows.length} unreviewed change${rows.length === 1 ? '' : 's'}`,
-    lines,
-    added,
-    removed,
-    firstChangedRow: lines.findIndex((line) => line.type === 'added' || line.type === 'removed'),
-    changedLines: changedBeforeLines(lines),
-  };
-}
 
 /**
  * Does the user's highlight cover a line this change touches?
@@ -412,21 +336,4 @@ export function livePendingLines(before: string, live: string): LivePendingMarks
   return { addedLines, removedAnchors, removedContents };
 }
 
-/**
- * The LIVE editor line a row of the pane's model falls on.
- *
- * The model's rows run through the whole document (frame law), so every
- * context row and every ADDED row is a live line; a removed row is not in
- * the live text and claims none. Counting the rows before `row` that do own
- * one gives the 1-based live line for the stop — the strip's arrows can
- * then scroll the live editor to the change they name.
- */
-export function liveLineForContentRow(lines: readonly DiffLine[], row: number): number {
-  let live = 1;
-  for (let i = 0; i < row && i < lines.length; i += 1) {
-    const type = lines[i].type;
-    if (type === 'context' || type === 'added') live += 1;
-  }
-  return live;
-}
 

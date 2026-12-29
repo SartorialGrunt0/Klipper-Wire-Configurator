@@ -102,7 +102,7 @@ export interface HighlightOptions {
  * pending line under the caret shows green — position loses to a claim about
  * the content, because the caret marker is ambient, not information.
  */
-export const TINT_CLASS: Record<'error' | 'warning', string> = {
+const TINT_CLASS: Record<'error' | 'warning', string> = {
   error: 'kl-line-error',
   warning: 'kl-line-warning',
 };
@@ -113,7 +113,7 @@ const CURRENT_CLASS = 'kl-line-current';
 const CURRENT_UNFOCUSED_CLASS = 'kl-line-current-unfocused';
 
 /** The tint class for one line under the precedence above, or null. */
-export function tintClassFor(options: {
+function tintClassFor(options: {
   severity?: IssueSeverity;
   pending?: boolean;
   removed?: boolean;
@@ -331,7 +331,7 @@ function renderLineWithGhost(
 }
 
 /** Ghost span markup for a suggestion at `column` of the line. */
-export function ghostHtml(text: string): string {
+function ghostHtml(text: string): string {
   return `<span class="kl-ghost">${escapeHtml(text)}</span>`;
 }
 

@@ -12,7 +12,7 @@ import type {
   SimulationTickResult,
 } from '../types/macroDesigner';
 import { logMacroDesignerEvent } from './macroDesignerLog';
-import { findPathZoneHit, findZoneHit, isPointInBounds, isPointInMoveBounds, parseMacroVariables } from './macroDesigner';
+import { findPathZoneHit, findZoneHit, isPointInBounds, isPointInMoveBounds } from './macroDesigner';
 import { splitTopLevelByCharacter } from './expressionScan';
 import { interpolateMeshPoints } from './bedMeshPoints';
 import {

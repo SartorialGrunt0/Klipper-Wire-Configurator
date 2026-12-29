@@ -31,7 +31,6 @@ import AddMenu from './components/AddMenu';
 import MacroDesignerDialog from './components/dialogs/MacroDesignerDialog';
 
 import type { AppNode, ValidationStatus } from './types/graph';
-import type { ConfigFile, ValidationResult } from './types/config';
 import { combineValidationStatuses } from './utils/validationStatus';
 import { getDirectNodeStatus, getSectionStatus, getSectionValidationKey } from './utils/nodeStatus';
 import { filterValidationMap } from './utils/validationVisibility';

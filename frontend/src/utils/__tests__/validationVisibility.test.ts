@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ALL_VISIBLE,
   filterFindings,
   filterValidationMap,
   severityVisible,
   validationDotsVisible,
   type SeverityVisibility,
 } from '../validationVisibility';
+import { ALL_VISIBLE } from '@/test-utils/factories';
 import type { ValidationResult } from '../../types/config';
 
 const settings = (over: Partial<SeverityVisibility> = {}): SeverityVisibility => ({

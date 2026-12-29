@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useConfigStore } from '../../stores/configStore';
 import { useGraphStore } from '../../stores/graphStore';
 import { useViewportClamp } from '../../hooks/useViewportClamp';
-import { createDefaultDraft, useMacroDesignerStore } from '../../stores/macroDesignerStore';
+import { useMacroDesignerStore } from '../../stores/macroDesignerStore';
 import { basenameOf } from '../../utils/pathName';
 import * as api from '../../services/api';
 import type { ConfigFile } from '../../types/config';
@@ -35,7 +35,6 @@ import {
   parseParams,
 } from '../../utils/gcodeSimulator';
 import { logMacroDesignerEvent } from '../../utils/macroDesignerLog';
-import type { TrapezoidalProfile } from '../../utils/gcodeSimulator';
 import Modal, { DialogHeader } from '../Modal';
 import { useDialogMotion } from '../../hooks/useDialogMotion';
 import type { DialogMotion } from '../../hooks/useDialogMotion';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConfigFile, ConfigParam, ConfigSection } from '@/types/config';
-import type { MachineProfile, MacroSourceItem } from '@/types/macroDesigner';
+import type { MachineProfile } from '@/types/macroDesigner';
 import {
   buildSimulationSteps,
   createInitialRuntimeState,

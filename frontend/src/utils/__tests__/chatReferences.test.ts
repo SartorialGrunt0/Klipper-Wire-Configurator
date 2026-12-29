@@ -95,7 +95,7 @@ describe('referenceExcerpt', () => {
 
 import type { ValidationError } from '../../types/config';
 import type { SeverityVisibility } from '../validationVisibility';
-import { ALL_VISIBLE } from '../validationVisibility';
+import { ALL_VISIBLE } from '@/test-utils/factories';
 import {
   MAX_REFERENCE_EXCERPT_CHARS,
   MAX_REFERENCE_FINDINGS,

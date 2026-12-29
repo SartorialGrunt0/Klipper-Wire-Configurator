@@ -40,7 +40,9 @@ import type { ConfigFile } from '@/types/config';
 import type { AppNode } from '@/types/graph';
 import { rebuildProjectGraph, syncGraphForFile } from '@/services/graphSync';
 import { applyStagedEdits } from '@/services/changeSetReview';
-import { ledgerFor, undoRun } from '@/services/reviewEngine';
+import { reviewFiles, undoRun } from '@/services/reviewEngine';
+
+const ledgerFor = (file: string) => reviewFiles().find((entry) => entry.file === file)?.runs ?? [];
 import { useChangeSetStore } from '@/stores/changeSetStore';
 import { useConfigStore } from '@/stores/configStore';
 import { useGraphStore } from '@/stores/graphStore';

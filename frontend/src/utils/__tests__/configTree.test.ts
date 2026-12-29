@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { buildConfigTree, ancestorIds, defaultExpansion, type ConfigTreeInput } from '../configTree';
-import { ALL_VISIBLE } from '../validationVisibility';
+import { ALL_VISIBLE } from '@/test-utils/factories';
 import type { ValidationError } from '../../types/config';
 
 const err = (severity: ValidationError['severity'], section = '', message = 'msg'): ValidationError => ({

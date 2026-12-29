@@ -1,12 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  addMcuPrefix,
   formatPin,
-  getMcuName,
   isPinParam,
   isPinParamName,
   parsePin,
-  removeMcuPrefix,
   swapMcuPrefix,
   updateAllSectionPins,
   updateSectionPins,
@@ -70,34 +67,6 @@ describe('parsePin / formatPin', () => {
   it('round-trips through formatPin', () => {
     const parsed = parsePin('!^EBBCan:gpio6')!;
     expect(formatPin(parsed)).toBe('!^EBBCan:gpio6');
-  });
-});
-
-describe('addMcuPrefix', () => {
-  it('adds a prefix to an unprefixed pin, preserving modifiers', () => {
-    expect(addMcuPrefix('gpio13', 'EBBCan')).toBe('EBBCan:gpio13');
-    expect(addMcuPrefix('!^gpio6', 'EBBCan')).toBe('!^EBBCan:gpio6');
-  });
-
-  it('leaves an already-prefixed pin unchanged', () => {
-    expect(addMcuPrefix('EBBCan:gpio13', 'EBBCan')).toBe('EBBCan:gpio13');
-    expect(addMcuPrefix('Other:gpio13', 'EBBCan')).toBe('Other:gpio13');
-  });
-
-  it('no-ops without an mcu name', () => {
-    expect(addMcuPrefix('gpio13', '')).toBe('gpio13');
-  });
-});
-
-describe('removeMcuPrefix', () => {
-  it('removes a matching prefix', () => {
-    expect(removeMcuPrefix('EBBCan:gpio13', 'EBBCan')).toBe('gpio13');
-    expect(removeMcuPrefix('!^EBBCan:gpio6', 'EBBCan')).toBe('!^gpio6');
-  });
-
-  it('leaves a non-matching or absent prefix unchanged', () => {
-    expect(removeMcuPrefix('Other:gpio13', 'EBBCan')).toBe('Other:gpio13');
-    expect(removeMcuPrefix('gpio13', 'EBBCan')).toBe('gpio13');
   });
 });
 
@@ -165,13 +134,5 @@ describe('updateSectionPins / updateAllSectionPins', () => {
     const next = updateAllSectionPins(secs, 'EBBCan', 'NewMCU');
     expect(next[0].params[0].value).toBe('NewMCU:gpio13');
     expect(next[1].params[0].value).toBe('Other:gpio1');
-  });
-});
-
-describe('getMcuName', () => {
-  it('returns the mcu name or empty string', () => {
-    expect(getMcuName({ mcuName: 'EBBCan' })).toBe('EBBCan');
-    expect(getMcuName({})).toBe('');
-    expect(getMcuName({ mcuName: '' })).toBe('');
   });
 });

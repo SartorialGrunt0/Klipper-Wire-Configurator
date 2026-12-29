@@ -63,7 +63,7 @@ import { paneModeFor } from '../utils/pendingDiff';
 import { selectionToReference } from '../utils/chatReferences';
 import { useMediaQuery, WIDE_VIEWPORT_QUERY } from '../hooks/useMediaQuery';
 import type { TextIssue } from '../types/editor';
-import type { ExampleConfig, ConfigFile, ConfigSection, ValidationError } from '../types/config';
+import type { ExampleConfig, ConfigFile, ConfigSection } from '../types/config';
 import Modal from './Modal';
 import { useDialogMotion } from '../hooks/useDialogMotion';
 import { useViewportClamp } from '../hooks/useViewportClamp';

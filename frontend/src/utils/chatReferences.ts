@@ -83,7 +83,7 @@ export const MAX_REFERENCE_FINDINGS = 20;
 export const MAX_REFERENCE_EXCERPT_CHARS = 8000;
 
 /** Default number of `@`-mention rows offered. */
-export const MAX_MENTION_MATCHES = 8;
+const MAX_MENTION_MATCHES = 8;
 
 const SEVERITY_RANK: Record<ValidationError['severity'], number> = {
   error: 0,
@@ -188,7 +188,7 @@ export function nodeToReference(node: ReferenceNodeInput): ChatReference | null 
 /** A file reference rides whole up to this size. Past it, its section index
  *  goes instead — a 5000-line bundle would swamp the request, and the model
  *  can fetch any section it actually needs. */
-export const FILE_WHOLE_MAX_LINES = 1000;
+const FILE_WHOLE_MAX_LINES = 1000;
 
 /** A Klipper header sits at column 0 and is never commented. */
 const SECTION_HEADER_RE = /^\[[^\]]+\]/;
@@ -202,7 +202,7 @@ function headerLineAt(lines: string[], line: number): number | null {
 }
 
 /** The section's text: its header through the line before the next header. */
-export function sectionBodyAt(rawText: string, headerLine: number): string {
+function sectionBodyAt(rawText: string, headerLine: number): string {
   const lines = splitLines(rawText);
   if (headerLine < 1 || headerLine > lines.length) return '';
   const body: string[] = [];

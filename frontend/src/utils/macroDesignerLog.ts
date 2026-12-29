@@ -66,9 +66,3 @@ export function logMacroDesignerEvent(event: MacroDesignerLogEvent): void {
   }
 }
 
-/** Flush any buffered events immediately (e.g. before dialog close). */
-export function flushMacroDesignerLog(): void {
-  if (isBrowser()) {
-    flush();
-  }
-}

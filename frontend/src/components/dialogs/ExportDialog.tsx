@@ -7,7 +7,6 @@ import { selectSaveGateIssues, type SaveGateFinding } from '../../utils/saveGate
 import { filterValidationMap } from '../../utils/validationVisibility';
 import { parsePatch, type DiffLine } from '../../utils/configDiff';
 import { exportConfigText } from '../../utils/exportConfig';
-import type { ConfigFile } from '../../types/config';
 import Modal, { DialogHeader } from '../Modal';
 import { StatusPill, FindingsPill } from '../FileStatusPill';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
