@@ -61,8 +61,13 @@ export function resolveIncludeKey(
   keys: readonly string[],
   pattern: string,
 ): string | undefined {
+  // Exact key first, then basename — Klipper resolves a bare pattern to the
+  // exactly-named file, and the builder DFS this helper absorbed had the same
+  // precedence. A single-pass find would let an earlier twin win.
+  const exact = keys.find((k) => k === pattern);
+  if (exact !== undefined) return exact;
   const base = basenameOf(pattern);
-  return keys.find((k) => k === pattern || basenameOf(k) === base);
+  return keys.find((k) => basenameOf(k) === base);
 }
 
 export function buildReachableIncludes(

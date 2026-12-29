@@ -31,6 +31,13 @@ describe('resolveIncludeKey (#88 shared include-target rule)', () => {
   it('basename match resolves a prefixed pattern to a bare key', () => {
     expect(resolveIncludeKey(['board.cfg', 'other.cfg'], 'boards/board.cfg')).toBe('board.cfg');
   });
+  it('exact match beats a basename twin that sorts EARLIER in the key list', () => {
+    // Klipper resolves a bare pattern to the exactly-named file. The builder's
+    // declaredOrder DFS this helper absorbed was exact-first; a single-pass
+    // find would hand the tie to 'A.cfg' and reshuffle declared order.
+    expect(resolveIncludeKey(['A.cfg', 'sub/A.cfg'], 'sub/A.cfg')).toBe('sub/A.cfg');
+    expect(resolveIncludeKey(['a/x.cfg', 'x.cfg'], 'x.cfg')).toBe('x.cfg');
+  });
   it('path-twin spellings resolve by basename (./x vs sub/x)', () => {
     expect(resolveIncludeKey(['./sub/A.cfg'], 'sub/A.cfg')).toBe('./sub/A.cfg');
   });
@@ -71,6 +78,9 @@ describe('isCommEdgeIncluded (#91 single comm-edge display predicate)', () => {
     const src = readFileSync(new URL('../../components/edges/CommunicationEdge.tsx', import.meta.url), 'utf8');
     expect(src).toContain('isCommEdgeIncluded');
     expect(src).not.toContain('reachableViaConfigEdges');
+    // And a MISSING hardware endpoint grays (review F6): the old BFS fell
+    // through to reachability for absent nodes; a hard false un-grayed them.
+    expect(src).not.toMatch(/if \(!hwNode\) return false/);
   });
 });
 

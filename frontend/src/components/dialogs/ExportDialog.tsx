@@ -273,7 +273,8 @@ export default function ExportDialog({ onClose, motion, onShowTextView }: Export
       for (const filename of selectedFiles) {
         const cf = configFiles[filename];
         if (!cf) continue;
-        const text = currentTexts[filename] ?? await exportConfigText(cf);
+        // #90 law: ship the seam's flushed text, never the mount-time preview cache.
+        const text = await exportConfigText(cf);
         exportedFiles.push({ filename, text });
       }
       if (exportFormat === 'zip') {

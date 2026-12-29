@@ -208,4 +208,12 @@ describe('export seam source locks (#90)', () => {
     // B7 (existing law, restated so this file owns both halves of #90):
     expect(/api\.applyNativeConfig\([\s\S]*?clearPendingTextOps/.test(src)).toBe(true);
   });
+
+  it('ExportDialog payload reads through the seam, not its mount-time cache (#90 parity)', () => {
+    // Fresh-context review FC-2/F1: the diff PREVIEW may read the cache, but a
+    // text op queued while the modal sits open must not ship stale text.
+    const src = readFileSync(path.join(srcDir, 'components', 'dialogs', 'ExportDialog.tsx'), 'utf8');
+    expect(src).not.toMatch(/currentTexts\[filename\]\s*\?\?/);
+    expect(src).toContain('exportConfigText(cf)'); // positive control: seam call present
+  });
 });
