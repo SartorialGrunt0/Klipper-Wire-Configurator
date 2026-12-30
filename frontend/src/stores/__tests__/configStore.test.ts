@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigFile, ValidationResult } from '@/types/config';
 import { useConfigStore } from '@/stores/configStore';
 import { planApprovedEditApply } from '@/utils/approvalApply';
+import { selectSaveGateIssues } from '@/utils/saveGate';
 import { configFile as makeConfigFile, configParam as makeParam, configSection as makeSection } from '@/test-utils/factories';
 
 vi.mock('@/services/api', () => ({
@@ -680,5 +681,34 @@ describe('startupPhase (graph loading indicator)', () => {
     useConfigStore.getState().setStartupPhase('ready');
     useConfigStore.getState().clearAll();
     expect(useConfigStore.getState().startupPhase).toBe('ready');
+  });
+});
+
+describe('textParseErrors end-to-end law (the leave-flush clean path depends on it)', () => {
+  // Round-3 ledger item L5: util tests only spy that setTextParseError was
+  // CALLED on a clean leave; what actually unblocks the app is the store's
+  // DELETE semantics — a future refactor that stores an empty string
+  // instead of deleting would pass every spy and silently re-block saves.
+  it('setTextParseError(file, null) DELETES the key: the save gate unblocks and the banner map reads empty for the file', () => {
+    const store = useConfigStore.getState();
+    store.setConfigFile('a.cfg', makeConfigFile());
+    store.setTextParseError('a.cfg', 'boom');
+
+    // Set state: the hard block is visible to BOTH consumers —
+    expect(selectSaveGateIssues({}, ['a.cfg'], useConfigStore.getState().textParseErrors).blocked).toEqual(['a.cfg']);
+    expect('a.cfg' in useConfigStore.getState().textParseErrors).toBe(true); // Toolbar banner predicate
+
+    store.setTextParseError('a.cfg', null);
+
+    const after = useConfigStore.getState().textParseErrors;
+    expect('a.cfg' in after).toBe(false); // key DELETED, not emptied
+    expect(after['a.cfg']).toBeUndefined();
+    expect(selectSaveGateIssues({}, ['a.cfg'], after).blocked).toEqual([]);
+  });
+
+  it('re-clearing an unset file is a no-op (the flush may call null unconditionally)', () => {
+    const before = useConfigStore.getState().textParseErrors;
+    useConfigStore.getState().setTextParseError('never-set.cfg', null);
+    expect(useConfigStore.getState().textParseErrors).toBe(before); // identity-stable set-state
   });
 });

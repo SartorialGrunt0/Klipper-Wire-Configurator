@@ -69,6 +69,7 @@ import { useDialogMotion } from '../hooks/useDialogMotion';
 import { useViewportClamp } from '../hooks/useViewportClamp';
 import { MOTION } from '../utils/motion';
 import { exportConfigTextWithFallback } from '../utils/exportConfig';
+import { activationExportIsRedundant, flushPendingTextDraft } from '../utils/textDraftFlush';
 import { errorMessage } from '../utils/errorMessage';
 import { configToText } from '../utils/configToText';
 import FileSidebar from './FileSidebar';
@@ -195,6 +196,22 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       setEditTextFile('');
       return;
     }
+    // The activation echo law (replaces a ref flag set from the flush's
+    // async .then, which leaked — review L1/L2): re-export is skipped ONLY
+    // when the textarea already holds this file's persisted text verbatim.
+    // This is a state read, not leftover-write state — an async flush that
+    // lands late can never be "consumed" by a later, unrelated export run.
+    // editText/editTextFile are the latest committed values whenever this
+    // effect re-runs (it re-runs on isActive/activeFile/config, never on
+    // editText — adding it here would re-export over every keystroke).
+    if (activationExportIsRedundant(config, editText, editTextFile, activeFile)) {
+      // Also retire any export run still in flight: the fast round trip
+      // (return while the leave-flush parse is mid-air) would otherwise let
+      // a PRE-flush export .then land afterwards and revert the buffer the
+      // predicate just defended.
+      exportTextRef.current++;
+      return;
+    }
     const requestId = ++exportTextRef.current;
     exportingRef.current = true;
     exportConfigText(config).then(({ text, usedFallback }) => {
@@ -214,6 +231,38 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       }
     });
   }, [isActive, activeFile, config, exportConfigText, markFallbackExport]);
+
+  // LEAVING the text view (view switch) or switching files inside it tears
+  // down the debounced live-apply before it fires — anything typed in that
+  // ~800ms window never reached the model, so switching to graph view showed
+  // the OLD graph and graph/save-side actions wrote from the stale config:
+  // the edit was silently discarded (Sir 2026-12-26). Flush the store's
+  // per-keystroke buffer mirror through the same write path the debounce
+  // uses; clean/superseded drafts short-circuit.
+  const flushScopeRef = useRef({ isActive, activeFile });
+  useEffect(() => {
+    const prev = flushScopeRef.current;
+    flushScopeRef.current = { isActive, activeFile };
+    if (!prev.isActive) return;
+    if (isActive && activeFile === prev.activeFile) return;
+    // NO applyingRef write on this path: a flag set from the flush's .then
+    // lands after the leave commit, where the export effect can never
+    // consume it while inactive — it would be spent by a LATER export run
+    // (reverting whatever changed while away, or writing the previous
+    // file's text into the next). The echo law is state-checked in the
+    // export effect instead (activationExportIsRedundant).
+    void flushPendingTextDraft(prev.activeFile, {
+      parseConfigText: (text, filename) => api.parseConfigText(text, filename),
+      getConfig: () => {
+        const s = useConfigStore.getState();
+        return { configFiles: s.configFiles, liveTexts: s.liveTexts, textParseErrors: s.textParseErrors };
+      },
+      pushHistory: () => useGraphStore.getState().pushHistory(),
+      updateConfigFile: (file, cf) => useConfigStore.getState().updateConfigFile(file, cf),
+      syncGraph: (file) => useGraphStore.getState().syncGraphWithConfig(file),
+      setTextParseError: (file, error) => useConfigStore.getState().setTextParseError(file, error),
+    });
+  }, [isActive, activeFile]);
 
   const [showSearch, setShowSearch] = useState(false);
   const [showReplace, setShowReplace] = useState(false);
