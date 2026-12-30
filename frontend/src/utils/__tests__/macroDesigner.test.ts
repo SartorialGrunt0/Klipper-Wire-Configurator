@@ -8,7 +8,6 @@ import {
   deriveAvailableBuiltInMacros,
   deriveCurrentMacroItems,
   findMatchingTargetMacroSection,
-  formatMacroGcodeForEditorView,
   fuzzyFilterItems,
   isMacroItemUnchangedInSection,
   normalizeMacroGcodeForConfig,
@@ -240,13 +239,6 @@ describe('editor-view formatting helpers', () => {
   it('normalizeMacroGcodeForEditor normalizes CRLF and strips one leading newline', () => {
     expect(normalizeMacroGcodeForEditor('\r\nG28\r\n')).toBe('G28\n');
     expect(normalizeMacroGcodeForEditor('G28')).toBe('G28');
-  });
-
-  it('formatMacroGcodeForEditorView prefixes gcode: and trims trailing newlines', () => {
-    expect(formatMacroGcodeForEditorView('\nG28\n\n')).toBe('gcode:\nG28');
-    expect(formatMacroGcodeForEditorView('gcode:\n  G28\n')).toBe('gcode:\n  G28');
-    expect(formatMacroGcodeForEditorView('')).toBe('gcode:\n');
-    expect(formatMacroGcodeForEditorView('\n\n')).toBe('gcode:\n');
   });
 });
 

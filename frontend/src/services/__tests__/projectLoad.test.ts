@@ -76,6 +76,37 @@ describe('loadProjectIntoStores (D-13)', () => {
     });
     expect(useConfigStore.getState().originalTexts).toEqual({ 'printer.cfg': 'OLD\n' });
   });
+
+  it('clears stale queued text ops for the files it merges (loaded content is ground truth)', () => {
+    // B4: queued ops describe the PRE-load project. An updateText op for a
+    // section the loaded text carries rewrites that text the instant
+    // setConfigFile lands it (its flush reads only the text); an add op
+    // appends a section the loaded project never had. Either way the merge
+    // must clear the ops first — loaded content is ground truth.
+    useConfigStore.setState({
+      configFiles: {
+        // No raw_text: the shape that queues ops in the first place.
+        'printer.cfg': { filename: 'printer.cfg', sections: [], includes: [], header_comments: [] },
+      },
+      pendingTextOps: {
+        'printer.cfg': [
+          { kind: 'updateText', header: 'printer', text: '[printer]\nkinematics: STALE\n' },
+          {
+            kind: 'add',
+            section: { section_type: 'fan', section_name: '', full_header: 'fan', line_number: 0, params: [], header_comments: [] },
+          },
+        ],
+      },
+    });
+    loadProjectIntoStores({
+      files: {
+        'printer.cfg': { config: cfg('printer.cfg', '[printer]\nkinematics: corexy\n'), validation: val, raw_text: '[printer]\nkinematics: corexy\n' },
+      },
+    });
+    const state = useConfigStore.getState();
+    expect(state.configFiles['printer.cfg'].raw_text).toBe('[printer]\nkinematics: corexy\n');
+    expect(state.pendingTextOps['printer.cfg'] ?? []).toEqual([]);
+  });
 });
 
 describe('loadProjectIntoStores call sites (D-13 staging lock)', () => {

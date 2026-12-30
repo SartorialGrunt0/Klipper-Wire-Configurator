@@ -476,6 +476,44 @@ describe('edge routing restoration across id shift', () => {
   });
 });
 
+// ── Saved edge DATA merge (#77) ──────────────────────────────────────
+// The overlay must restore ROUTING ONLY. commType/isNotIncluded are
+// config-derived display state: the autosave side channel can carry an
+// UNSAVED value (edited <3s before a refresh), and the old whole-data
+// spread resurrected it over the freshly rebuilt value. Literal fixtures
+// here — this file has no edge-factory helpers.
+
+describe('saved edge data merge is routing-only (#77)', () => {
+  const freshCommEdge = (data: Record<string, unknown>) =>
+    ({ id: 'edge_1', source: 'node_1', target: 'node_2', data }) as never;
+  const savedEdge = (data: Record<string, unknown>) => ({ id: 'edge_1', data });
+
+  it('fresh commType survives a stale saved commType', () => {
+    const out = applySavedEdgeLayout(
+      [freshCommEdge({ edgeType: 'communication', commType: 'usb', isNotIncluded: false })],
+      [savedEdge({ edgeType: 'communication', commType: 'canbus', isNotIncluded: true })],
+      [],
+      [],
+    );
+    const d = out[0].data as unknown as Record<string, unknown>;
+    expect(d.commType).toBe('usb');
+    expect(d.isNotIncluded).toBe(false);
+  });
+
+  it('saved bend points still restore', () => {
+    const out = applySavedEdgeLayout(
+      [freshCommEdge({ edgeType: 'communication', commType: 'usb' })],
+      [savedEdge({ edgeType: 'communication', commType: 'canbus', customMiddlePoints: [{ x: 1, y: 2 }] })],
+      [],
+      [],
+    );
+    const d = out[0].data as unknown as Record<string, unknown>;
+    expect(d.customMiddlePoints).toEqual([{ x: 1, y: 2 }]);
+    // routing restore never re-adopts display state
+    expect(d.commType).toBe('usb');
+  });
+});
+
 // ── In-session rebuild (the clobber bug) ─────────────────────────────
 
 describe('in-session full rebuild (reference-add / import / revert)', () => {

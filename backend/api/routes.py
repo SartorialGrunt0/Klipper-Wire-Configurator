@@ -551,21 +551,21 @@ async def get_section_schema(section_type: str):
 # ── Helpers ─────────────────────────────────────────────────────
 
 
-def _reconcile_param_lines(sections: list[ConfigSection], originals: list[ConfigSection]) -> None:
-    """Restore param line numbers onto rebuilt sections from a fresh parse.
+def _match_sections_to_parsed(
+    sections: list[ConfigSection], parsed: list[ConfigSection], *, skip_commented: bool = False,
+):
+    """Yield (submitted, original) pairs over one shared consumed-pool walk.
 
-    ParamUpdate cannot carry line_number (and to_dict() never serialized
-    params' lines), so every reconstructed param is 0. Section-level errors
-    survive, but findings computed FROM a param's line — macro Jinja body
-    offsets (param.line + body offset) above all — produce a confident but
-    wrong line_number (offset-only), which the frontend treats as fresh and
-    authoritative and paints on the wrong line. Re-match each rebuilt section
-    to its original (by line number, falling back to header order) and copy
-    param lines while the key order agrees; renamed/inserted params stay 0
-    and the frontend heuristic re-resolves them as designed.
+    Match by `full_header`, preferring an equal real line, and never handing
+    two submitted sections the same text section. `skip_commented` keeps inert
+    '#[x]' blocks out of the pool (line backfill must not anchor onto them);
+    param reconciliation deliberately includes them — it copies LINES from
+    key order, which is identical for a commented copy.
     """
     by_header: dict[str, list[ConfigSection]] = {}
-    for sec in originals:
+    for sec in parsed:
+        if skip_commented and sec.is_commented_out:
+            continue
         by_header.setdefault(sec.full_header, []).append(sec)
     consumed: set[int] = set()
     for sec in sections:
@@ -577,10 +577,55 @@ def _reconcile_param_lines(sections: list[ConfigSection], originals: list[Config
             pool[0],
         )
         consumed.add(id(original))
+        yield sec, original
+
+
+def _reconcile_param_lines(sections: list[ConfigSection], originals: list[ConfigSection]) -> None:
+    """Restore param line numbers onto rebuilt sections from a fresh parse.
+
+    ParamUpdate can carry line_number, but to_dict() never serialized the
+    params' lines, so UI payloads arrive with 0 on every param. Section-level errors
+    survive, but findings computed FROM a param's line — macro Jinja body
+    offsets (param.line + body offset) above all — produce a confident but
+    wrong line_number (offset-only), which the frontend treats as fresh and
+    authoritative and paints on the wrong line. Re-match each rebuilt section
+    to its original (by line number, falling back to header order) and copy
+    param lines while the key order agrees; renamed/inserted params stay 0
+    and the frontend heuristic re-resolves them as designed.
+    """
+    for sec, original in _match_sections_to_parsed(sections, originals):
         for param, orig_param in zip(sec.params, original.params):
             if param.key != orig_param.key:
                 break
             param.line_number = orig_param.line_number
+
+
+def _backfill_section_lines(sections: list[ConfigSection], parsed: list[ConfigSection]) -> None:
+    """Give a line-0 section the header line its own TEXT proves.
+
+    `_config_update_to_config_file` copies every submitted `line_number`
+    verbatim, and `_reconcile_param_lines` restores PARAM lines only — so a
+    section the graph editor added (line 0, because it was never in `raw_text`
+    when the model was built) stayed at line 0 even after #74 put its header
+    into the text. Every SECTION-anchored finding (`_check_missing_required_params`
+    and friends) was then filed at line 0 and the editor could not anchor it.
+
+    Pool discipline lives in `_match_sections_to_parsed` (shared with
+    `_reconcile_param_lines`). Lines only, never content: a section that exists in the text but not in the
+    submitted model stays absent, and a section whose header the text never
+    carried KEEPS line 0 — the ApplyDialog/ExportDialog `line_number < 1`
+    guards remain the honest floor for that case (Sir's call on #74: fix the
+    add, do not paper over the line-0 sources).
+
+    Matching follows `_reconcile_param_lines`' consumed-pool discipline — the
+    shared `_match_sections_to_parsed` walk. COMMENTED headers never join the
+    pool here (skip_commented): a '#[fan]' block is inert text, and an active
+    line-0 section claiming its line would anchor a finding onto a line
+    Klipper never loads.
+    """
+    for sec, original in _match_sections_to_parsed(sections, parsed, skip_commented=True):
+        if not sec.line_number and original.line_number:
+            sec.line_number = original.line_number
 
 
 def _config_update_to_config_file(data: ConfigUpdate) -> ConfigFile:
@@ -594,6 +639,7 @@ def _config_update_to_config_file(data: ConfigUpdate) -> ConfigFile:
                 is_commented_out=p.is_commented_out,
                 comment=p.comment,
                 separator=p.separator,
+                line_number=p.line_number,
             )
             for p in sec_data.params
         ]
@@ -610,7 +656,9 @@ def _config_update_to_config_file(data: ConfigUpdate) -> ConfigFile:
         sections.append(section)
 
     # Parse-time fields do not survive the API model: to_dict() drops the
-    # #*# SAVE_CONFIG tail and ParamUpdate has no line_number. Klipper
+    # #*# SAVE_CONFIG tail and the params' line numbers (ParamUpdate's field
+    # only rides for direct API callers; the UI's payloads get lines from the
+    # rederive+reconcile below). Klipper
     # appends the autosave data into the loaded config (its values satisfy
     # required params), so dropping the tail made delta/vendor configs with
     # tail-only position_endstop/arm_length/delta_radius false-error
@@ -622,6 +670,10 @@ def _config_update_to_config_file(data: ConfigUpdate) -> ConfigFile:
     rederived = parse_config(data.raw_text, data.filename) if data.raw_text else None
     if rederived is not None:
         _reconcile_param_lines(sections, rederived.sections)
+        # #74: param lines are not enough — a line-0 section whose header IS in
+        # the text takes that header's line, or section-anchored findings keep
+        # landing where the editor can't anchor them.
+        _backfill_section_lines(sections, rederived.sections)
     return ConfigFile(
         filename=data.filename,
         sections=sections,

@@ -23,6 +23,7 @@ import { useConfigStore } from '../stores/configStore';
 import type { ConfigFile, ValidationResult } from '../types/config';
 import { useGraphStore } from '../stores/graphStore';
 import { buildProjectGraph } from '../utils/graphBuilder';
+import { basenameOf } from '../utils/pathName';
 import { restoreLayoutAfterRebuild } from '../utils/layoutPersistence';
 
 /**
@@ -72,6 +73,12 @@ export function loadProjectIntoStores(
   const allConfigs: Record<string, ConfigFile> = {};
   const allValidations: Record<string, ValidationResult> = {};
   for (const [filename, fileResult] of Object.entries(result.files)) {
+    // #74: queued text ops describe the project this load REPLACES — flush
+    // them before the arriving text lands, or setConfigFile's flush seam
+    // writes stale edits (an updateText rewrite, a queued-add append) over
+    // content that is ground truth by definition (import merge, revert,
+    // host load alike).
+    configStore.clearPendingTextOps(filename);
     configStore.setConfigFile(filename, fileResult.config);
     configStore.setValidation(filename, fileResult.validation);
     allConfigs[filename] = fileResult.config;
@@ -87,11 +94,11 @@ export function loadProjectIntoStores(
  *  webkitdirectory imports carry path prefixes; mirrors the fallback inside
  *  syncGraphWithConfig). */
 function hasHardwareNodeFor(file: string): boolean {
-  const bn = file.replace(/^.*[\\/]/, '');
+  const bn = basenameOf(file);
   return useGraphStore.getState().nodes.some((n) => {
     if (n.type !== 'hardware') return false;
     const nodeFile = ((n.data as Record<string, unknown>).configFile as string) || '';
-    return nodeFile === file || nodeFile.replace(/^.*[\\/]/, '') === bn;
+    return nodeFile === file || basenameOf(nodeFile) === bn;
   });
 }
 

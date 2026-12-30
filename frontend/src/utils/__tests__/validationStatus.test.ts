@@ -4,7 +4,6 @@ import {
   getValidationStatusColor,
   hasValidationDot,
   getValidationStatusLabel,
-  sectionValidationStatus,
 } from '@/utils/validationStatus';
 import type { ValidationError } from '@/types/config';
 import type { ValidationStatus } from '@/types/graph';
@@ -39,51 +38,6 @@ describe('combineValidationStatuses', () => {
   it('excludes null/undefined from the result', () => {
     const status: ValidationStatus = combineValidationStatuses(['warning', null]);
     expect(status).toBe('warning');
-  });
-});
-
-describe('sectionValidationStatus', () => {
-  it('returns valid with no matching errors', () => {
-    expect(sectionValidationStatus([], 'mcu')).toBe('valid');
-  });
-
-  it('ignores issues for other sections', () => {
-    const errors = [issue({ section: 'extruder' })];
-    expect(sectionValidationStatus(errors, 'mcu')).toBe('valid');
-  });
-
-  it('returns error for a matching error', () => {
-    const errors = [issue({ section: 'mcu' })];
-    expect(sectionValidationStatus(errors, 'mcu')).toBe('error');
-  });
-
-  it('returns warning when only warnings match', () => {
-    const errors = [issue({ section: 'mcu', severity: 'warning' })];
-    expect(sectionValidationStatus(errors, 'mcu')).toBe('warning');
-  });
-
-  it('error takes priority over warning in the same section', () => {
-    const errors = [
-      issue({ section: 'mcu', severity: 'warning' }),
-      issue({ section: 'mcu', severity: 'error' }),
-    ];
-    expect(sectionValidationStatus(errors, 'mcu')).toBe('error');
-  });
-
-  it('info-only sections stay valid — info never degrades status (3.5)', () => {
-    const errors = [issue({ section: 'mcu', severity: 'info' })];
-    expect(sectionValidationStatus(errors, 'mcu')).toBe('valid');
-  });
-
-  it('info + warning → warning; info + error → error', () => {
-    expect(sectionValidationStatus([
-      issue({ section: 'mcu', severity: 'info' }),
-      issue({ section: 'mcu', severity: 'warning' }),
-    ], 'mcu')).toBe('warning');
-    expect(sectionValidationStatus([
-      issue({ section: 'mcu', severity: 'info' }),
-      issue({ section: 'mcu', severity: 'error' }),
-    ], 'mcu')).toBe('error');
   });
 });
 

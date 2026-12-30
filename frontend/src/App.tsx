@@ -12,7 +12,7 @@ import {
   useReactFlow,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { useGraphStore } from './stores/graphStore';
+import { useGraphStore, selectCanUndo, selectCanRedo } from './stores/graphStore';
 import { useConfigStore } from './stores/configStore';
 import * as api from './services/api';
 import { cssVar } from './utils/theme';
@@ -31,7 +31,6 @@ import AddMenu from './components/AddMenu';
 import MacroDesignerDialog from './components/dialogs/MacroDesignerDialog';
 
 import type { AppNode, ValidationStatus } from './types/graph';
-import type { ConfigFile, ValidationResult } from './types/config';
 import { combineValidationStatuses } from './utils/validationStatus';
 import { getDirectNodeStatus, getSectionStatus, getSectionValidationKey } from './utils/nodeStatus';
 import { filterValidationMap } from './utils/validationVisibility';
@@ -91,11 +90,13 @@ export default function App() {
     autoArrange,
     undo,
     redo,
-    canUndo,
-    canRedo,
     fitViewTrigger,
     setNodes,
   } = useGraphStore();
+  // #89: toolbar availability is DERIVED from the undo/redo stacks — the store
+  // keeps no canUndo/canRedo booleans to go stale.
+  const canUndo = useGraphStore(selectCanUndo);
+  const canRedo = useGraphStore(selectCanRedo);
 
   const { selectedSection, setSelectedSection, validation } = useConfigStore();
   const startupPhase = useConfigStore((s) => s.startupPhase);

@@ -3,7 +3,7 @@ import type { ValidationError } from '../types/config';
 export type IssueSeverity = ValidationError['severity'];
 
 /** Worst-first. Used for "which colour does this line get" decisions. */
-export const SEVERITY_ORDER: readonly IssueSeverity[] = ['error', 'warning', 'info'];
+const SEVERITY_ORDER: readonly IssueSeverity[] = ['error', 'warning', 'info'];
 
 /** Messages listed in a severity dot's hover tooltip before it summarises. */
 export const HOVER_MESSAGE_CAP = 20;
@@ -111,10 +111,3 @@ export function summariseIssues(issues: readonly IssueLike[]): SeveritySummary[]
   return summaries;
 }
 
-/** Drop findings whose severity the user has switched off in Settings > Validation. */
-export function filterIssuesBySeverity<T extends IssueLike>(
-  issues: readonly T[],
-  severities: ReadonlySet<IssueSeverity>,
-): T[] {
-  return issues.filter((issue) => severities.has(issue.severity));
-}

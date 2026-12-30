@@ -3,7 +3,6 @@ import {
   worstSeverity,
   lineSeverities,
   summariseIssues,
-  filterIssuesBySeverity,
   HOVER_MESSAGE_CAP,
   type IssueLike,
 } from '../issueSummary';
@@ -104,23 +103,5 @@ describe('summariseIssues', () => {
     const summary = summariseIssues(many)[0];
     expect(summary.overflow).toBe(0);
     expect(summary.title).not.toContain('more');
-  });
-});
-
-describe('filterIssuesBySeverity', () => {
-  const issues = [issue(1, 'error'), issue(2, 'warning'), issue(3, 'info')];
-
-  it('keeps only the enabled severities', () => {
-    expect(filterIssuesBySeverity(issues, new Set(['error'])).map((i) => i.line)).toEqual([1]);
-    expect(filterIssuesBySeverity(issues, new Set(['error', 'info'])).map((i) => i.line)).toEqual([1, 3]);
-  });
-
-  it('returns nothing when everything is switched off', () => {
-    expect(filterIssuesBySeverity(issues, new Set())).toEqual([]);
-  });
-
-  it('preserves extra fields on the input objects', () => {
-    const rich = [{ ...issue(1, 'error'), code: 'unknown_param' }];
-    expect(filterIssuesBySeverity(rich, new Set(['error']))[0].code).toBe('unknown_param');
   });
 });

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useConfigStore } from '../stores/configStore';
 import { useGraphStore } from '../stores/graphStore';
 import * as api from '../services/api';
 import { applyBoardTypeMarkerToMcuSections, buildBoardTypeMarker } from '../utils/boardTypeMarker';
 import { buildUniqueSectionDraft } from '../utils/sectionNaming';
+import { sectionDraftPayload } from '../utils/addMaterialize';
 import { hasFeatureSectionType as hasFeatureSectionTypeInFiles } from '../utils/featureSections';
 import {
   FEATURE_GROUPS,
@@ -252,14 +253,21 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
         (s) => s.section_type === 'mcu',
       );
       if (!existingMcu) {
-        cs.addSection(configFile, {
-          section_type: 'mcu',
-          section_name: mcuName || '',
-          full_header: mcuHeader,
-          line_number: 0,
-          params: [],
-          header_comments: [buildBoardTypeMarker(hwType)],
-        });
+        // #74: the mcu schema marks NO param required (serial/canbus_uuid are
+        // conditionally required in Klipper, optional in the schema), so this
+        // yields [] today — behavior unchanged, and the [mcu] red finding stays
+        // the existing SECTION-level "requires either serial or canbus_uuid".
+        // Pinned in addMaterialize.test.ts: a schema flip must be conscious.
+        // #94: same payload helper as every other add path — the requested
+        // type's schema backs the lookup, so an mcu schema miss degrades
+        // exactly like the sub-component/feature paths instead of silently
+        // adding a param-less section.
+        cs.addSection(configFile, sectionDraftPayload(
+          cs.schemas,
+          { sectionType: 'mcu', sectionName: mcuName || '', fullHeader: mcuHeader },
+          cs.schemas.mcu,
+          [buildBoardTypeMarker(hwType)],
+        ));
       }
     }
 
@@ -355,14 +363,17 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
       addSub(null as unknown as string, draft.sectionType, draft.label, draft.fullHeader, parentConfigFile);
     }
 
-    addSection(parentConfigFile, {
-      section_type: draft.sectionType,
-      section_name: draft.sectionName,
-      full_header: draft.fullHeader,
-      line_number: 0,
-      params: [],
-      header_comments: [],
-    });
+    addSection(parentConfigFile, sectionDraftPayload(
+      schemas,
+      draft,
+      // #74: required params land in the model AT CLICK so the validator can
+      // anchor "Empty value for 'x'" to a line. #94: one payload helper — the
+      // type the section ACTUALLY gets picks the schema (a stacked stepper
+      // renumbers to stepper_x1, whose schema drops the inherited
+      // rotation_distance/microsteps); the REQUESTED type's schema is the
+      // fallback for variants the shipped schema lacks entirely.
+      schema,
+    ));
     // Keep menu open for multi-select
   };
 
@@ -391,14 +402,10 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
       addFeat(null as unknown as string, draft.sectionType, draft.label, draft.fullHeader, parentConfigFile);
     }
 
-    addSection(parentConfigFile, {
-      section_type: draft.sectionType,
-      section_name: draft.sectionName,
-      full_header: draft.fullHeader,
-      line_number: 0,
-      params: [],
-      header_comments: [],
-    });
+    // #74/#94: same materialize-on-add law and same payload helper as the
+    // sub-component path — the section's own type picks the schema, the
+    // requested type is the fallback.
+    addSection(parentConfigFile, sectionDraftPayload(schemas, draft, schema));
     // Keep menu open for multi-select
   };
 

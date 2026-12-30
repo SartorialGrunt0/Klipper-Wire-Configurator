@@ -7,7 +7,7 @@ import {
   parseGcodeLine,
   trapezoidalPositionAtTime,
 } from '@/utils/gcodeSimulator';
-import type { MachineProfile, MacroSourceItem, SimulationStep } from '@/types/macroDesigner';
+import type { MachineProfile, SimulationStep } from '@/types/macroDesigner';
 import { machineProfile, macroSource as makeMacro } from '@/test-utils/factories';
 
 function makeProfile(overrides: Partial<MachineProfile> = {}): MachineProfile {

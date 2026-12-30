@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import {
   acknowledgeableWarning,
   ackKindForSection,
-  sectionHasAcknowledgeableWarning,
 } from '../warningAcknowledgment';
 
 // The ack gate branches on the stable `code` field, never message text, so
@@ -69,13 +68,5 @@ describe('ackKindForSection', () => {
 
   it('info-level duplicates are not ack-gatable (3.5 — info needs no action)', () => {
     expect(ackKindForSection([issue('info', 'project_duplicate', 'Section [x] is also defined in: a.cfg.')] )).toBeNull();
-    expect(sectionHasAcknowledgeableWarning([issue('info', 'project_duplicate')])).toBe(false);
-  });
-});
-
-describe('sectionHasAcknowledgeableWarning', () => {
-  it('reflects ackKindForSection presence', () => {
-    expect(sectionHasAcknowledgeableWarning([issue('warning', 'project_duplicate')])).toBe(true);
-    expect(sectionHasAcknowledgeableWarning([issue('warning', 'shared_pin')])).toBe(false);
   });
 });

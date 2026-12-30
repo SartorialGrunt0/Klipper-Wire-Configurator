@@ -9,10 +9,11 @@
  * printer-<model>-<year>.cfg never match.
  */
 
+import { basenameOf } from './pathName';
+
 const BACKUP_CONFIG_RE = /^printer-\d{8}_\d+\.cfg$/i;
 
 /** True when `name` (a bare filename or a path) is a Klipper SAVE_CONFIG backup. */
 export function isBackupConfigFilename(name: string): boolean {
-  const base = name.split(/[\\/]/).pop() ?? name;
-  return BACKUP_CONFIG_RE.test(base);
+  return BACKUP_CONFIG_RE.test(basenameOf(name));
 }

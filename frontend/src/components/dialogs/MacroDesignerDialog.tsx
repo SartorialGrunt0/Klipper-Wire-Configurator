@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useConfigStore } from '../../stores/configStore';
 import { useGraphStore } from '../../stores/graphStore';
 import { useViewportClamp } from '../../hooks/useViewportClamp';
-import { createDefaultDraft, useMacroDesignerStore } from '../../stores/macroDesignerStore';
+import { useMacroDesignerStore } from '../../stores/macroDesignerStore';
+import { basenameOf } from '../../utils/pathName';
 import * as api from '../../services/api';
 import type { ConfigFile } from '../../types/config';
 import type {
@@ -34,7 +35,6 @@ import {
   parseParams,
 } from '../../utils/gcodeSimulator';
 import { logMacroDesignerEvent } from '../../utils/macroDesignerLog';
-import type { TrapezoidalProfile } from '../../utils/gcodeSimulator';
 import Modal, { DialogHeader } from '../Modal';
 import { useDialogMotion } from '../../hooks/useDialogMotion';
 import type { DialogMotion } from '../../hooks/useDialogMotion';
@@ -699,19 +699,18 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
       return !!children?.some((child) => child.sectionHeader === macroSection.full_header && child.configFile === destinationFile);
     });
     if (!alreadyInGraph) {
-      const basename = (value: string) => value.replace(/^.*[\\/]/, '');
       const hardwareNodes = graphStore.nodes.filter((node) => node.type === 'hardware');
       const nonSbcHardwareNodes = hardwareNodes.filter(
         (node) => (node.data as Record<string, unknown>).hardwareType !== 'sbc',
       );
       const findHardwareForFile = (filename: string) => nonSbcHardwareNodes.find((node) => {
         const nodeFile = (node.data as Record<string, unknown>).configFile as string | undefined;
-        return !!nodeFile && (nodeFile === filename || basename(nodeFile) === basename(filename));
+        return !!nodeFile && (nodeFile === filename || basenameOf(nodeFile) === basenameOf(filename));
       });
       const findIncludingFile = (filename: string): string | null => {
-        const targetBase = basename(filename);
+        const targetBase = basenameOf(filename);
         for (const [candidateFile, config] of Object.entries(configFiles)) {
-          if (config.includes.some((includePath) => includePath === filename || basename(includePath) === targetBase)) {
+          if (config.includes.some((includePath) => includePath === filename || basenameOf(includePath) === targetBase)) {
             return candidateFile;
           }
         }

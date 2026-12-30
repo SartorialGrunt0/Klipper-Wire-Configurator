@@ -242,32 +242,6 @@ export function groupedFields(fields: NativeFlashField[]): Map<string, NativeFla
 }
 
 /**
- * True only for statuses that mutate real state or run long commands. Preview
- * (a read-only refresh) is deliberately NOT busy, so Save/Load/Method/Device
- * stay live while a preview is in flight.
- */
-export function isBusyStatus(status: string): boolean {
-  return status === 'saving' || status === 'building' || status === 'flashing';
-}
-
-/** Terminal flash/build outcome label derived from the last command result. */
-export function flashOutcomeLabel(
-  status: string,
-  commandResult: { success: boolean } | null,
-): 'idle' | 'building' | 'flashing' | 'failed' | 'succeeded' {
-  if (status === 'building') {
-    return 'building';
-  }
-  if (status === 'flashing') {
-    return 'flashing';
-  }
-  if (commandResult !== null) {
-    return commandResult.success ? 'succeeded' : 'failed';
-  }
-  return 'idle';
-}
-
-/**
  * Small display chip describing which application a detected device is
  * running right now. Display-only (plan decision D6): the scan cache is
  * 30 s stale by build time, so this must never drive command selection —

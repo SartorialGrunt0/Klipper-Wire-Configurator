@@ -6,7 +6,10 @@
 
 import type { AppNode, AppEdge } from '../types/graph';
 
-export function removeNodesFromGraph(nodes: AppNode[], edges: AppEdge[], id: string) {
+/** Root + ALL transitive descendants of `id` — THE definition of what dies in
+ *  a delete cascade (the #84 selection re-resolution and removeNodesFromGraph
+ *  must agree; two BFS copies was the drift risk). */
+export function collectDescendantIds(nodes: AppNode[], id: string): Set<string> {
   const removedIds = new Set<string>();
   const queue = [id];
 
@@ -20,7 +23,11 @@ export function removeNodesFromGraph(nodes: AppNode[], edges: AppEdge[], id: str
       }
     }
   }
+  return removedIds;
+}
 
+export function removeNodesFromGraph(nodes: AppNode[], edges: AppEdge[], id: string) {
+  const removedIds = collectDescendantIds(nodes, id);
   return {
     nodes: nodes.filter((node) => !removedIds.has(node.id)),
     edges: edges.filter((edge) => !removedIds.has(edge.source) && !removedIds.has(edge.target)),

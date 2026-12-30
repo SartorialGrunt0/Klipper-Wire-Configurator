@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ISSUE_MARKER, issueSeverityOf } from '../issueMarker';
+import {ISSUE_MARKER} from '../issueMarker';
 
 describe('issueMarker', () => {
   it('error and warning keep their existing markers and colors', () => {
@@ -27,14 +27,6 @@ describe('issueMarker', () => {
     expect(ISSUE_MARKER.info.gutterDotClass).toContain('w-1.5');
     expect(ISSUE_MARKER.info.gutterDotClass).toContain('opacity-');
     expect(ISSUE_MARKER.error.gutterDotClass).toContain('w-2');
-  });
-
-  it('normalizes unknown severity strings to info (never drops an issue)', () => {
-    expect(issueSeverityOf('info')).toBe('info');
-    expect(issueSeverityOf('error')).toBe('error');
-    expect(issueSeverityOf('warning')).toBe('warning');
-    expect(issueSeverityOf('someday')).toBe('info');
-    expect(issueSeverityOf('')).toBe('info');
   });
 
   it('every severity spec carries a non-empty marker and title', () => {

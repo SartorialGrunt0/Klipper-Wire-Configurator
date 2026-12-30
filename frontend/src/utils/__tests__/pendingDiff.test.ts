@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   PANE_DIFF_CONTEXT,
   buildPendingDiffModel,
-  liveLineForContentRow,
   livePendingLines,
   paneModeFor,
   selectionOverlapsChange,
@@ -10,8 +9,6 @@ import {
 } from '../pendingDiff';
 import { APPROVAL_DIFF_MAX_LINES, buildApprovalDiffLines } from '../approvalDiff';
 import { createConfigPatch, parsePatch } from '../configDiff';
-import { buildUnreviewedDiffModel } from '../pendingDiff';
-import type { ChangeSetRow } from '../changeSet';
 import type { ApprovalCard } from '../../services/api';
 import type { ChatReference } from '../chatReferences';
 
@@ -194,119 +191,6 @@ describe('model ↔ card agreement on non-op payloads', () => {
   });
 });
 
-describe('buildUnreviewedDiffModel (post-hoc review rows)', () => {
-  const row = (over: Partial<ChangeSetRow> = {}): ChangeSetRow => ({
-    id: 'req-1:e0',
-    file: 'printer.cfg',
-    section: 'printer',
-    key: 'max_accel',
-    op: 'set_param',
-    summary: 'set max_accel to 12000',
-    added: 1,
-    removed: 1,
-    diffText: '-max_accel: 8000\n+max_accel: 12000',
-    advisories: [],
-    superseded: false,
-    supersededBy: '',
-    badge: { error: 0, warning: 0, other: 0 },
-    label: 'printer.cfg / [printer] max_accel',
-    requestId: 'req-1',
-    ...over,
-  });
-
-  it('renders the rows as red/green lines, whichever chat made them', () => {
-    const model = buildUnreviewedDiffModel([row()], 'printer.cfg');
-    expect(model).not.toBeNull();
-    expect(model?.lines.map((line) => line.type)).toEqual(['removed', 'added']);
-    expect(model?.lines[0].content).toBe('max_accel: 8000');
-    expect(model?.added).toBe(1);
-    expect(model?.removed).toBe(1);
-    expect(model?.firstChangedRow).toBe(0);
-    expect(model?.op).toBe('[printer] max_accel');
-  });
-
-  it('is null when there is nothing pending for that file', () => {
-    expect(buildUnreviewedDiffModel([], 'printer.cfg')).toBeNull();
-    expect(buildUnreviewedDiffModel([row()], '')).toBeNull();
-  });
-
-  // ── The frame: the WHOLE document (Sir, 2026-10-03) ──────────────
-  // The pane stands in for the buffer, so it shows all of the file with the
-  // changes marked — not the neighbourhood of each hunk. `before` is the
-  // server's pre-review text; `after` is the text the editor is holding.
-  const DOC_BEFORE = `[printer]
-kinematics: corexy
-max_velocity: 300
-max_accel: 8000
-
-[stepper_x]
-microsteps: 16
-`;
-  const DOC_AFTER = DOC_BEFORE.replace('max_accel: 8000', 'max_accel: 12000');
-
-  it('renders the WHOLE document when a frame is supplied', () => {
-    const model = buildUnreviewedDiffModel([row()], 'printer.cfg', {
-      before: DOC_BEFORE, after: DOC_AFTER,
-    }) as PendingDiffModel;
-    const contents = model.lines.map((line) => line.content);
-    expect(contents[0]).toMatch(/^@@/);           // one hunk spanning the file
-    expect(contents[1]).toBe('[printer]');        // the file's first line
-    expect(contents[contents.length - 1]).toBe('microsteps: 16');  // and its last
-    // Lines the change never touched are on screen too — the whole reason the
-    // row's own diffText cannot be what the pane renders.
-    expect(contents).toContain('kinematics: corexy');
-    expect(contents).toContain('[stepper_x]');
-    expect(model.lines.filter((line) => line.type === 'context')).toHaveLength(6);
-    expect(model.added).toBe(1);
-    expect(model.removed).toBe(1);
-    expect(model.changedLines).toEqual([4]);      // before-file line space
-  });
-
-  it('counts what it draws, so a decided-but-unsaved edit stays in the header', () => {
-    // Design A (Sir, 2026-10-03): the frame is the document before the review,
-    // so an edit that was KEPT (the text does not change on keep) is still a
-    // mark on screen while it is unsaved. The badge counts the rows rendered.
-    const after = DOC_AFTER.replace('microsteps: 16', 'microsteps: 32');
-    const model = buildUnreviewedDiffModel([row()], 'printer.cfg', {
-      before: DOC_BEFORE, after,
-    }) as PendingDiffModel;
-    expect(model.added).toBe(2);   // both edits are in the document…
-    expect(model.removed).toBe(2);
-    expect(row().added).toBe(1);   // …though one row is no longer undecided
-  });
-
-  it('keeps the rows\' own diffs as the path when no frame is supplied', () => {
-    // A payload from a server that predates the frame still renders.
-    const model = buildUnreviewedDiffModel([row()], 'printer.cfg') as PendingDiffModel;
-    expect(model.lines.map((line) => line.type)).toEqual(['removed', 'added']);
-  });
-
-  it('concatenates every pending op of the file, in order', () => {
-    const model = buildUnreviewedDiffModel([
-      row(),
-      row({ id: 'req-1:e1', section: 'stepper_x', key: 'microsteps',
-        diffText: '-microsteps: 16\n+microsteps: 32' }),
-    ], 'printer.cfg');
-    expect(model?.lines).toHaveLength(4);
-    expect(model?.added).toBe(2);
-    expect(model?.op).toBe('[printer] max_accel, [stepper_x] microsteps');
-  });
-
-  it('keeps a stable identity per file so a decision does not re-take the pane', () => {
-    const before = buildUnreviewedDiffModel([row()], 'printer.cfg');
-    const after = buildUnreviewedDiffModel([row({ id: 'req-1:e1' })], 'printer.cfg');
-    expect(before?.approvalId).toBe(after?.approvalId);
-    expect(before?.approvalId).toBe('changeset:printer.cfg');
-  });
-
-  it('reports the lines the change touches (the highlight-overlap guard)', () => {
-    const model = buildUnreviewedDiffModel([
-      row({ diffText: '@@ -4,3 +4,3 @@\n context\n-max_accel: 8000\n+max_accel: 12000' }),
-    ], 'printer.cfg');
-    expect(model?.changedLines).toEqual([5]);
-  });
-});
-
 describe('livePendingLines', () => {
   it('marks nothing when the frame equals the live text', () => {
     const marks = livePendingLines(BEFORE, BEFORE);
@@ -382,23 +266,6 @@ describe('livePendingLines', () => {
   it('counts a multi-line chunk, newline-terminated or not', () => {
     const marks = livePendingLines('a\n', 'a\nb\nc');
     expect([...marks.addedLines]).toEqual([2, 3]);
-  });
-});
-
-describe('liveLineForContentRow', () => {
-  const rows = parsePatch(createConfigPatch('f', 'a\nb\nc\n', 'a\nB\nc\n'));
-  const contentRows = rows.filter((r) => r.type !== 'header');
-  // content rows: context 'a', removed 'b', added 'B', context 'c', (EOF ctx)
-
-  it('maps rows before a removal to their live lines', () => {
-    expect(liveLineForContentRow(contentRows, 0)).toBe(1); // 'a'
-  });
-
-  it('does not let a removed row advance the live line count', () => {
-    // row 2 is the added 'B': one context line ('a') lives before it.
-    expect(liveLineForContentRow(contentRows, 2)).toBe(2);
-    // the trailing context 'c' sits on live line 3 despite the removal above.
-    expect(liveLineForContentRow(contentRows, 3)).toBe(3);
   });
 });
 

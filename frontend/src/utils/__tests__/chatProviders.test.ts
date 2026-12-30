@@ -4,7 +4,6 @@ import {
   PROVIDER_OPTIONS,
   buildLocalProviderApiUrl,
   getProviderModel,
-  isHttpsUrl,
   isLocalProvider,
   resolveProviderApiUrl,
 } from '@/utils/chatProviders';
@@ -41,18 +40,6 @@ describe('buildLocalProviderApiUrl', () => {
     expect(buildLocalProviderApiUrl('localhost', '11434')).toBe(
       'http://localhost:11434/v1/chat/completions',
     );
-  });
-});
-
-describe('isHttpsUrl', () => {
-  it('detects cloud https endpoints', () => {
-    expect(isHttpsUrl('https://api.deepseek.com/v1/chat/completions')).toBe(true);
-    expect(isHttpsUrl('  https://api.openrouter.ai/api/v1  ')).toBe(true);
-  });
-
-  it('treats http and blank URLs as not-cloud', () => {
-    expect(isHttpsUrl('http://192.168.1.133:8080/v1/chat/completions')).toBe(false);
-    expect(isHttpsUrl('')).toBe(false);
   });
 });
 

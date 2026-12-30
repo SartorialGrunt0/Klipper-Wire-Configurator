@@ -72,10 +72,6 @@ export const PROVIDER_DEFAULTS: Record<AiProvider, ProviderInfo> = {
 export const isLocalProvider = (provider: AiProvider): boolean =>
   provider === 'openai-compatible';
 
-/** True when the URL points at a cloud (https) OpenAI-compatible API. */
-export function isHttpsUrl(url: string): boolean {
-  return url.trim().toLowerCase().startsWith('https://');
-}
 
 export function buildLocalProviderApiUrl(host: string, port: string): string {
   return `http://${host}:${port}/v1/chat/completions`;

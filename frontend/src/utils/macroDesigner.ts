@@ -132,10 +132,6 @@ export function parseMacroGcodeFromEditorView(value: string): string {
   return normalizeMacroGcodeForEditor(stripLeadingGcodeDirective(value));
 }
 
-export function formatMacroGcodeForEditorView(value: string): string {
-  const body = parseMacroGcodeFromEditorView(value).replace(/\n+$/, '');
-  return body ? `gcode:\n${body}` : 'gcode:\n';
-}
 
 export function normalizeMacroGcodeForConfig(value: string): string {
   const stripped = stripLeadingGcodeDirective(value).replace(/\r\n?/g, '\n');

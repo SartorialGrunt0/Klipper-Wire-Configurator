@@ -41,9 +41,6 @@ export function isPrinterMemoryBlank(memory: PrinterMemory): boolean {
   return Object.values(memory).every((val) => !val.trim());
 }
 
-export function printerMemoryToJsonBlock(memory: PrinterMemory): string {
-  return `\`\`\`printer-memory\n${JSON.stringify(memory, null, 2)}\n\`\`\``;
-}
 
 // ── Store ───────────────────────────────────────────────────────────
 

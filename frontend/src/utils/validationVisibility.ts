@@ -20,12 +20,6 @@ export interface SeverityVisibility {
   showInfo: boolean;
 }
 
-export const ALL_VISIBLE: SeverityVisibility = {
-  enabled: true,
-  showError: true,
-  showWarning: true,
-  showInfo: true,
-};
 
 /** True when one finding of `severity` should be shown in the UI. */
 export function severityVisible(

@@ -258,7 +258,7 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       map[fn] = { isDeleted, hasOriginal, hasChanges, unknownText };
     }
     return map;
-  }, [filenames, originalTexts, configFiles, currentTexts]);
+  }, [filenames, originalTexts, configFiles]);
 
   const isNoteworthy = useCallback((fn: string) => {
     const s = fileStatus[fn];
@@ -392,13 +392,17 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
     setMessage('Exporting config files...');
 
     try {
-      // Export each config file to text
+      // #74/#90: every save export goes through the seam, which drains the
+      // file's pending section-TEXT ops before serializing. The payload must
+      // not trust the mount-time `currentTexts` diff snapshot either: an op
+      // queued after that snapshot would make the cached text lie about its
+      // model. Files that never reach this loop (deleted, no model) are
+      // handled by the removal path below.
       const exportedFiles: Record<string, string> = {};
       for (const fn of files) {
         const cf = configFiles[fn];
         if (!cf) continue;
-        const text = currentTexts[fn] ?? await api.exportConfig(cf);
-        exportedFiles[fn] = text;
+        exportedFiles[fn] = await exportConfigText(cf);
       }
 
       // Files selected that exist in the model are written; files selected
@@ -416,6 +420,13 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       const configStore = useConfigStore.getState();
       for (const [fn, text] of Object.entries(exportedFiles)) {
         configStore.setOriginalText(fn, text);
+      }
+      // #74 save-path duty: on disk now is ground truth. A queued op that the
+      // pre-export flush could NOT apply (the editor still held a buffer
+      // ahead) describes the pre-save project — letting it live past the save
+      // would resurrect pre-save text into the file we just wrote.
+      for (const fn of Object.keys(exportedFiles)) {
+        configStore.clearPendingTextOps(fn);
       }
       // Deleted files no longer have an original — drop them so the diff
       // doesn't keep showing them as deleted forever.
@@ -440,7 +451,7 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       setStatus('error');
       setMessage(errorMessage(err, 'Save failed'));
     }
-  }, [selectedFiles, configFiles, configPath, currentTexts, isNoteworthy]);
+  }, [selectedFiles, configFiles, configPath, isNoteworthy]);
 
   const pollKlipperStatusAfterRestart = useCallback(async () => {
     const maxAttempts = 24;
@@ -518,11 +529,8 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
           return null;
         }
 
-        const existingText = currentTexts[filename];
-        if (typeof existingText === 'string') {
-          return existingText;
-        }
-
+        // #90 law: analysis text comes from the seam, never the mount cache
+        // (review RW-2 — a queued text op must not make the AI read stale config).
         const configFile = configFiles[filename];
         if (!configFile) {
           return null;

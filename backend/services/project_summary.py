@@ -34,7 +34,7 @@ def build_project_summary(configs: dict[str, ConfigFile]) -> dict[str, Any]:
                 mcus.append({
                     "name": sec.section_name or "",
                     "file": filename,
-                    "params": {p.key: p.value for p in sec.params if not p.is_commented_out},
+                    "params": {k: p.value for k, p in sec.active_param_map().items()},
                 })
 
     resolved_includes = []

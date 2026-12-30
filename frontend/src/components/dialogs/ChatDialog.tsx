@@ -11,24 +11,19 @@
  * passed down to ChatSettingsPanel as props.
  */
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
-import { useAiStore, AiProvider, providerRequiresApiKey, type ChatMessage } from '../../stores/aiStore';
+import { useAiStore, AiProvider, type ChatMessage } from '../../stores/aiStore';
 import Modal, { DialogCloseButton, DialogHeader } from '../Modal';
 import { useConfigStore } from '../../stores/configStore';
 import { usePendingEditStore } from '../../stores/pendingEditStore';
-import { usePrinterMemoryStore, DEFAULT_PRINTER_MEMORY, type PrinterMemory } from '../../stores/printerMemoryStore';
+import { usePrinterMemoryStore, type PrinterMemory } from '../../stores/printerMemoryStore';
 import * as api from '../../services/api';
+import { exportConfigText } from '../../utils/exportConfig';
 import { extractPrinterMemoryBlock } from '../../utils/printerMemory';
 import type { ApprovalCountdownAnchor } from '../../utils/approvalDiff';
 import { formApiKey, isServerStoredKey, saveApiKey } from '../../utils/apiKeyMask';
 import { isNearBottom, nextStickToBottom } from '../../utils/chatScroll';
 import { EMPTY_PROGRESS, type ProgressDisplay } from '../../utils/chatProgress';
-import {
-  PROVIDER_OPTIONS,
-  PROVIDER_DEFAULTS,
-  isLocalProvider,
-  resolveProviderApiUrl,
-  getProviderModel,
-} from '../../utils/chatProviders';
+import { resolveProviderApiUrl, getProviderModel } from '../../utils/chatProviders';
 import { useAssistantDraft } from '../../hooks/useAssistantDraft';
 import { createPortal } from 'react-dom';
 import { useUiStore } from '../../stores/uiStore';
@@ -435,7 +430,7 @@ const ChatDialog: React.FC<ChatDialogProps> = ({
       if (!filename) return null;
       const config = configFiles[filename];
       if (!config) return null;
-      return api.exportConfig(config);
+      return exportConfigText(config);
     },
     [configFiles],
   );

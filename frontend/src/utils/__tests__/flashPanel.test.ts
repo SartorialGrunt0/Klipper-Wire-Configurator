@@ -11,10 +11,8 @@ import {
   flashModeChip,
   flashNeedsKatapultNotice,
   flashPrintGuardNotice,
-  flashOutcomeLabel,
   formatBytes,
   inferFlashMethodForDevice,
-  isBusyStatus,
   mergeDeviceCandidates,
   normalizeProfileAssignments,
   resolveFlashDevice,
@@ -380,20 +378,6 @@ describe('pattern constants', () => {
   });
 });
 
-describe('isBusyStatus', () => {
-  it('treats mutating statuses as busy', () => {
-    expect(isBusyStatus('saving')).toBe(true);
-    expect(isBusyStatus('building')).toBe(true);
-    expect(isBusyStatus('flashing')).toBe(true);
-  });
-
-  it('does not gate the panel on a preview or idle/loading', () => {
-    expect(isBusyStatus('previewing')).toBe(false);
-    expect(isBusyStatus('idle')).toBe(false);
-    expect(isBusyStatus('loading')).toBe(false);
-  });
-});
-
 describe('PreviewEpoch', () => {
   it('accepts previews captured before any mutation', () => {
     const epoch = new PreviewEpoch();
@@ -432,23 +416,6 @@ describe('PreviewEpoch', () => {
     epoch.beginMutation();
     expect(epoch.isStale(captured)).toBe(true);
     expect(epoch.isStale(capturedAfterFirst)).toBe(true);
-  });
-});
-
-describe('flashOutcomeLabel', () => {
-  it('maps running statuses to building/flashing regardless of result', () => {
-    expect(flashOutcomeLabel('building', null)).toBe('building');
-    expect(flashOutcomeLabel('flashing', { success: true })).toBe('flashing');
-  });
-
-  it('maps a final command result to succeeded/failed', () => {
-    expect(flashOutcomeLabel('idle', { success: true })).toBe('succeeded');
-    expect(flashOutcomeLabel('idle', { success: false })).toBe('failed');
-  });
-
-  it('defaults to idle with no result', () => {
-    expect(flashOutcomeLabel('idle', null)).toBe('idle');
-    expect(flashOutcomeLabel('previewing', null)).toBe('idle');
   });
 });
 

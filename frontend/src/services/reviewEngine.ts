@@ -100,12 +100,6 @@ function filePresent(snap: LedgerSnapshot, file: string): boolean {
   return file in snap.configFiles || file in snap.liveTexts;
 }
 
-/** The runs of ONE file, or [] when it is not under review. */
-export function ledgerForIn(snap: LedgerSnapshot, file: string): ReviewRun[] {
-  const frame = snap.reviewFrames[file];
-  if (frame === undefined) return [];
-  return reviewRuns(frame, liveTextFor(snap, file));
-}
 
 /**
  * Every file under review. A file with runs is in; so is a created file still
@@ -239,10 +233,6 @@ function snapshot(): LedgerSnapshot {
   };
 }
 
-/** The runs of one file, read live from the stores. */
-export function ledgerFor(file: string): ReviewRun[] {
-  return ledgerForIn(snapshot(), file);
-}
 
 /** Every file under review, read live from the stores. */
 export function reviewFiles(): LedgerFile[] {

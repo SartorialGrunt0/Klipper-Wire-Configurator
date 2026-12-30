@@ -93,7 +93,7 @@ export function changeRowLabel(row: {
  * Used wherever the file is already on screen (the pane's header and its
  * navigation stops), so the two can never word the same change differently.
  */
-export function sectionLabel(row: { section: string; key?: string; file?: string }): string {
+function sectionLabel(row: { section: string; key?: string; file?: string }): string {
   if (!row.section) return row.file ?? '';
   return row.key ? `[${row.section}] ${row.key}` : `[${row.section}]`;
 }
@@ -128,56 +128,13 @@ export function buildChangeSetView(set: ChangeSetPayload | null | undefined): Ch
   };
 }
 
-/** What a superseded row says instead of pretending it is still the change. */
-export function supersededNote(row: ChangeSetRow): string {
-  return row.superseded ? 'replaced by a later edit' : '';
-}
 
-/** Every edit id in the set (superseded rows included — replay tolerates them). */
-export function allEditIds(view: ChangeSetView): string[] {
-  return view.rows.map((row) => row.id);
-}
 
-/** Rows the user still has to decide about: surviving, and not yet decided. */
-export function unreviewedIds(
-  view: ChangeSetView,
-  decided: readonly string[],
-): string[] {
-  const seen = new Set(decided);
-  return view.liveIds.filter((id) => !seen.has(id));
-}
 
-/** `+A −R` over a chosen set of edit ids (superseded rows never count). */
-export function totalsForIds(
-  view: ChangeSetView,
-  ids: readonly string[],
-): { added: number; removed: number } {
-  const wanted = new Set(ids);
-  let added = 0;
-  let removed = 0;
-  for (const row of view.rows) {
-    if (row.superseded || !wanted.has(row.id)) continue;
-    added += row.added;
-    removed += row.removed;
-  }
-  return { added, removed };
-}
 
-/**
- * The summary's rows: only what is still undecided, grouped by file and
- * section. A fully decided section (or file) disappears — the summary is a
- * to-do list, not a receipt.
- */
-export function pendingGroups(
-  view: ChangeSetView,
-  decided: readonly string[],
-): PendingFile[] {
-  const seen = new Set(decided);
-  return groupRows(view.rows.filter((row) => !row.superseded && !seen.has(row.id)));
-}
 
 /** Group rows by file and section, summing their counts and advisories. */
-export function groupRows(rows: readonly ChangeSetRow[]): PendingFile[] {
+function groupRows(rows: readonly ChangeSetRow[]): PendingFile[] {
   const byFile = new Map<string, PendingFile>();
   for (const row of rows) {
     if (row.superseded) continue;
@@ -210,50 +167,13 @@ export function groupRows(rows: readonly ChangeSetRow[]): PendingFile[] {
   return [...byFile.values()];
 }
 
-/**
- * The keep list after undoing `undoneIds`: kept is everything NOT undone.
- *
- * Undo is expressed as a replay of the kept ops (backend hard rule 4), so
- * the client never computes a new text — it only says what survives.
- */
-export function keptIdsAfterUndo(
-  view: ChangeSetView,
-  undoneIds: readonly string[],
-): string[] {
-  const gone = new Set(undoneIds);
-  return allEditIds(view).filter((id) => !gone.has(id));
-}
 
-/** Ids of one section group (what a per-section decision covers). */
-export function sectionEditIds(
-  view: ChangeSetView,
-  file: string,
-  section: string,
-  decided: readonly string[] = [],
-): string[] {
-  const seen = new Set(decided);
-  return view.rows
-    .filter((row) => !row.superseded && !seen.has(row.id)
-      && row.file === file && row.section === section)
-    .map((row) => row.id);
-}
 
-/** Ids of every undecided edit in one file (a per-file decision). */
-export function fileEditIds(
-  view: ChangeSetView,
-  file: string,
-  decided: readonly string[] = [],
-): string[] {
-  const seen = new Set(decided);
-  return view.rows
-    .filter((row) => !row.superseded && !seen.has(row.id) && row.file === file)
-    .map((row) => row.id);
-}
 
 // ── The running total (several requests' change sets) ──────────────────
 
 /** A row id is only unique within its request; the merged set namespaces it. */
-export function namespacedId(requestId: string, id: string): string {
+function namespacedId(requestId: string, id: string): string {
   return `${requestId}:${id}`;
 }
 

@@ -121,4 +121,3 @@ export type HardwareType =
 
 export type CommunicationType = 'usb' | 'canbus' | 'uart';
 
-export type EdgeType = 'communication' | 'configuration';
