@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-import { flushPendingTextDraft, type DraftFlushDeps } from '@/utils/textDraftFlush';
+import { activationExportIsRedundant, flushPendingTextDraft, type DraftFlushDeps } from '@/utils/textDraftFlush';
 import type { ConfigFile } from '@/types/config';
 
 function cfg(rawText: string, overrides: Partial<ConfigFile> = {}): ConfigFile {
@@ -148,5 +150,99 @@ it('writes history BEFORE the model write (undo must capture the pre-change conf
     });
     expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('flushed');
     expect(h.updateConfigFile).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('flush guards (review round 1: L3/L5/S4)', () => {
+  it('is clean when the draft differs from raw_text only by newlines/trailing space (store buffer law)', async () => {
+    const h = harness({
+      configFiles: { 'printer.cfg': cfg('A\nB\n') },
+      liveTexts: { 'printer.cfg': 'A\r\nB\r\n' },
+    });
+    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('clean');
+    expect(h.updateConfigFile).not.toHaveBeenCalled();
+
+    const h2 = harness({
+      configFiles: { 'printer.cfg': cfg('A\n') },
+      liveTexts: { 'printer.cfg': 'A\n  \n' },
+    });
+    expect(await flushPendingTextDraft('printer.cfg', h2.deps)).toBe('clean');
+    expect(h2.updateConfigFile).not.toHaveBeenCalled();
+  });
+
+  it('is superseded when the model object is replaced during the parse round-trip', async () => {
+    const state = {
+      configFiles: { 'printer.cfg': cfg('OLD MODEL\n') },
+      liveTexts: { 'printer.cfg': 'A1\n' },
+    };
+    const h = harness(state, async () => {
+      // a project load / host-open replaces the model while the flush parses
+      state.configFiles['printer.cfg'] = cfg('REPLACED MODEL\n');
+      return { config: cfg('A1\n') };
+    });
+    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('superseded');
+    expect(h.pushHistory).not.toHaveBeenCalled();
+    expect(h.updateConfigFile).not.toHaveBeenCalled();
+  });
+
+  it('surfaces the shared fallback string for a non-Error rejection (debounce parity)', async () => {
+    const h = harness(
+      {
+        configFiles: { 'printer.cfg': cfg('GOOD\n') },
+        liveTexts: { 'printer.cfg': 'BROKEN {' },
+      },
+      async () => {
+        throw 'Failed to fetch';
+      },
+    );
+    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('parse-failed');
+    expect(h.setTextParseError).toHaveBeenCalledWith('printer.cfg', 'Unable to parse configuration text.');
+  });
+});
+
+describe('activationExportIsRedundant (state-checked echo law, replaces the leaked flag)', () => {
+  function model(rawText: string): ConfigFile {
+    return cfg(rawText);
+  }
+
+  it('true on return when the textarea already holds this file\'s persisted text (the flush case)', () => {
+    expect(activationExportIsRedundant(model('DRAFT\n'), 'DRAFT\n', 'printer.cfg', 'printer.cfg')).toBe(true);
+  });
+
+  it('false when the model moved while the view was away (undo/panel/AI change must re-export)', () => {
+    expect(activationExportIsRedundant(model('CHANGED WHILE AWAY\n'), 'DRAFT\n', 'printer.cfg', 'printer.cfg')).toBe(false);
+  });
+
+  it('false when the buffer belongs to another file (file switch / cross-file activation)', () => {
+    expect(activationExportIsRedundant(model('DRAFT\n'), 'OTHER FILE TEXT\n', 'other.cfg', 'printer.cfg')).toBe(false);
+  });
+
+  it('false without a model or without raw_text (never skip toward a blank textarea)', () => {
+    expect(activationExportIsRedundant(undefined, '', 'printer.cfg', 'printer.cfg')).toBe(false);
+    const noRaw = cfg('A\n', { raw_text: undefined as unknown as string });
+    expect(activationExportIsRedundant(noRaw, '', 'printer.cfg', 'printer.cfg')).toBe(false);
+  });
+});
+
+describe('TextEditor leave-flush wiring (source lock)', () => {
+  const src = readFileSync(
+    fileURLToPath(new URL('../../components/TextEditor.tsx', import.meta.url)),
+    'utf8',
+  );
+
+  it('the flush call site never writes applyingRef (the leaked-flag class stays dead)', () => {
+    const call = src.indexOf('void flushPendingTextDraft(');
+    const effectEnd = src.indexOf('}, [isActive, activeFile]);', call);
+    // Positive control: the lock's window must be real before it can be empty.
+    expect(call).toBeGreaterThan(-1);
+    expect(effectEnd).toBeGreaterThan(call);
+    expect(src.slice(call, effectEnd)).not.toContain('applyingRef');
+  });
+
+  it('the activation export consults the state-checked predicate before starting a run', () => {
+    const predicate = src.indexOf('if (activationExportIsRedundant(');
+    const requestId = src.indexOf('const requestId = ++exportTextRef.current;', predicate);
+    expect(predicate).toBeGreaterThan(-1);
+    expect(requestId).toBeGreaterThan(predicate);
   });
 });

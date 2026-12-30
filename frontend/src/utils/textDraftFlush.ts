@@ -13,6 +13,7 @@
  * (history, then model with raw_text = the draft, then graph sync).
  */
 import type { ConfigFile } from '../types/config';
+import { errorMessage } from './errorMessage';
 
 export interface DraftFlushDeps {
   /** api.parseConfigText — injectable for tests, mirroring graphConfigSync's deps idiom. */
@@ -39,29 +40,68 @@ export async function flushPendingTextDraft(
   // No mirror = the editor never held this file; no model = nothing to write into.
   if (!model || draft == null) return 'no-file';
   // raw_text is what the last apply wrote; equal buffers mean the debounce
-  // already applied everything (the echo case).
-  if (draft === (model.raw_text ?? '')) return 'clean';
+  // already applied everything (the echo case). Equality uses the store's
+  // OWN buffer-ahead law (configStore textBufferIsAhead's norm: newlines +
+  // trailing whitespace) — a stricter === here would flush a buffer that
+  // differs from raw_text only by CRLF and push a bogus undo step for text
+  // the model already holds.
+  const norm = (t: string) => t.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+  if (norm(draft) === norm(model.raw_text ?? '')) return 'clean';
 
   let parsed: { config: ConfigFile };
   try {
     parsed = await deps.parseConfigText(draft, filename);
   } catch (err) {
     // Hold the last-good model (the debounce's law) — but never silently:
-    // the banner + save gate read textParseErrors.
-    deps.setTextParseError(
-      filename,
-      err instanceof Error && err.message ? err.message : 'Unsaved editor text could not be parsed.',
-    );
+    // the banner + save gate read textParseErrors. Same surface as the
+    // debounce's catch (errorMessage) so fetch-shaped rejections reach the
+    // banner with the shared fallback, not a raw rejection string.
+    deps.setTextParseError(filename, errorMessage(err, 'Unable to parse configuration text.'));
     return 'parse-failed';
   }
 
   // The buffer may have moved during the round-trip (user returned and
-  // typed); that draft owns the model now — do not clobber it.
-  if ((deps.getConfig().liveTexts[filename] ?? null) !== draft) return 'superseded';
+  // typed), or the MODEL may have been replaced outright (project load /
+  // host-open while the parse was in flight — loadConfigs clears the mirror,
+  // but a slower path can land the parse before anything notices). Either
+  // way the newer owner wins; do not clobber it with parse(draft).
+  const after = deps.getConfig();
+  if (after.configFiles[filename] !== model) return 'superseded';
+  if ((after.liveTexts[filename] ?? null) !== draft) return 'superseded';
 
   deps.pushHistory();
   deps.setTextParseError(filename, null);
   deps.updateConfigFile(filename, { ...parsed.config, raw_text: draft });
   deps.syncGraph(filename);
   return 'flushed';
+}
+
+/**
+ * Activation echo law (PR #82 review, L1/L2): the model may have been
+ * written — by the debounced apply OR by flushPendingTextDraft while the
+ * view was inactive — and the next activation's export effect must not
+ * re-export over the textarea (exportConfigText normalizes; overwriting the
+ * verbatim raw_text loses formatting the user typed).
+ *
+ * Deliberately STATE-based, not a ref flag: a flag set from the flush's
+ * async `.then` lands after the leave commit, where the export effect can
+ * never consume it while inactive — it is then spent by an unrelated LATER
+ * export run, silently reverting whatever changed while away (view switch)
+ * or writing the previous file's text into the next one (file switch). This
+ * predicate reads current state instead: redundant exactly when the
+ * textarea already holds this file's persisted text verbatim, so it can
+ * never be consumed by the wrong run.
+ */
+export function activationExportIsRedundant(
+  model: ConfigFile | undefined,
+  editText: string,
+  editTextFile: string,
+  activeFile: string,
+): boolean {
+  if (model === undefined) return false;
+  const raw = model.raw_text;
+  // raw_text must be a NON-EMPTY verbatim string: a model carrying sections
+  // with an empty raw_text (graph-side adds before text materialization)
+  // still needs its export to reach the textarea.
+  return typeof raw === 'string' && raw !== '' && editTextFile === activeFile && editText === raw;
 }
