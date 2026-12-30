@@ -35,9 +35,9 @@ export async function flushPendingTextDraft(
   filename: string,
   deps: DraftFlushDeps,
 ): Promise<DraftFlushOutcome> {
-  const { configFiles, liveTexts } = deps.getConfig();
-  const model = configFiles[filename];
-  const draft = liveTexts[filename];
+  const state = deps.getConfig();
+  const model = state.configFiles[filename];
+  const draft = state.liveTexts[filename];
   // No mirror = the editor never held this file; no model = nothing to write into.
   if (!model || draft == null) return 'no-file';
   // raw_text is what the last apply wrote; equal buffers mean the debounce
@@ -52,7 +52,7 @@ export async function flushPendingTextDraft(
     // semantically the model's own text, which parsed successfully. A stale
     // error from an earlier broken draft would otherwise block the save gate
     // and pin the banner in graph view, where nothing else clears the map.
-    if ((deps.getConfig().textParseErrors ?? {})[filename] !== undefined) {
+    if ((state.textParseErrors ?? {})[filename] != null) {
       deps.setTextParseError(filename, null);
     }
     return 'clean';
