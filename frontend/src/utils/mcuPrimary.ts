@@ -1,5 +1,5 @@
 import type { ConfigFile, ConfigSection, SectionSchema } from '../types/config';
-import { updateAllSectionPins } from './pinUtils';
+import { updateAllSectionPins, updateSectionPins } from './pinUtils';
 
 /**
  * Pure helpers for the MCU rename / primary promotion flow.
@@ -137,6 +137,41 @@ export function applyMcuRenameToFiles(
     const cf = configFiles[filename];
     if (!cf) continue;
     next[filename] = { ...cf, sections: renameMcuSections(cf.sections, oldMcuName, newMcuName, schemas) };
+  }
+  return next;
+}
+
+/**
+ * Strip every `mcuName:` pin reference across the WHOLE project
+ * (Cliff dogfood bug 2026-12-29): promoting an MCU to primary replaces
+ * [mcu name] with a bare [mcu], so the NAME disappears from the project —
+ * any prefixed reference left in ANOTHER file (the demoted file's
+ * stepper/extruder pin maps, e.g. step_pin: EBBCan:gpio18 in the old
+ * printer.cfg) dangles and Klipper refuses to load. The token is
+ * unambiguous, so the sweep may and must cover every file; pin params
+ * only, commented pins never participate, modifiers preserved
+ * (pinUtils law). Unchanged files keep object identity so callers can
+ * write + revalidate only the diff. Ordering law (same as
+ * swapMcuHeadersInPlace): run AFTER the demote side has prefixed the
+ * old primary's bare pins — stripping first would let the prefix pass
+ * re-qualify the freshly-stripped pins with the demoted name.
+ */
+export function stripMcuPrefixProjectWide(
+  configFiles: Record<string, ConfigFile>,
+  mcuName: string,
+  schemas?: Record<string, SectionSchema>,
+): Record<string, ConfigFile> {
+  if (!mcuName) return configFiles;
+  const next: Record<string, ConfigFile> = {};
+  for (const [filename, cf] of Object.entries(configFiles)) {
+    let changed = false;
+    const sections = cf.sections.map((sec) => {
+      const updated = updateSectionPins(sec, mcuName, '', schemas);
+      if (updated.params.every((p, i) => p === sec.params[i])) return sec;
+      changed = true;
+      return updated;
+    });
+    next[filename] = changed ? { ...cf, sections } : cf;
   }
   return next;
 }

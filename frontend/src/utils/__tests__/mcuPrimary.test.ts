@@ -6,6 +6,7 @@ import {
   applyNodeUpdates,
   applyRenames,
   demotedConfigFilename,
+  stripMcuPrefixProjectWide,
   mcuHeaderFor,
   planPrimarySwap,
   primaryButtonState,
@@ -496,5 +497,83 @@ describe('applyHeaderSwap (#95)', () => {
     // site is rename-only by definition (no headerSwap can exist there).
     expect(src.match(/applyRenames\(plan, renameConfigFile\)/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
     expect(src.match(/applyHeaderSwap\(plan/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+  });
+});
+
+/**
+ * Project-wide promoted-prefix strip (Cliff dogfood bug 2026-12-29).
+ *
+ * Promoting EBBCan to primary makes its header plain [mcu] — the NAME is
+ * gone from the project. Every `EBBCan:` pin reference that survives in any
+ * OTHER file (the demoted file's stepper/extruder pin maps are the classic
+ * case: step_pin: EBBCan:gpio18 in the old printer.cfg) dangles, and Klipper
+ * refuses to load. The same-file swap already strips the promoted prefix
+ * (swapMcuHeadersInPlace), but the cross-file promote's applier
+ * (applyMcuNameChange) only touches the promoted node's OWN file + child
+ * files, so a cross-file promote left the old primary's file unstripped.
+ *
+ * The strip must be project-wide (the token is unambiguous), must never
+ * touch commented-out pins, must preserve modifiers, and in the deferred
+ * demote flow must run AFTER the demote side prefixed the old primary's bare
+ * pins (prefix-first-then-strip, the same ordering law as the swap — the
+ * SettingsPanel source-lock below pins the placement).
+ */
+describe('stripMcuPrefixProjectWide (Cliff dogfood bug 2026-12-29)', () => {
+  const pinFile = (filename: string, pins: Array<{ key: string; value: string; commented?: boolean }>): ConfigFile => ({
+    filename,
+    includes: [],
+    header_comments: [],
+    sections: [{
+      section_type: 'stepper_x', section_name: '', full_header: 'stepper_x', line_number: 1,
+      params: pins.map((p) => ({
+        key: p.key, value: p.value, is_commented_out: !!p.commented, comment: '', separator: ':',
+      })),
+      header_comments: [], trailing_comments: [], is_commented_out: false,
+    }],
+  });
+
+  it('strips the promoted MCU prefix in EVERY file and keeps identity for untouched files', () => {
+    const demoted = pinFile('test.cfg', [{ key: 'step_pin', value: 'EBBCan:gpio18' }]);
+    const promoted = pinFile('printer.cfg', [{ key: 'step_pin', value: 'gpio18' }]);
+    const unrelated = pinFile('macros.cfg', [{ key: 'trigger_pin', value: 'other:PB2' }]);
+    const files = { 'test.cfg': demoted, 'printer.cfg': promoted, 'macros.cfg': unrelated };
+    const next = stripMcuPrefixProjectWide(files, 'EBBCan');
+    expect(next['test.cfg'].sections[0].params[0].value).toBe('gpio18');
+    expect(next['test.cfg']).not.toBe(demoted);
+    expect(next['printer.cfg']).toBe(promoted); // no EBBCan: token -> identical object
+    expect(next['macros.cfg']).toBe(unrelated);
+  });
+
+  it('preserves modifiers and never touches commented-out pins', () => {
+    const f = pinFile('test.cfg', [
+      { key: 'step_pin', value: '!^EBBCan:PB3' },
+      { key: 'dir_pin', value: 'EBBCan:PB4', commented: true },
+    ]);
+    const next = stripMcuPrefixProjectWide({ 'test.cfg': f }, 'EBBCan');
+    expect(next['test.cfg'].sections[0].params[0].value).toBe('!^PB3');
+    expect(next['test.cfg'].sections[0].params[1].value).toBe('EBBCan:PB4');
+  });
+
+  it('empty name returns the record untouched', () => {
+    const f = pinFile('test.cfg', [{ key: 'step_pin', value: 'EBBCan:gpio18' }]);
+    const files = { 'test.cfg': f };
+    expect(stripMcuPrefixProjectWide(files, '')).toBe(files);
+  });
+
+  it('source-lock: SettingsPanel carries the promoted name through the demote prompt and strips AFTER the renames', async () => {
+    // The deferred demote flow splits promote (toggle time) from demote
+    // (confirm time). If the strip is not part of CONFIRM — after the demote
+    // side prefixed bare pins and after applyRenames — the reported dangling
+    // prefix survives. This lock forces all three legs to exist.
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../../components/SettingsPanel.tsx', import.meta.url), 'utf8');
+    expect(src).toMatch(/promotedMcuName/);
+    expect(src).toMatch(/stripMcuPrefixProjectWide\(/);
+    const confirm = src.slice(src.indexOf('handleMcuNameConfirm'));
+    const stripAt = confirm.indexOf('stripMcuPrefixProjectWide(');
+    const renameAt = confirm.indexOf('applyRenames(plan, renameConfigFile)');
+    expect(stripAt).toBeGreaterThan(-1);
+    expect(renameAt).toBeGreaterThan(-1);
+    expect(stripAt).toBeGreaterThan(renameAt); // prefix/rename FIRST, strip LAST
   });
 });

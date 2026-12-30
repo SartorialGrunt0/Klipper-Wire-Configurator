@@ -20,7 +20,7 @@ import { useVisibility } from '../stores/validationSettingsStore';
 import { resolveSection } from '../utils/sectionResolver';
 import { hasFeatureSectionType as hasFeatureSectionTypeInFiles } from '../utils/featureSections';
 import { toggleSectionSuppressed } from '../utils/sectionSuppress';
-import { applyMcuRenameToFiles, planPrimarySwap, applyRenames, applyHeaderSwap, applyNodeUpdates, applyGroupChildRenames, mcuHeaderFor } from '../utils/mcuPrimary';
+import { applyMcuRenameToFiles, planPrimarySwap, applyRenames, applyHeaderSwap, applyNodeUpdates, applyGroupChildRenames, stripMcuPrefixProjectWide, mcuHeaderFor } from '../utils/mcuPrimary';
 import { ackKindForSection, GCODE_REGISTRY_CODES } from '../utils/warningAcknowledgment';
 import { acknowledgeWarning, acknowledgeDuplicateWarning, acknowledgeWarningsBulk } from '../services/api';
 import McuNameDialog from './dialogs/McuNameDialog';
@@ -136,6 +136,10 @@ export default function SettingsPanel() {
   const [mcuNamePrompt, setMcuNamePrompt] = useState<{
     nodeId: string;
     purpose: 'demote';  // old primary needs a name
+    // MCU being made primary — its name disappears from the project, so the
+    // demote-confirm step must strip its pin prefix project-wide AFTER the
+    // demote side has prefixed the old primary's bare pins (ordering law).
+    promotedMcuName: string;
   } | null>(null);
   const mcuNameMotion = useDialogMotion(Boolean(mcuNamePrompt));
 
@@ -527,10 +531,14 @@ export default function SettingsPanel() {
           // Old primary has no MCU name — need to prompt for one before proceeding
           updateNodeData(selectedNodeId, { isPrimary: true } as Partial<AppNode['data']>);
           updateNodeData(oldPrimary.id, { isPrimary: false } as Partial<AppNode['data']>);
-          setMcuNamePrompt({ nodeId: oldPrimary.id, purpose: 'demote' });
 
-          // Promote the new primary: strip its MCU prefix
           const newMcuName = (newNodeData?.mcuName as string) || '';
+          setMcuNamePrompt({ nodeId: oldPrimary.id, purpose: 'demote', promotedMcuName: newMcuName });
+
+          // Promote the new primary: header + own-file prefix strip. The
+          // PROJECT-wide strip of this MCU's prefix is deliberately deferred
+          // to handleMcuNameConfirm — it must run after the demote side
+          // prefixes the old primary's bare pins (prefix-first-then-strip).
           if (newMcuName) {
             applyMcuNameChange(selectedNodeId, newMcuName, '');
           }
@@ -602,6 +610,22 @@ export default function SettingsPanel() {
       applyHeaderSwap(plan, useConfigStore.getState().configFiles, updateConfigFile); // #95
       applyNodeUpdates(plan, (nodeId, data) => updateNodeData(nodeId, data as Partial<AppNode['data']>));
       applyGroupChildRenames(plan, nodes, (nodeId, data) => updateNodeData(nodeId, data as Partial<AppNode['data']>));
+
+      // Cliff dogfood bug 2026-12-29: promotion deleted the promoted MCU's
+      // NAME but not the `Name:` pin references living in the DEMOTED file
+      // (they were never the promoted node's own file or child files), so
+      // step_pin: EBBCan:gpio18 survived as a dangling reference. Strip the
+      // promoted prefix across EVERY file — here, last, after the demote
+      // side's prefix pass and the renames (prefix-first-then-strip law).
+      if (mcuNamePrompt.promotedMcuName) {
+        const cs = useConfigStore.getState();
+        const stripped = stripMcuPrefixProjectWide(cs.configFiles, mcuNamePrompt.promotedMcuName, cs.schemas);
+        for (const filename of Object.keys(stripped)) {
+          if (stripped[filename] === cs.configFiles[filename]) continue;
+          cs.updateConfigFile(filename, stripped[filename]);
+          void cs.revalidateFile(filename);
+        }
+      }
     }
 
     setMcuNamePrompt(null);
