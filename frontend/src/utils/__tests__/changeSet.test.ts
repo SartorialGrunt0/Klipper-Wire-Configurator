@@ -1,17 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ChangeSetPayload } from '@/services/api';
-import {
-  buildChangeSetView,
-  changeRowLabel,
-  fileEditIds,
-  keptIdsAfterUndo,
-  pendingGroups,
-  sectionEditIds,
-  supersededNote,
-  totalsForIds,
-  unreviewedIds,
-} from '@/utils/changeSet';
+import { buildChangeSetView, changeRowLabel, mergeChangeSetViews } from '@/utils/changeSet';
 
 const edit = (over: Partial<ChangeSetPayload['edits'][number]> = {}) => ({
   id: 'e0',
@@ -117,8 +107,6 @@ describe('buildChangeSetView', () => {
     }))!;
     expect(view.rows).toHaveLength(2);        // history keeps both
     expect(view.liveIds).toEqual(['e1']);
-    expect(supersededNote(view.rows[0])).toBe('replaced by a later edit');
-    expect(supersededNote(view.rows[1])).toBe('');
   });
 
   it('carries the file\'s pre-review text as the pane\'s frame', () => {
@@ -137,104 +125,38 @@ describe('buildChangeSetView', () => {
   });
 });
 
-describe('decisions', () => {
-  it('counts surviving undecided rows as unreviewed', () => {
-    const view = buildChangeSetView(payload())!;
-    expect(unreviewedIds(view, [])).toEqual(['e0', 'e1', 'e2']);
-    expect(unreviewedIds(view, ['e0', 'e2'])).toEqual(['e1']);
-    // A superseded row is not something anyone has to decide about.
-    const withSuperseded = buildChangeSetView(payload({
-      edits: [edit({ id: 'e0', superseded: true }), edit({ id: 'e1' })],
-    }))!;
-    expect(unreviewedIds(withSuperseded, [])).toEqual(['e1']);
-  });
+describe('mergeChangeSetViews — the grouped summary the UI renders', () => {
+  const segment = (requestId: string, set: ChangeSetPayload) => ({ requestId, view: buildChangeSetView(set)! });
 
-  it('expresses undo as the keep list, never as a new text', () => {
-    const view = buildChangeSetView(payload())!;
-    expect(keptIdsAfterUndo(view, [])).toEqual(['e0', 'e1', 'e2']);
-    expect(keptIdsAfterUndo(view, ['e1'])).toEqual(['e0', 'e2']);
-    expect(keptIdsAfterUndo(view, ['e0', 'e1', 'e2'])).toEqual([]);
-  });
-
-  it('drops whole sections and whole files by their group ids', () => {
-    const view = buildChangeSetView(payload())!;
-    expect(sectionEditIds(view, 'printer.cfg', 'printer')).toEqual(['e0', 'e1']);
-    expect(sectionEditIds(view, 'printer.cfg', 'nope')).toEqual([]);
-    expect(fileEditIds(view, 'printer.cfg')).toEqual(['e0', 'e1', 'e2']);
-    expect(fileEditIds(view, 'other.cfg')).toEqual([]);
-  });
-
-  it('a per-group decision only covers what is still undecided', () => {
-    const view = buildChangeSetView(payload())!;
-    expect(sectionEditIds(view, 'printer.cfg', 'printer', ['e0'])).toEqual(['e1']);
-    expect(fileEditIds(view, 'printer.cfg', ['e0', 'e2'])).toEqual(['e1']);
-    expect(sectionEditIds(view, 'printer.cfg', 'printer', ['e0', 'e1'])).toEqual([]);
-  });
-});
-
-describe('totals reflect only what still needs a decision', () => {
-  it('counts just the given ids', () => {
-    const view = buildChangeSetView(payload())!;
-    expect(totalsForIds(view, ['e0', 'e1', 'e2'])).toEqual({ added: 3, removed: 3 });
-    expect(totalsForIds(view, [])).toEqual({ added: 0, removed: 0 });
-    expect(totalsForIds(view, ['e2'])).toEqual({ added: 1, removed: 1 });
-  });
-
-  it('never counts a superseded row', () => {
-    const view = buildChangeSetView(payload({
-      edits: [
-        edit({ id: 'e0', superseded: true, added: 1, removed: 1 }),
-        edit({ id: 'e1', added: 1, removed: 1 }),
-      ],
-    }))!;
-    expect(totalsForIds(view, ['e0', 'e1'])).toEqual({ added: 1, removed: 1 });
-  });
-});
-
-describe('pendingGroups', () => {
-  it('lists every undecided edit, grouped by file and section', () => {
-    const view = buildChangeSetView(payload())!;
-    const groups = pendingGroups(view, []);
-    expect(groups).toHaveLength(1);
-    expect(groups[0].file).toBe('printer.cfg');
-    expect(groups[0].added).toBe(3);
-    expect(groups[0].sections.map((section) => section.section))
+  it('lists every edit, grouped by file and section', () => {
+    const view = mergeChangeSetViews([segment('r1', payload())])!;
+    expect(view.files).toHaveLength(1);
+    expect(view.files[0].file).toBe('printer.cfg');
+    expect(view.files[0].added).toBe(3);
+    expect(view.files[0].sections.map((section) => section.section))
       .toEqual(['printer', 'stepper_x']);
-    expect(groups[0].sections[0].ids).toEqual(['e0', 'e1']);
-    expect(groups[0].sections[1].ids).toEqual(['e2']);
+    expect(view.files[0].sections[0].edits).toEqual(['r1:e0', 'r1:e1']);
+    expect(view.files[0].sections[1].edits).toEqual(['r1:e2']);
   });
 
-  it('drops a decided section, and a file with nothing left', () => {
-    const view = buildChangeSetView(payload())!;
-    const afterSection = pendingGroups(view, ['e0', 'e1']);
-    expect(afterSection).toHaveLength(1);
-    expect(afterSection[0].sections.map((section) => section.section)).toEqual(['stepper_x']);
-    expect(afterSection[0].added).toBe(1);
-
-    expect(pendingGroups(view, ['e0', 'e1', 'e2'])).toEqual([]);
+  it('counts a group from its own rows, never from prose', () => {
+    const view = mergeChangeSetViews([segment('r1', payload())])!;
+    expect(view.files[0].sections[0].added).toBe(2);   // e0 + e1
+    expect(view.files[0].added).toBe(3);               // e0 + e1 + e2
   });
 
-  it('counts a group from its own rows, so a decision shrinks the numbers', () => {
-    const view = buildChangeSetView(payload())!;
-    const groups = pendingGroups(view, ['e1']);
-    expect(groups[0].sections[0].ids).toEqual(['e0']);
-    expect(groups[0].sections[0].added).toBe(1);
-    expect(groups[0].added).toBe(2);          // e0 + e2
-  });
-
-  it('never lists a superseded row', () => {
-    const view = buildChangeSetView(payload({
+  it('never groups a superseded row', () => {
+    const view = mergeChangeSetViews([segment('r1', payload({
       edits: [
         edit({ id: 'e0', superseded: true }),
         edit({ id: 'e1' }),
       ],
-    }))!;
-    const groups = pendingGroups(view, []);
-    expect(groups[0].sections[0].ids).toEqual(['e1']);
+    }))])!;
+    expect(view.files[0].sections[0].edits).toEqual(['r1:e1']);
   });
 
-  it('carries each section its own advisory counts', () => {
-    const view = buildChangeSetView(payload({
+  it('carries each section\'s own advisory counts', () => {
+    const view = mergeChangeSetViews([segment('r1', payload({
       edits: [
         edit({ id: 'e0', advisories: [
           { severity: 'warning', message: 'w' },
@@ -242,8 +164,15 @@ describe('pendingGroups', () => {
         ] }),
         edit({ id: 'e1', advisories: [{ severity: 'warning', message: 'w' }] }),
       ],
-    }))!;
-    const section = pendingGroups(view, [])[0].sections[0];
-    expect(section.advisories).toEqual({ error: 1, warning: 2, other: 0 });
+    }))])!;
+    expect(view.files[0].sections[0].advisories).toEqual({ error: 1, warning: 2, other: 0 });
+  });
+
+  it('namespaces ids across requests (row ids repeat per request)', () => {
+    const view = mergeChangeSetViews([
+      segment('r1', payload({ edits: [edit({ id: 'e0', file: 'a.cfg', section: 'printer' })] })),
+      segment('r2', payload({ edits: [edit({ id: 'e0', file: 'b.cfg', section: 'printer' })] })),
+    ])!;
+    expect(view.rows.map((row) => row.id)).toEqual(['r1:e0', 'r2:e0']);
   });
 });

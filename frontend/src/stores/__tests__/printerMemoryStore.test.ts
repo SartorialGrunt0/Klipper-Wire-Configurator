@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_PRINTER_MEMORY,
   isPrinterMemoryBlank,
-  printerMemoryToJsonBlock,
   usePrinterMemoryStore,
 } from '@/stores/printerMemoryStore';
 import type { PrinterMemory } from '@/stores/printerMemoryStore';
@@ -43,16 +42,6 @@ describe('isPrinterMemoryBlank', () => {
 
   it('treats whitespace-only values as blank', () => {
     expect(isPrinterMemoryBlank({ ...DEFAULT_PRINTER_MEMORY, probe: '   ' })).toBe(true);
-  });
-});
-
-describe('printerMemoryToJsonBlock', () => {
-  it('wraps memory in a printer-memory fenced block', () => {
-    const block = printerMemoryToJsonBlock(SAMPLE);
-    expect(block.startsWith('```printer-memory\n')).toBe(true);
-    expect(block.endsWith('\n```')).toBe(true);
-    expect(block).toContain('"mainboard": "Fysetc Spider"');
-    expect(block).toContain('"kinematics": "corexy"');
   });
 });
 

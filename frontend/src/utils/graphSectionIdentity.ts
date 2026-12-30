@@ -10,6 +10,10 @@
 export type SectionRef = {
   sectionHeader: string;
   sectionLineNumber?: number;
+  /** #85: the file the section ACTUALLY lives in (a group child's own
+   *  configFile). Absent = fall back to the caller's resolved parent file.
+   *  matchesSectionRef never reads it — identity stays header+line. */
+  configFile?: string;
 };
 
 export function matchesSectionRef(section: { full_header: string; line_number: number }, ref: SectionRef): boolean {

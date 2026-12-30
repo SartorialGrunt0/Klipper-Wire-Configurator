@@ -26,7 +26,7 @@ export const CHUNK_RELOAD_STORAGE_KEY = 'kwc:chunk-reload-at';
 const WINDOW_NAME_MARKER = 'kwc:chunk-reload';
 
 /** The slice of Storage this module needs. */
-export type StampStore = Pick<Storage, 'getItem' | 'setItem'>;
+type StampStore = Pick<Storage, 'getItem' | 'setItem'>;
 
 /**
  * Whether a failed chunk load should trigger a reload, given the last one.
@@ -167,7 +167,7 @@ function windowNameStore(win: Window): StampStore | null {
  * throws (merely reading `window.sessionStorage` can, and this runs at module
  * load), and returns null when nothing immune to a reload is available.
  */
-export function resolveStampStore(win: Window): StampStore | null {
+function resolveStampStore(win: Window): StampStore | null {
   try {
     const storage = win.sessionStorage;
     const probeKey = `${CHUNK_RELOAD_STORAGE_KEY}:probe`;

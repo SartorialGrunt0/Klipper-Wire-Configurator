@@ -17,6 +17,7 @@
 
 import type { AppNode, AppEdge } from '../types/graph';
 import type { CommunicationType, ConfigFile, ConfigSection, HardwareType } from '../types/config';
+import { basenameOf } from './pathName';
 import { CHILD_NODE_Z_INDEX } from '../constants/graphLayout';
 import {
   FEATURE_TYPES,
@@ -29,6 +30,7 @@ import {
   sectionIdentity,
   sectionIdentityForSection,
 } from './graphSectionIdentity';
+import { isCommEdgeIncluded, resolveIncludeKey, resolvePrimaryHardwareNode } from './configReachability';
 import { sortNodesParentsFirst } from './graphNodeTree';
 import { nextNodeId } from './graphIdFactory';
 
@@ -300,9 +302,9 @@ export function syncGraphWithConfigFile(
   ) ?? parentCandidates[0];
   // Fallback: match by basename in case the path format differs
   if (!parentNode) {
-    const bn = filename.replace(/^.*[\\/]/, '');
+    const bn = basenameOf(filename);
     const byBasename = updatedNodes.filter(
-      (n) => n.type === 'hardware' && ((n.data as Record<string, unknown>).configFile as string || '').replace(/^.*[\\/]/, '') === bn,
+      (n) => n.type === 'hardware' && basenameOf((n.data as Record<string, unknown>).configFile as string || '') === bn,
     );
     parentNode = byBasename.find(
       (n) => Boolean((n.data as Record<string, unknown>).isPrimary),
@@ -389,18 +391,13 @@ export function syncGraphWithConfigFile(
   const matchingHwNodes = get().nodes.filter((n) => {
     if (n.type !== 'hardware') return false;
     const nodeFile = (n.data as Record<string, unknown>).configFile as string || '';
-    const nodeBasename = nodeFile.replace(/^.*[\\/]/, '');
-    const filenameBasename = filename.replace(/^.*[\\/]/, '');
-    return nodeFile === filename || nodeBasename === filenameBasename;
+    return nodeFile === filename || basenameOf(nodeFile) === basenameOf(filename);
   });
-  const thisHwNode = matchingHwNodes.find(
-    (n) => Boolean((n.data as Record<string, unknown>).isPrimary),
-  )
-  // SBC-never-wins law: graphBuilder flags isPrimary only for an UNNAMED
-  // [mcu], so a named primary in printer.cfg has no flag — fall to the
-  // first NON-SBC candidate, never to array position 0 (the SBC).
-  ?? matchingHwNodes.find((n) => (n.data as Record<string, unknown>).hardwareType !== 'sbc')
-  ?? matchingHwNodes[0];
+  // SBC-never-wins law: the builder flags the resolved primary (#66), but a
+  // layout restored over flagless nodes or a pre-flag save can still arrive
+  // without one — the shared resolver falls to the first NON-SBC candidate,
+  // never to array position 0 (the SBC).
+  const thisHwNode = resolvePrimaryHardwareNode(matchingHwNodes);
 
   if (thisHwNode) {
     const includes = cf.includes || [];
@@ -412,22 +409,43 @@ export function syncGraphWithConfigFile(
       (e.data as Record<string, unknown>)?.edgeType === 'configuration' &&
       ((e.source === aId && e.target === bId) || (e.source === bId && e.target === aId));
 
-    // Remove configuration edges no longer backed by an include directive
-    const existingIncomingEdges = get().edges.filter(
+    // Remove configuration edges no longer backed by an active include in
+    // THIS file. Pair-based (#78 F05): the edge is matched in EITHER stored
+    // direction, because pre-fix syncs wrote `holder → included` for non-
+    // primary holders and a direction-blind removal must still retire them.
+    // Ownership guard: an edge is THIS file's declaration only when the arrow
+    // points INTO this node (`included → holder`, holder = this file's node)
+    // or this file still names the other file in a COMMENTED include (the
+    // comment that deactivated it). An edge where this node is the INCLUDED
+    // side belongs to the other file's declaration and must survive this sync.
+    const commentedIncludes = (cf.sections || [])
+      .filter((s) => s.section_type === 'include' && s.is_commented_out)
+      .map((s) => s.section_name);
+    const matchesAnyInclude = (file: string, patterns: string[]) =>
+      patterns.some((inc) => resolveIncludeKey([file], inc) !== undefined);
+    const adjacentConfigEdges = get().edges.filter(
       (e) =>
         (e.data as Record<string, unknown>)?.edgeType === 'configuration' &&
-        e.target === thisHwNode.id,
+        (e.source === thisHwNode.id || e.target === thisHwNode.id),
     );
-    for (const edge of existingIncomingEdges) {
-      const srcNode = get().nodes.find((n) => n.id === edge.source);
-      if (!srcNode) continue;
-      const srcFile = (srcNode.data as Record<string, unknown>).configFile as string || '';
-      const srcBasename = srcFile.replace(/^.*[\\/]/, '');
-      const stillIncluded = includes.some((inc) => {
-        const incBasename = inc.replace(/^.*[\\/]/, '');
-        return incBasename === srcBasename || inc === srcFile;
-      });
-      if (!stillIncluded) {
+    for (const edge of adjacentConfigEdges) {
+      const otherId = edge.source === thisHwNode.id ? edge.target : edge.source;
+      const otherNode = get().nodes.find((n) => n.id === otherId);
+      if (!otherNode) continue;
+      const otherFile = (otherNode.data as Record<string, unknown>).configFile as string || '';
+      if (matchesAnyInclude(otherFile, includes)) continue; // still an active include
+      // (#R2C) A LEGACY holder→included edge (holder sits on the SOURCE side,
+      // which only the holder-primary orientation ever produced) IS this
+      // file's declaration: the primary/root file's include line is what the
+      // edge described, and its absence above means that declaration is gone.
+      const legacyHolderSideEdge =
+        edge.source === thisHwNode.id &&
+        (Boolean((thisHwNode.data as Record<string, unknown>).isPrimary) ||
+          basenameOf(cf.filename) === 'printer.cfg') &&
+        !Boolean((otherNode.data as Record<string, unknown>).isPrimary);
+      const declaredByThisFile =
+        edge.target === thisHwNode.id || matchesAnyInclude(otherFile, commentedIncludes) || legacyHolderSideEdge;
+      if (declaredByThisFile) {
         set((s) => ({ edges: s.edges.filter((e2) => e2.id !== edge.id) }));
       }
     }
@@ -436,32 +454,25 @@ export function syncGraphWithConfigFile(
     // The include belongs to THIS hardware node's file, but the edge that
     // represents it must connect the two hardware nodes of the involved
     // files — resolved by filename, never by assuming thisHwNode is the
-    // primary. When the include lives in printer.cfg (owned by the SBC
-    // node), the edge must still land on the PRIMARY node so a redraw
-    // doesn't spawn a duplicate phantom edge to the SBC.
+    // primary. thisHwNode is already resolved filter-then-prefer-isPrimary,
+    // so an include declared in printer.cfg lands on the PRIMARY node (never
+    // the SBC that graphBuilder inserted first). #78 F05 direction law: the
+    // arrow is ALWAYS `included → holder`, exactly like the builder and
+    // onConnect — primary-ness picks WHICH node holds the edge, never the
+    // direction (a holder→included arrow disagreed with both and made step 5
+    // and the comm-edge memo disagree with the text).
     for (const inc of includes) {
-      const incBasename = inc.replace(/^.*[\\/]/, '');
+      const incBasename = basenameOf(inc);
       const includedHwNode = get().nodes.find((n) => {
         if (n.type !== 'hardware') return false;
         const nodeFile = (n.data as Record<string, unknown>).configFile as string || '';
-        const nodeBasename = nodeFile.replace(/^.*[\\/]/, '');
-        return nodeBasename === incBasename || nodeFile === inc;
+        return basenameOf(nodeFile) === incBasename || nodeFile === inc;
       });
       if (!includedHwNode || includedHwNode.id === thisHwNode.id) continue;
-      // Resolve the include target: the primary (printer.cfg) node if one of
-      // the pair is primary, otherwise thisHwNode (the file declaring it).
-      const includedData = includedHwNode.data as Record<string, unknown>;
-      const thisData = thisHwNode.data as Record<string, unknown>;
-      const includedFile = includedData.configFile as string || '';
-      const thisFile = thisData.configFile as string || '';
-      const includedIsPrimary = Boolean(includedData.isPrimary) || includedFile === 'printer.cfg';
-      const thisIsPrimary = Boolean(thisData.isPrimary) || thisFile === 'printer.cfg';
-      const edgeSource = thisIsPrimary && !includedIsPrimary ? includedHwNode.id : thisHwNode.id;
-      const edgeTarget = thisIsPrimary && !includedIsPrimary ? thisHwNode.id : includedHwNode.id;
-      const edgeExists = get().edges.some((e) => isPairEdge(e, edgeSource, edgeTarget));
+      const edgeExists = get().edges.some((e) => isPairEdge(e, includedHwNode.id, thisHwNode.id));
       if (!edgeExists) {
         const hwType = (includedHwNode.data as Record<string, unknown>).hardwareType as HardwareType;
-        get().addConfigurationEdge(edgeSource, edgeTarget, hwType);
+        get().addConfigurationEdge(includedHwNode.id, thisHwNode.id, hwType);
       }
     }
 
@@ -469,23 +480,12 @@ export function syncGraphWithConfigFile(
     const sbcNode = get().nodes.find(
       (n) => n.type === 'hardware' && (n.data as Record<string, unknown>).hardwareType === 'sbc',
     );
-    // SBC-shadowing fix: printer.cfg hosts BOTH the primary mainboard
-    // [mcu] and the SBC host_mcu, and graphBuilder inserts the SBC
-    // FIRST — the old find(configFile === 'printer.cfg') identity
-    // lookup lost that tie to the SBC, so the include-edge check below
-    // (edges step 4 correctly attaches to the PRIMARY node) could
-    // never match, and genuinely included off-file boards were
-    // mis-flagged isNotIncluded=true for the whole editing session.
-    // Same filter-then-prefer-isPrimary idiom as step 4 above.
-    const printerCfgHwNodes = get().nodes.filter((n) => {
-      if (n.type !== 'hardware') return false;
-      const nodeFile = (n.data as Record<string, unknown>).configFile as string || '';
-      return nodeFile.replace(/^.*[\\/]/, '') === 'printer.cfg';
-    });
-    const printerHwNode =
-      printerCfgHwNodes.find((n) => Boolean((n.data as Record<string, unknown>).isPrimary))
-      ?? printerCfgHwNodes.find((n) => (n.data as Record<string, unknown>).hardwareType !== 'sbc')
-      ?? printerCfgHwNodes[0];
+    // #78: the retired shape here checked a DIRECT pair edge
+    // (`source === hw && target === printerNode`), which disagreed with the
+    // comm-edge memo and missed every transitive include chain. The recompute
+    // now walks ANY chain of configuration edges (undirected BFS rooted at
+    // resolvePrimaryHardwareNode — flag → first non-SBC → position, the same
+    // SBC-never-wins resolution this step used after the shadowing fix).
     if (sbcNode) {
       const allCommEdges = get().edges.filter(
         (e) => (e.data as Record<string, unknown>)?.edgeType === 'communication',
@@ -494,25 +494,14 @@ export function syncGraphWithConfigFile(
         const nonSbcId = commEdge.source === sbcNode.id ? commEdge.target : commEdge.source;
         const hwNode = get().nodes.find((n) => n.id === nonSbcId);
         if (!hwNode) continue;
-        // Basename-normalized (graphSync.ts: webkitdirectory imports carry
-        // path prefixes in configFile) — the raw compare here was the same
-        // shadowing pattern step 5 just had, one line deeper.
-        const hwConfigFile = ((hwNode.data as Record<string, unknown>).configFile as string || '').replace(/^.*[\\/]/, '');
-        let isNotIncluded = true;
-        if (hwConfigFile === 'printer.cfg' || hwNode.id === sbcNode.id) {
-          isNotIncluded = false;
-        } else if (printerHwNode) {
-          isNotIncluded = !get().edges.some(
-            (e) =>
-              (e.data as Record<string, unknown>)?.edgeType === 'configuration' &&
-              e.source === hwNode.id &&
-              e.target === printerHwNode.id,
-          );
-        }
+        // #91: single predicate (isCommEdgeIncluded) — the former inline
+        // literal + reachability spelling disagreed with the component memo.
+        const isNotIncluded = !isCommEdgeIncluded(hwNode, get().nodes, get().edges);
         const prevData = commEdge.data as Record<string, unknown>;
         if (!!prevData.isNotIncluded !== isNotIncluded) {
           get().updateEdgeData(commEdge.id, { isNotIncluded });
         }
+
       }
 
       // Update commType for this file's communication edge if MCU params changed

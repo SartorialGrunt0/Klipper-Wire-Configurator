@@ -20,6 +20,7 @@ import type { PendingConfigEdit } from './api';
 import { syncGraphAfterModelWrite } from './graphSync';
 import { useChangeSetStore } from '../stores/changeSetStore';
 import { useConfigStore } from '../stores/configStore';
+import { exportConfigText } from '../utils/exportConfig';
 import { usePendingEditStore } from '../stores/pendingEditStore';
 import { planApprovedEditApply } from '../utils/approvalApply';
 
@@ -93,7 +94,7 @@ export async function buildDecisionContext(): Promise<Record<string, { content: 
   for (const filename of Object.keys(store.configFiles)) {
     const config = store.configFiles[filename];
     if (!config) continue;
-    const content = await api.exportConfig(config);
+    const content = await exportConfigText(config);
     if (content == null) continue;
     ctx[filename] = {
       content,

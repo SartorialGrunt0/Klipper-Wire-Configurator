@@ -20,8 +20,8 @@
  * content AFTER the marker keeps its own indentation.
  */
 
-export const MINI_DIFF_REMOVAL_RE = /^\s*-(.*)$/;
-export const MINI_DIFF_ADDITION_RE = /^\s*\+(.*)$/;
+const MINI_DIFF_REMOVAL_RE = /^\s*-(.*)$/;
+const MINI_DIFF_ADDITION_RE = /^\s*\+(.*)$/;
 
 export type MiniDiffLineKind = 'removal' | 'addition' | 'context';
 

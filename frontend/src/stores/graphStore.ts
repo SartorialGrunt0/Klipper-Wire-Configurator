@@ -41,9 +41,11 @@ import {
 import { syncGraphWithConfigFile } from '../utils/graphConfigSync';
 import { nextEdgeId, nextNodeId } from '../utils/graphIdFactory';
 import { computeHardwareSize, getNodeSlotHeight } from '../utils/graphLayoutMath';
-import { removeNodesFromGraph, sortNodesParentsFirst } from '../utils/graphNodeTree';
-import { MAX_HISTORY, redoStack, undoStack } from '../utils/graphHistory';
-import { matchesSectionRef, type SectionRef } from '../utils/graphSectionIdentity';
+import { collectDescendantIds, removeNodesFromGraph, sortNodesParentsFirst } from '../utils/graphNodeTree';
+import { basenameOf } from '../utils/pathName';
+import { resolveIncludeKey, resolvePrimaryHardwareNode } from '../utils/configReachability';
+import { MAX_HISTORY, type HistoryEntry } from '../utils/graphHistory';
+import { matchesSectionRef, sectionIdentity, type SectionRef } from '../utils/graphSectionIdentity';
 
 /**
  * Detect the communication type for a hardware node by inspecting its MCU section
@@ -218,16 +220,28 @@ interface GraphState {
   syncGraphWithConfig: (filename: string) => void;
 
   /* Auto-arrange */
+  /** Toolbar arrange: a structural user gesture, so it records history. */
   autoArrange: () => void;
+  /**
+   * Builder/sync-driven arrange (#89): layout-only — renames the old
+   * autoArrange(false) positional and never touches history.
+   */
+  arrangeStructurally: () => void;
   fitViewTrigger: number;
 
-  /* Undo / Redo */
+  /* Undo / Redo — #89: the stacks are store state and toolbar availability is
+     DERIVED from them (selectCanUndo / selectCanRedo). Do not reintroduce
+     canUndo/canRedo mirror flags. */
+  undoStack: HistoryEntry[];
+  redoStack: HistoryEntry[];
   undo: () => void;
   redo: () => void;
-  canUndo: boolean;
-  canRedo: boolean;
   pushHistory: () => void;
 }
+
+/** Derived toolbar availability (#89) — single source of truth is the stacks. */
+export const selectCanUndo = (s: { undoStack: unknown[] }): boolean => s.undoStack.length > 0;
+export const selectCanRedo = (s: { redoStack: unknown[] }): boolean => s.redoStack.length > 0;
 
 /**
  * Remove the config-model sections (or config file for hardware) backing a
@@ -275,6 +289,28 @@ function cleanupRemovedNodeConfig(
   }
 }
 
+// #84: selection must never reference a deleted node. Walk up the pre-removal parent chain and
+// land on the first ancestor that SURVIVED (never a removed one — rev-2 F02: picking `parentId`
+// from the removed-node list itself can select a node that died in the same cascade).
+function firstSurvivingAncestor(nodesBefore: AppNode[], removedIds: Set<string>, fromId: string): string | null {
+  let cur: string | null = fromId;
+  const seen = new Set<string>();
+  while (cur && removedIds.has(cur) && !seen.has(cur)) {
+    seen.add(cur);
+    cur = nodesBefore.find((n) => n.id === cur)?.parentId ?? null;
+  }
+  return cur && !removedIds.has(cur) ? cur : null;
+}
+
+// Full cascade closure (root + ALL transitive descendants) — the shared
+// definition in utils/graphNodeTree, the same closure removeNodesFromGraph
+// applies. The removedNodes list removeNode builds is root+direct children
+// only — never trust it for selection: grandchildren under removed
+// containers die in the same cascade.
+function cascadeRemovedIds(nodesBefore: AppNode[], rootId: string): Set<string> {
+  return collectDescendantIds(nodesBefore, rootId);
+}
+
 /** Module-level flag: deleteElements fires edge removes before node removes in
  *  the same batch. Set while that batch is in flight so onNodesChange skips its
  *  duplicate history push (the edge push already captured the full state). */
@@ -287,6 +323,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   dragHoverHardwareId: null,
   selectedEdgeId: null,
   fitViewTrigger: 0,
+  undoStack: [],
+  redoStack: [],
 
   onNodesChange: (changes) => {
     // ReactFlow dispatches Delete-key node removals through onNodesChange as
@@ -302,6 +340,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     // duplicate push when an edge-remove batch is pending; trash-can deletes
     // (removeNode) are unaffected (single push).
     const removes = changes.filter((c) => c.type === 'remove');
+    // #84: set only when the batch kills the selected node — undefined = leave selection alone.
+    let reResolvedSelection: string | null | undefined;
     if (removes.length > 0) {
       if (!edgeRemoveBatchPending) {
         get().pushHistory();
@@ -309,15 +349,24 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       edgeRemoveBatchPending = false;
       const configStore = useConfigStore.getState();
       const nodesSnapshot = get().nodes;
+      const removedIds = new Set<string>();
       for (const change of removes) {
         const id = (change as { id: string }).id;
         const node = nodesSnapshot.find((n) => n.id === id);
         if (node) cleanupRemovedNodeConfig(node, configStore, nodesSnapshot);
+        for (const deadId of cascadeRemovedIds(nodesSnapshot, id)) removedIds.add(deadId);
+      }
+      // Re-resolve once for the whole batch (#84): the selection may sit on a
+      // transitive descendant of a removed root, not just a removed id itself.
+      const sel = get().selectedNodeId;
+      if (sel && removedIds.has(sel)) {
+        reResolvedSelection = firstSurvivingAncestor(nodesSnapshot, removedIds, sel);
       }
     }
     set((s) => ({
       nodes: sortNodesParentsFirst(applyNodeChanges(changes, s.nodes) as AppNode[]),
     }));
+    if (reResolvedSelection !== undefined) set({ selectedNodeId: reResolvedSelection });
   },
 
   onEdgesChange: (changes) => {
@@ -346,8 +395,8 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         // A redrawn edge can flip source/target, so keying off direction here
         // would try to comment an include inside the wrong file and silently
         // leave [include toolhead_board.cfg] active.
-        const srcIsPrimary = Boolean((srcNode.data as Record<string, unknown>).isPrimary) || srcFile === 'printer.cfg';
-        const tgtIsPrimary = Boolean((tgtNode.data as Record<string, unknown>).isPrimary) || tgtFile === 'printer.cfg';
+        const srcIsPrimary = Boolean((srcNode.data as Record<string, unknown>).isPrimary) || basenameOf(srcFile) === 'printer.cfg';
+        const tgtIsPrimary = Boolean((tgtNode.data as Record<string, unknown>).isPrimary) || basenameOf(tgtFile) === 'printer.cfg';
         if (srcIsPrimary && !tgtIsPrimary) {
           useConfigStore.getState().removeInclude(srcFile, tgtFile);
         } else {
@@ -355,14 +404,24 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         }
       });
     }
-    set((s) => ({
-      edges: applyEdgeChanges(changes, s.edges) as AppEdge[],
-    }));
+    set((s) => {
+      const edges = applyEdgeChanges(changes, s.edges) as AppEdge[];
+      // A6: never leave selectedEdgeId pointing at an edge this batch removed.
+      return {
+        edges,
+        ...(s.selectedEdgeId !== null && !edges.some((e) => e.id === s.selectedEdgeId)
+          ? { selectedEdgeId: null }
+          : {}),
+      };
+    });
   },
 
   onConnect: (connection) => {
     if (!connection.source || !connection.target) return;
-    get().pushHistory();
+    // #75: a rejected drop must never arm undo — both guards below sit ABOVE
+    // pushHistory (a late guard snapshots the drop and breaks its own pin).
+    // Same-node drop: nothing to connect.
+    if (connection.source === connection.target) return;
     const { nodes, edges } = get();
     const sourceNode = nodes.find((n) => n.id === connection.source);
     const targetNode = nodes.find((n) => n.id === connection.target);
@@ -372,6 +431,20 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     const tgtType = targetNode.type;
     const srcData = sourceNode.data as Record<string, unknown>;
     const tgtData = targetNode.data as Record<string, unknown>;
+
+    // rev-2 F09 + rev-3 R2-4: node identity is NOT enough. Two hardware cards
+    // sharing one config file (the named-mainboard [mcu] + [mcu x] shape) would
+    // write [include printer.cfg] INTO printer.cfg — a file-level self-include
+    // the re-home scan below cannot catch. SBC pairs sharing printer.cfg still
+    // pass: they belong to the comm branch, where they legitimately cohabit.
+    if (srcType === 'hardware' && tgtType === 'hardware' &&
+      srcData.hardwareType !== 'sbc' && tgtData.hardwareType !== 'sbc') {
+      const srcFileBase = basenameOf((srcData.configFile as string) || '');
+      const tgtFileBase = basenameOf((tgtData.configFile as string) || '');
+      if (srcFileBase !== '' && srcFileBase === tgtFileBase) return;
+    }
+
+    get().pushHistory();
 
     // Sub-component/feature → hardware: relationship is now established via parentId, ignore
     if ((srcType === 'subComponent' || srcType === 'feature') && tgtType === 'hardware') {
@@ -413,11 +486,12 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       } else {
         // Configuration edge (import relationship) between non-SBC hardware components
         // The source node's configFile gets included into the target's configFile.
-        // Find which node is printer.cfg (primary/target) to add the include there.
+        // Find which node is the main file's (primary) to add the include there
+        // — main-file detection by BASENAME, like every other consumer (#R2A).
         const srcConfigFile = srcData.configFile as string;
         const tgtConfigFile = tgtData.configFile as string;
-        const srcIsPrimary = Boolean(srcData.isPrimary) || srcConfigFile === 'printer.cfg';
-        const tgtIsPrimary = Boolean(tgtData.isPrimary) || tgtConfigFile === 'printer.cfg';
+        const srcIsPrimary = Boolean(srcData.isPrimary) || basenameOf(srcConfigFile) === 'printer.cfg';
+        const tgtIsPrimary = Boolean(tgtData.isPrimary) || basenameOf(tgtConfigFile) === 'printer.cfg';
         const color = getHardwareHexColor(srcHwType);
         // Normalize direction: the edge always points FROM the included
         // (non-primary) node TO the including (primary) node, mirroring
@@ -450,11 +524,45 @@ export const useGraphStore = create<GraphState>((set, get) => ({
           // Include handling:
           // - If one side is primary/printer.cfg, always include non-primary in printer.cfg.
           // - Otherwise preserve drag direction (target includes source).
-          if (srcIsPrimary && !tgtIsPrimary) {
-            useConfigStore.getState().addInclude(srcConfigFile, tgtConfigFile);
-          } else {
-            useConfigStore.getState().addInclude(tgtConfigFile, srcConfigFile);
+          // #75: ONE FILE, ONE HOLDER. Decide the pair ONCE here so the re-home
+          // scan below and the addInclude write cannot diverge.
+          const swapPair = srcIsPrimary && !tgtIsPrimary;
+          const holderFile = swapPair ? srcConfigFile : tgtConfigFile;
+          const includedFile = swapPair ? tgtConfigFile : srcConfigFile;
+          // #75: re-home like a wire move — comment the included file out of
+          // every holder that still lists it (removeInclude idiom = comment,
+          // undo re-activates in place) and drop the now-stale configuration
+          // edges, BEFORE writing the new include.
+          const configStore = useConfigStore.getState();
+          for (const [holderPath, holderCfg] of Object.entries(configStore.configFiles)) {
+            // rev-2 F11: NO skip for the destination file — a different path
+            // spelling of the same basename ('./sub/A.cfg' vs 'sub/A.cfg')
+            // there would survive a string-keyed dedupe and leave TWO active
+            // includes in one file. Comment every basename match EVERYWHERE,
+            // then addInclude re-activates/writes exactly ONE in the new holder.
+            const holderSec = holderCfg.sections.find((sec) =>
+              sec.section_type === 'include' && !sec.is_commented_out &&
+              resolveIncludeKey([sec.section_name], includedFile) !== undefined);
+            if (!holderSec) continue;
+            // removeInclude matches the holder's OWN stored pattern string,
+            // which may differ from the new holder's spelling — pass section_name.
+            configStore.removeInclude(holderPath, holderSec.section_name);
+            // rev-3 R2-5: basename filter-then-prefer-isPrimary — a variable-
+            // equality find can return the SBC on printer.cfg (the builder
+            // inserts it FIRST).
+            const holderBase = basenameOf(holderPath);
+            const holderCands = get().nodes.filter((n) => n.type === 'hardware' &&
+              (basenameOf(((n.data as Record<string, unknown>).configFile as string) || '') === holderBase));
+            const holderId = resolvePrimaryHardwareNode(holderCands)?.id;
+            if (holderId) set((s) => ({ edges: s.edges.filter((e) =>
+              // Either direction of the stale pair dies; the edge just written
+              // for the NEW holder is not stale — the mirror must stay
+              // complete for it (law 4).
+              e.id === id || (e.data as Record<string, unknown>)?.edgeType !== 'configuration' ||
+              !((e.source === normalizedSource && e.target === holderId) ||
+                (e.source === holderId && e.target === normalizedSource))) }));
           }
+          useConfigStore.getState().addInclude(holderFile, includedFile);
         }
       }
       return;
@@ -494,11 +602,28 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
     set((s) => {
       const removedIds = new Set(removedNodes.map((n) => n.id));
+      const keptEdges = s.edges.filter((e) => !removedIds.has(e.source) && !removedIds.has(e.target));
       return {
         nodes: s.nodes.filter((n) => !removedIds.has(n.id)),
-        edges: s.edges.filter((e) => !removedIds.has(e.source) && !removedIds.has(e.target)),
+        edges: keptEdges,
+        // A6: the cascade can filter away the selected edge — never let it dangle.
+        ...(s.selectedEdgeId !== null && !keptEdges.some((e) => e.id === s.selectedEdgeId)
+          ? { selectedEdgeId: null }
+          : {}),
       };
     });
+
+    // #84: never leave selectedNodeId pointing at a node this cascade deleted.
+    // Use the FULL transitive closure of the pre-removal snapshot (removedNodes
+    // above is root+direct children only), then walk the parent chain to the
+    // first ancestor that survived — null if the whole chain died.
+    const sel = state.selectedNodeId;
+    if (sel) {
+      const closure = cascadeRemovedIds(state.nodes, id);
+      if (closure.has(sel)) {
+        set({ selectedNodeId: firstSurvivingAncestor(state.nodes, closure, sel) });
+      }
+    }
   },
 
   removeNodeFromGraph: (id) => {
@@ -640,7 +765,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     const oldSrcFile = (oldSrc?.data as Record<string, unknown> | undefined)?.configFile as string | undefined;
     const oldTgtFile = (oldTgt?.data as Record<string, unknown> | undefined)?.configFile as string | undefined;
     if (oldSrcFile && oldTgtFile && oldSrcFile !== oldTgtFile) {
-      const oldSrcPrimary = Boolean((oldSrc?.data as Record<string, unknown> | undefined)?.isPrimary) || oldSrcFile === 'printer.cfg';
+      const oldSrcPrimary = Boolean((oldSrc?.data as Record<string, unknown> | undefined)?.isPrimary) || basenameOf(oldSrcFile) === 'printer.cfg';
       if (oldSrcPrimary) {
         configStore.removeInclude(oldSrcFile, oldTgtFile);
       } else {
@@ -648,15 +773,20 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       }
     }
 
-    // Update the edge to point at the new pair (normalized: included → primary)
+    // Update the edge to point at the new pair (normalized: included → holder,
+    // i.e. exactly one primary involved ⇒ source = NON-primary, target = the
+    // PRIMARY — the same law the builder, onConnect and the sync mirror use).
     const newSrc = nodes.find((n) => n.id === newSourceId);
     const newTgt = nodes.find((n) => n.id === newTargetId);
     const newSrcFile = (newSrc?.data as Record<string, unknown> | undefined)?.configFile as string | undefined;
     const newTgtFile = (newTgt?.data as Record<string, unknown> | undefined)?.configFile as string | undefined;
-    const newSrcPrimary = Boolean((newSrc?.data as Record<string, unknown> | undefined)?.isPrimary) || newSrcFile === 'printer.cfg';
-    const newTgtPrimary = Boolean((newTgt?.data as Record<string, unknown> | undefined)?.isPrimary) || newTgtFile === 'printer.cfg';
-    const normalizedSource = newTgtPrimary && !newSrcPrimary ? newTargetId : newSourceId;
-    const normalizedTarget = newTgtPrimary && !newSrcPrimary ? newSourceId : newTargetId;
+    const newSrcPrimary = Boolean((newSrc?.data as Record<string, unknown> | undefined)?.isPrimary) || basenameOf(newSrcFile ?? '') === 'printer.cfg';
+    const newTgtPrimary = Boolean((newTgt?.data as Record<string, unknown> | undefined)?.isPrimary) || basenameOf(newTgtFile ?? '') === 'printer.cfg';
+    // Neither/neither (or both) keeps the drawn direction — the include branch
+    // below already writes the include into the TARGET's file for that shape.
+    const swapDirection = newSrcPrimary && !newTgtPrimary;
+    const normalizedSource = swapDirection ? newTargetId : newSourceId;
+    const normalizedTarget = swapDirection ? newSourceId : newTargetId;
 
     set((s) => ({
       edges: s.edges.map((e) =>
@@ -954,18 +1084,27 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   },
 
   removeFromGroup: (groupNodeId, childIndex) => {
-    get().pushHistory();
-    const groupNode = get().nodes.find((n) => n.id === groupNodeId);
+    // #79 law (same as reparentNode): the no-op guards return BEFORE
+    // pushHistory — a rejected drop must never arm a no-op undo.
+    const nodesBefore = get().nodes;
+    const groupNode = nodesBefore.find((n) => n.id === groupNodeId);
     if (!groupNode || groupNode.type !== 'group') return;
     const groupData = groupNode.data as GroupNodeData;
     const parentId = groupNode.parentId as string | undefined;
     const children = [...(groupData.children || [])];
     const [removedChild] = children.splice(childIndex, 1);
     if (!removedChild) return;
+    get().pushHistory();
 
     if (children.length <= 1) {
       // Dissolve the group: remove it, add remaining + removed as standalone nodes
       set((s) => ({ nodes: s.nodes.filter((n) => n.id !== groupNodeId) as AppNode[] }));
+      // #84: dissolving deletes the group node itself — if it was selected,
+      // re-resolve to the first ancestor that survived the dissolve (the parent
+      // hardware node, else null) instead of leaving the selection dangling.
+      if (get().selectedNodeId === groupNodeId) {
+        set({ selectedNodeId: firstSurvivingAncestor(nodesBefore, new Set([groupNodeId]), groupNodeId) });
+      }
       if (parentId) {
         if (children.length === 1) {
           const remaining = children[0];
@@ -1244,13 +1383,16 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   },
 
   reparentNode: (nodeId, newParentId, absolutePos) => {
-    get().pushHistory();
     const currentState = get();
     const node = currentState.nodes.find((n) => n.id === nodeId);
     if (!node) return;
 
     const oldParentId = node.parentId ?? null;
     if (oldParentId === newParentId) return;
+
+    // #79: no-op drops (node not found, same-parent drag-in-place/snap-back) return above —
+    // only a real reparent arms undo.
+    get().pushHistory();
 
     const oldParentNode = oldParentId ? currentState.nodes.find((n) => n.id === oldParentId) || null : null;
     const newParentNode = newParentId ? currentState.nodes.find((n) => n.id === newParentId) || null : null;
@@ -1317,14 +1459,36 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       : oldMcuName;
     const movedAcrossFiles = !!oldConfigFile && !!newConfigFile && oldConfigFile !== newConfigFile;
 
-    // Collect all section headers to move (single node or group with children)
+    // Collect all section headers to move (single node or group with children).
+    // #85: each ref carries the file its section ACTUALLY lives in — the child's
+    // own configFile, never the hardware parent's file.
     const sectionRefs: SectionRef[] = [];
     if (node.type === 'group' && Array.isArray(nodeData.children)) {
-      for (const child of nodeData.children as Array<{ sectionHeader: string; sectionLineNumber?: number }>) {
-        if (child.sectionHeader) sectionRefs.push({ sectionHeader: child.sectionHeader, sectionLineNumber: child.sectionLineNumber });
+      for (const child of nodeData.children as Array<{ sectionHeader: string; sectionLineNumber?: number; configFile?: string }>) {
+        if (child.sectionHeader) sectionRefs.push({ sectionHeader: child.sectionHeader, sectionLineNumber: child.sectionLineNumber, configFile: child.configFile });
       }
     } else if (sectionHeader) {
-      sectionRefs.push({ sectionHeader, sectionLineNumber });
+      sectionRefs.push({ sectionHeader, sectionLineNumber, configFile: nodeData.configFile as string | undefined });
+    }
+
+    // #85 (rev-2): per-ref DECISION MAP built BEFORE the set() block. The children
+    // stamp below runs INSIDE set(), which executes before the move loop — "stamp only
+    // what actually moved" must therefore be decided up front. Keyed by identity,
+    // never by array index: headerless children are skipped above, so index parity
+    // between children and refs cannot be trusted. Review A4: the key ALSO carries
+    // the resolved source file — two children with equal header+line in DIFFERENT
+    // files must not shadow each other (graphSectionIdentity itself stays put).
+    const reparentSource = new Map<string, { srcFile: string; found: boolean }>();
+    const reparentKey = (srcFile: string, header: string, line?: number) => `${srcFile}|${sectionIdentity(header, line)}`;
+    const reparentEntry = (header: string | undefined, line: number | undefined, file: string | undefined) =>
+      header && file ? reparentSource.get(reparentKey(file, header, line)) : undefined;
+    for (const ref of sectionRefs) {
+      const srcFile = ref.configFile || oldConfigFile;
+      if (!srcFile) continue;
+      reparentSource.set(reparentKey(srcFile, ref.sectionHeader, ref.sectionLineNumber), {
+        srcFile,
+        found: Boolean(useConfigStore.getState().getSection(srcFile, ref.sectionHeader, ref.sectionLineNumber)),
+      });
     }
 
     set((s) => {
@@ -1386,11 +1550,19 @@ export const useGraphStore = create<GraphState>((set, get) => ({
           movedData.sectionLineNumber = 0;
         }
         if (Array.isArray(movedData.children)) {
-          movedData.children = movedData.children.map((child) => ({
-            ...child,
-            ...(newConfigFile ? { configFile: newConfigFile } : {}),
-            ...(movedAcrossFiles ? { sectionLineNumber: 0 } : {}),
-          }));
+          // #85: stamp a child ONLY when its decision-map entry exists and found —
+          // a section that could not be moved keeps its TRUE file+line stamp. A card
+          // stamped into a file it was never written to is the silent divergence #85
+          // installs the law against. Keyed by identity, never array index.
+          movedData.children = movedData.children.map((child) => {
+            const entry = reparentEntry(child.sectionHeader as string | undefined, child.sectionLineNumber as number | undefined, (child.configFile as string | undefined) || oldConfigFile);
+            if (!entry?.found) return child;
+            return {
+              ...child,
+              ...(newConfigFile ? { configFile: newConfigFile } : {}),
+              ...(movedAcrossFiles ? { sectionLineNumber: 0 } : {}),
+            };
+          });
         }
         newNodes[movedIdx] = { ...newNodes[movedIdx], data: movedData } as AppNode;
       }
@@ -1413,9 +1585,19 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         });
       }
 
-      // Move each section
+      // Move each section FROM ITS OWN SOURCE FILE (the decision map above).
+      // #85: a section moves from the file it actually lives in — the child's
+      // configFile — never from the hardware parent's file. A miss is loud and
+      // leaves the section (and the child's stamp) exactly where truth has them.
+      const sourcesUsed = new Set<string>([oldConfigFile]);
       for (const ref of sectionRefs) {
-        const section = configState.getSection(oldConfigFile, ref.sectionHeader, ref.sectionLineNumber);
+        const entry = reparentEntry(ref.sectionHeader, ref.sectionLineNumber, ref.configFile || oldConfigFile);
+        if (!entry) continue;
+        if (!entry.found) {
+          console.warn(`[graph] reparent: "${ref.sectionHeader}" not found in ${entry.srcFile} — left in place (#85)`);
+          continue;
+        }
+        const section = configState.getSection(entry.srcFile, ref.sectionHeader, ref.sectionLineNumber);
         if (section) {
           // Update pin prefixes if MCU context changed
           let updatedSection = section;
@@ -1425,32 +1607,38 @@ export const useGraphStore = create<GraphState>((set, get) => ({
           const movedSection = cloneSnapshot(updatedSection);
           movedSection.line_number = 0;
           configState.addSection(newConfigFile, movedSection);
-          configState.removeSection(oldConfigFile, ref.sectionHeader, ref.sectionLineNumber);
+          configState.removeSection(entry.srcFile, ref.sectionHeader, ref.sectionLineNumber);
+          sourcesUsed.add(entry.srcFile);
         }
       }
 
-      // Clean up old config file if it's now empty and not a standard file
-      const oldFile = useConfigStore.getState().configFiles[oldConfigFile];
-      if (oldFile && oldFile.sections.length === 0 && oldConfigFile !== 'printer.cfg') {
-        // Check no hardware nodes still reference this file
-        const stillReferenced = get().nodes.some(
-          (n) => n.type === 'hardware' && (n.data as Record<string, unknown>).configFile === oldConfigFile,
-        );
-        if (!stillReferenced) {
-          configState.removeConfigFile(oldConfigFile);
+      // Empty-file + reference cleanup, per file actually touched (printer.cfg exempt)
+      const cleanupIfEmpty = (file: string) => {
+        const usedFile = useConfigStore.getState().configFiles[file];
+        if (usedFile && usedFile.sections.length === 0 && basenameOf(file) !== 'printer.cfg') {
+          // Check no hardware nodes still reference this file
+          const stillReferenced = get().nodes.some(
+            (n) => n.type === 'hardware' && (n.data as Record<string, unknown>).configFile === file,
+          );
+          if (!stillReferenced) {
+            configState.removeConfigFile(file);
+          }
         }
-      }
+      };
+      for (const file of sourcesUsed) cleanupIfEmpty(file);
     } else if (sectionRefs.length > 0 && oldConfigFile && oldMcuName !== newMcuName) {
       // Same config file but MCU context changed — update pin prefixes in place
+      // (#85: read/write the ref's OWN resolved source file, not the parent's).
       const configState = useConfigStore.getState();
       const schemas = configState.schemas;
       for (const ref of sectionRefs) {
-        const section = configState.getSection(oldConfigFile, ref.sectionHeader, ref.sectionLineNumber);
+        const srcFile = reparentEntry(ref.sectionHeader, ref.sectionLineNumber, ref.configFile || oldConfigFile)?.srcFile || oldConfigFile;
+        const section = configState.getSection(srcFile, ref.sectionHeader, ref.sectionLineNumber);
         if (section) {
           const updatedSection = updateSectionPins(section, oldMcuName, newMcuName, schemas);
-          const cf = configState.configFiles[oldConfigFile];
+          const cf = configState.configFiles[srcFile];
           if (cf) {
-            configState.updateConfigFile(oldConfigFile, {
+            configState.updateConfigFile(srcFile, {
               ...cf,
               sections: cf.sections.map((s) => matchesSectionRef(s, ref) ? updatedSection : s),
             });
@@ -1462,19 +1650,26 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     // Sync group children's params with updated config store data
     if (node.type === 'group' && Array.isArray(nodeData.children) && (oldMcuName !== newMcuName || movedAcrossFiles)) {
       const freshConfigs = useConfigStore.getState().configFiles;
-      const targetFile = newConfigFile || oldConfigFile || '';
       const updatedChildren = (nodeData.children as Array<{ sectionHeader: string; sectionLineNumber?: number; configFile?: string; [key: string]: unknown }>).map((child) => {
-        const childFile = targetFile || (child.configFile as string) || '';
+        // #85 (rev-2 F03): route params by OUTCOME — a MOVED child reads the DESTINATION
+        // file (the section now lives there, post pin-rewrite), a MISSED child reads its
+        // TRUE file. Child-wins on the stamp alone reads stale params after a cross-file
+        // drag + MCU change. Misses also keep their true file+line stamp here.
+        const entry = reparentEntry(child.sectionHeader, child.sectionLineNumber, (child.configFile as string | undefined) || oldConfigFile);
+        const moved = Boolean(entry?.found);
+        const childFile = moved
+          ? (newConfigFile || oldConfigFile || '')
+          : ((child.configFile as string) || oldConfigFile || '');
         const cfData = freshConfigs[childFile];
         const childRef = {
           sectionHeader: child.sectionHeader,
-          sectionLineNumber: movedAcrossFiles ? 0 : child.sectionLineNumber,
+          sectionLineNumber: moved && movedAcrossFiles ? 0 : child.sectionLineNumber,
         };
         const matchedSection = cfData?.sections.find((s: { full_header: string; line_number: number }) => matchesSectionRef(s, childRef));
         return {
           ...child,
-          configFile: newConfigFile || child.configFile,
-          sectionLineNumber: movedAcrossFiles ? 0 : child.sectionLineNumber,
+          ...(moved && newConfigFile ? { configFile: newConfigFile } : {}),
+          ...(moved && movedAcrossFiles ? { sectionLineNumber: 0 } : {}),
           params: matchedSection
             ? matchedSection.params.filter((p: { is_commented_out?: boolean }) => !p.is_commented_out)
             : child.params,
@@ -1517,7 +1712,14 @@ export const useGraphStore = create<GraphState>((set, get) => ({
 
   setNodes: (nodes) => set({ nodes: sortNodesParentsFirst(nodes) }),
   setEdges: (edges) => set({ edges }),
-  clearGraph: () => set({ nodes: [], edges: [], selectedNodeId: null, dragHoverHardwareId: null }),
+  clearGraph: () => {
+    // #79 (D1): a wholesale rebuild boundary is a NEW baseline — undo across it is never
+    // meaningful (and a boot build used to leave a line-up snapshot behind). All rebuild call
+    // sites (graphSync/useProjectBoot catch/Generate/OpenFromPi/Revert/Import/useEditorFileOps)
+    // funnel through here. #89: draining the stacks IN STATE is the flag reset — no mirror
+    // writes needed; selectCanUndo/selectCanRedo re-derive to false.
+    set({ nodes: [], edges: [], selectedNodeId: null, selectedEdgeId: null, dragHoverHardwareId: null, undoStack: [], redoStack: [] });
+  },
 
   syncGraphWithConfig: (filename) => {
     const configStore = useConfigStore.getState();
@@ -1528,40 +1730,45 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   },
 
   autoArrange: () => {
-    get().pushHistory();
+    get().pushHistory();   // #79: a toolbar arrange is a structural user gesture
     set((s) => arrangeGraphLayout(s.nodes, s.edges));
     // Increment to signal that a fitView should be triggered
     set((s) => ({ fitViewTrigger: s.fitViewTrigger + 1 }));
   },
 
-  canUndo: false,
-  canRedo: false,
+  arrangeStructurally: () => {
+    // #79/#89: builder-driven arrange — layout-only, NEVER records history.
+    set((s) => arrangeGraphLayout(s.nodes, s.edges));
+    set((s) => ({ fitViewTrigger: s.fitViewTrigger + 1 }));
+  },
 
   pushHistory: () => {
-    const { nodes, edges } = get();
+    const { nodes, edges, undoStack } = get();
     const { configFiles, activeFile } = useConfigStore.getState();
-    undoStack.push({
+    const entry: HistoryEntry = {
       nodes: cloneSnapshot(nodes),
       edges: cloneSnapshot(edges),
       configFiles: cloneSnapshot(configFiles),
       activeFile,
-    });
-    if (undoStack.length > MAX_HISTORY) undoStack.shift();
-    redoStack.length = 0;
-    set({ canUndo: true, canRedo: false });
+    };
+    const nextUndo = [...undoStack, entry];
+    if (nextUndo.length > MAX_HISTORY) nextUndo.shift();
+    // #89: stack changes ARE the flag changes — pushing a snapshot drains redo
+    // by returning a new empty array; no mirror writes.
+    set({ undoStack: nextUndo, redoStack: [] });
   },
 
   undo: () => {
+    const { undoStack, redoStack, nodes, edges } = get();
     if (undoStack.length === 0) return;
-    const { nodes, edges } = get();
     const configState = useConfigStore.getState();
-    redoStack.push({
+    const prev = undoStack[undoStack.length - 1];
+    const redoEntry: HistoryEntry = {
       nodes: cloneSnapshot(nodes),
       edges: cloneSnapshot(edges),
       configFiles: cloneSnapshot(configState.configFiles),
       activeFile: configState.activeFile,
-    });
-    const prev = undoStack.pop()!;
+    };
     useConfigStore.setState((state) => ({
       ...state,
       configFiles: cloneSnapshot(prev.configFiles),
@@ -1570,26 +1777,26 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       isDirty: true,
     }));
     set({
+      undoStack: undoStack.slice(0, -1),
+      redoStack: [...redoStack, redoEntry],
       nodes: prev.nodes,
       edges: prev.edges,
       dragHoverHardwareId: null,
-      canUndo: undoStack.length > 0,
-      canRedo: true,
     });
     revalidateConfigFiles(prev.configFiles);
   },
 
   redo: () => {
+    const { undoStack, redoStack, nodes, edges } = get();
     if (redoStack.length === 0) return;
-    const { nodes, edges } = get();
     const configState = useConfigStore.getState();
-    undoStack.push({
+    const next = redoStack[redoStack.length - 1];
+    const undoEntry: HistoryEntry = {
       nodes: cloneSnapshot(nodes),
       edges: cloneSnapshot(edges),
       configFiles: cloneSnapshot(configState.configFiles),
       activeFile: configState.activeFile,
-    });
-    const next = redoStack.pop()!;
+    };
     useConfigStore.setState((state) => ({
       ...state,
       configFiles: cloneSnapshot(next.configFiles),
@@ -1598,11 +1805,11 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       isDirty: true,
     }));
     set({
+      undoStack: [...undoStack, undoEntry],
+      redoStack: redoStack.slice(0, -1),
       nodes: next.nodes,
       edges: next.edges,
       dragHoverHardwareId: null,
-      canUndo: true,
-      canRedo: redoStack.length > 0,
     });
     revalidateConfigFiles(next.configFiles);
   },

@@ -61,34 +61,6 @@ export function formatPin(parsed: ParsedPin): string {
   return `${parsed.modifiers}${prefix}${parsed.pinName}`;
 }
 
-/* ── Prefix manipulation ────────────────────────────── */
-
-/**
- * Add an MCU prefix to a pin value if it doesn't already have one.
- * Preserves modifiers.
- */
-export function addMcuPrefix(pinValue: string, mcuName: string): string {
-  if (!mcuName) return pinValue;
-  const parsed = parsePin(pinValue);
-  if (!parsed) return pinValue;
-  if (parsed.mcuName) return pinValue; // already has a prefix
-  parsed.mcuName = mcuName;
-  return formatPin(parsed);
-}
-
-/**
- * Remove a specific MCU prefix from a pin value.
- * Only removes if the prefix matches the given mcuName.
- */
-export function removeMcuPrefix(pinValue: string, mcuName: string): string {
-  if (!mcuName) return pinValue;
-  const parsed = parsePin(pinValue);
-  if (!parsed) return pinValue;
-  if (parsed.mcuName !== mcuName) return pinValue;
-  parsed.mcuName = '';
-  return formatPin(parsed);
-}
-
 /**
  * Replace one MCU prefix with another on a pin value.
  * If oldMcu is empty, adds the new prefix to unprefixed pins.
@@ -142,9 +114,3 @@ export function updateAllSectionPins(
   return sections.map((s) => updateSectionPins(s, oldMcu, newMcu, schemas));
 }
 
-/**
- * Get the MCU name from a hardware node's data, returning empty string for primary MCU.
- */
-export function getMcuName(hwData: Record<string, unknown>): string {
-  return (hwData.mcuName as string) || '';
-}

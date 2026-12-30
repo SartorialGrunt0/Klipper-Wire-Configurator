@@ -1,10 +1,16 @@
+import { serializeSectionLines } from './sectionToText';
+
 /**
  * Offline re-serialization of a parsed config back to Klipper text — the
  * fallback used by `exportConfigTextWithFallback` when the backend exporter
  * is unreachable (the backend export is the source of truth; this path may
  * normalize comments and whitespace).
+ *
+ * Since #94 the per-section bytes come from the ONE serializer
+ * (`serializeSectionLines`); this owns only the file-level shape (header
+ * comments, include lines, blank-line separation).
  */
-export function configToText(config: { header_comments: string[]; includes: string[]; sections: Array<{ section_type: string; full_header: string; is_commented_out?: boolean; params: Array<{ key: string; value: string; comment: string; is_commented_out: boolean }> }> }): string {
+export function configToText(config: { header_comments: string[]; includes: string[]; sections: Array<{ section_type: string; full_header: string; is_commented_out?: boolean; params: Array<{ key: string; value: string; comment: string; is_commented_out: boolean; separator?: string }> }> }): string {
   let lines: string[] = [];
 
   for (const c of config.header_comments) {
@@ -19,28 +25,7 @@ export function configToText(config: { header_comments: string[]; includes: stri
 
   for (const sec of config.sections) {
     if (sec.section_type === 'include') continue;
-    // Detect suppressed sections: section-level flag or all non-comment params commented out
-    const realParams = sec.params.filter((p: { key: string }) => p.key !== '_comment_');
-    const isSuppressed = sec.is_commented_out || (realParams.length > 0 && realParams.every((p: { is_commented_out: boolean }) => p.is_commented_out));
-    lines.push(isSuppressed ? `#[${sec.full_header}]` : `[${sec.full_header}]`);
-    for (const p of sec.params) {
-      // _comment_ pseudo-params are standalone comment lines — emit as-is
-      if (p.key === '_comment_') {
-        lines.push(p.value);
-        continue;
-      }
-      const prefix = p.is_commented_out ? '#' : '';
-      const comment = p.comment ? `   # ${p.comment}` : '';
-      if (p.value.includes('\n')) {
-        const parts = p.value.split('\n');
-        lines.push(`${prefix}${p.key}: ${parts[0]}`);
-        for (const part of parts.slice(1)) {
-          lines.push(`${prefix}    ${part}`);
-        }
-      } else {
-        lines.push(`${prefix}${p.key}: ${p.value}${comment}`);
-      }
-    }
+    lines.push(...serializeSectionLines(sec));
     lines.push('');
   }
 

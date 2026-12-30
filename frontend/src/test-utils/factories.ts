@@ -6,6 +6,7 @@
 import type { ConfigFile, ConfigParam, ConfigSection } from '../types/config';
 import type { MachineProfile, MacroSourceItem } from '../types/macroDesigner';
 import type { NativeFlashProfileSummary } from '../services/api';
+import type { SeverityVisibility } from '../utils/validationVisibility';
 
 export function machineProfile(overrides: Partial<MachineProfile> = {}): MachineProfile {
   return {
@@ -85,3 +86,13 @@ export function flashProfileSummary(overrides: Partial<NativeFlashProfileSummary
     ...overrides,
   };
 }
+
+/** Everything-visible severity filter — the default used where a test does not
+ *  exercise Settings > Validation visibility. Moved out of the production
+ *  module (dead-export sweep #97): nothing in prod reads it. */
+export const ALL_VISIBLE: SeverityVisibility = {
+  enabled: true,
+  showError: true,
+  showWarning: true,
+  showInfo: true,
+};

@@ -7,6 +7,7 @@ cleanup owned by validate_project_configs.
 from __future__ import annotations
 
 import glob
+from collections.abc import Iterable, Iterator
 
 from parser import hardware_checks
 from parser.validator import ValidationError, ValidationResult, _basename
@@ -102,9 +103,41 @@ def _get_active_project_files(configs: dict[str, ConfigFile]) -> set[str]:
     return active_files
 
 
+def _active_include_lines(
+    configs: dict[str, ConfigFile],
+    active_files: set[str] | None = None,
+) -> Iterator[tuple[str, int, str, str]]:
+    """Yield (holder_file, line_number, full_header, spec) per ACTIVE include line.
+
+    The ONE include-line scan (#96): the cycle builder, the single-source
+    check, the missing-include scan and the self-include scan all consume
+    this instead of each carrying its own copy of the filter law. The law:
+    files outside `active_files` never contribute (None = every loaded
+    file — Klipper only reads what printer.cfg transitively reaches),
+    commented-out lines are inert (Klipper never reads them), and an empty
+    or glob spec never participates — a glob names a pattern, not a file,
+    and keying its literal '*.cfg' tail once made disjoint globs like
+    'macros/*.cfg' + 'panels/*.cfg' look like twins (F14). Files yield in
+    sorted order, lines in source order.
+    """
+    if active_files is None:
+        active_files = set(configs)
+    for filename in sorted(configs):
+        if filename not in active_files:
+            continue
+        for section in configs[filename].sections:
+            if section.section_type != "include" or section.is_commented_out:
+                continue
+            spec = section.section_name.strip()
+            if not spec or glob.has_magic(spec):
+                continue
+            yield filename, section.line_number, section.full_header, spec
+
+
 def _check_include_cycles(
     configs: dict[str, ConfigFile],
     active_files: set[str],
+    include_lines: Iterable[tuple[str, int, str, str]] | None = None,
 ) -> list[tuple[str, ValidationError]]:
     """Find circular [include] graphs across the loaded project.
 
@@ -116,29 +149,25 @@ def _check_include_cycles(
     invisible to the save gate (live text-protocol trace + REPL repro,
     Phase-5 parity sweep 2026-09-24).
 
-    Edges are non-commented, non-glob include sections whose target resolves
-    to a loaded file, using the same resolution `_get_active_project_files`
-    uses, so the walk mirrors what Klipper would actually load. Globs are
-    skipped exactly as in the missing-include pass. One error per cycle,
-    anchored on the file + line that closes it.
+    Edges come from the shared `_active_include_lines` scan (active-only,
+    non-commented, non-glob — globs can never be edges, they name patterns);
+    each spec resolves the way `_get_active_project_files` resolves, so the
+    walk mirrors what Klipper would actually load. One error per cycle,
+    anchored on the file + line that closes it. `include_lines` lets the
+    orchestrator hand over ONE pre-walked scan instead of re-walking every
+    section here (#96).
     """
     basename_map = {_basename(name): name for name in configs}
     # src -> [(dst, line_number, full_header, spec)]
     edges: dict[str, list[tuple[str, int, str, str]]] = {}
-    for filename, config in configs.items():
-        if filename not in active_files:
+    lines = (_active_include_lines(configs, active_files)
+             if include_lines is None else include_lines)
+    for src, line_number, full_header, spec in lines:
+        target = spec if spec in configs else basename_map.get(_basename(spec))
+        if target is None:
             continue
-        for section in config.sections:
-            if section.section_type != "include" or section.is_commented_out:
-                continue
-            spec = section.section_name.strip()
-            if not spec or glob.has_magic(spec):
-                continue
-            target = spec if spec in configs else basename_map.get(_basename(spec))
-            if target is None:
-                continue
-            edges.setdefault(filename, []).append(
-                (target, section.line_number, section.full_header, spec))
+        edges.setdefault(src, []).append(
+            (target, line_number, full_header, spec))
 
     findings: list[tuple[str, ValidationError]] = []
     reported_cycles: set[frozenset[str]] = set()
@@ -217,6 +246,66 @@ def _check_include_cycles(
             on_path.add(target)
             state[target] = GRAY
 
+    return findings
+
+
+def _check_include_single_source(
+    configs: dict[str, ConfigFile],
+    active_files: set[str] | None = None,
+    include_lines: Iterable[tuple[str, int, str, str]] | None = None,
+) -> list[tuple[str, ValidationError]]:
+    """Klipper would define every section of a doubly-included file twice -> startup fail.
+
+    A basename appearing in 2+ ACTIVE include lines across files is an error
+    (mirror of the UI re-home law). The lines come from the shared
+    `_active_include_lines` scan (#96), so glob lines NEVER collide: a glob
+    names a pattern, not a file, and keying its literal basename ('*.cfg')
+    once made unrelated globs like 'macros/*.cfg' + 'panels/*.cfg' look like
+    twins (F14). An include line only counts in the file it is written
+    in; commented-out lines are inert. One finding per participating line,
+    each anchored on ITS holder + line (a line-0 finding never renders in the
+    editor gutter), and every message names all holders so the fix is obvious.
+    A pure one-line self-include stays the per-file include_cycle check's
+    job — that one already fires on a single occurrence, and double-reporting
+    a one-file loop here would be noise. `include_lines` lets the
+    orchestrator hand over the already-walked scan instead of a re-walk.
+    """
+    if active_files is None:
+        active_files = set(configs)
+    # basename -> [(holder_file, line_number, full_header)] over ACTIVE lines
+    seen: dict[str, list[tuple[str, int, str]]] = {}
+    lines = (_active_include_lines(configs, active_files)
+             if include_lines is None else include_lines)
+    for holder_file, line_number, full_header, spec in lines:
+        seen.setdefault(_basename(spec), []).append(
+            (holder_file, line_number, full_header))
+
+    findings: list[tuple[str, ValidationError]] = []
+    for base, occurrences in seen.items():
+        if len(occurrences) < 2:
+            continue
+        holders = sorted({filename for filename, _line, _hdr in occurrences})
+        if len(holders) > 1:
+            lead = (f"'{base}' is included by {len(holders)} files "
+                    f"({', '.join(holders)}).")
+        else:
+            lead = (f"'{base}' is included {len(occurrences)} times in "
+                    f"{holders[0]}.")
+        message = (
+            lead + " Klipper loads it once per active [include] line and "
+            "would define its sections twice, so the printer will fail to "
+            "start — keep exactly one of these [include] lines (move the "
+            "definitions to a separate file if both holders need them)."
+        )
+        for filename, line, header in occurrences:
+            findings.append((filename, ValidationError(
+                severity="error",
+                section=header,
+                param="",
+                message=message,
+                line_number=line,
+                code="double_include",
+            )))
     return findings
 
 

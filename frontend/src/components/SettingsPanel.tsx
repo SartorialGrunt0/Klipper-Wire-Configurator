@@ -10,14 +10,17 @@ import { useGraphStore } from '../stores/graphStore';
 import type { ParamSchema, ConfigSection } from '../types/config';
 import type { HardwareNodeData, GroupChildItem, AppNode, AppEdge, ValidationStatus } from '../types/graph';
 import { applyBoardTypeMarkerToMcuSections } from '../utils/boardTypeMarker';
+import { commToggleOps } from '../utils/commToggleParams';
 import { buildUniqueSectionDraft } from '../utils/sectionNaming';
+import { sectionDraftPayload } from '../utils/addMaterialize';
 import { getValidationStatusColor, hasValidationDot } from '../utils/validationStatus';
+import { basenameOf } from '../utils/pathName';
 import { filterFindings, validationDotsVisible } from '../utils/validationVisibility';
 import { useVisibility } from '../stores/validationSettingsStore';
 import { resolveSection } from '../utils/sectionResolver';
 import { hasFeatureSectionType as hasFeatureSectionTypeInFiles } from '../utils/featureSections';
 import { toggleSectionSuppressed } from '../utils/sectionSuppress';
-import { applyMcuRenameToFiles, planPrimarySwap, applyNodeUpdates, applyGroupChildRenames, mcuHeaderFor } from '../utils/mcuPrimary';
+import { applyMcuRenameToFiles, planPrimarySwap, applyRenames, applyHeaderSwap, applyNodeUpdates, applyGroupChildRenames, stripMcuPrefixProjectWide, mcuHeaderFor } from '../utils/mcuPrimary';
 import { ackKindForSection, GCODE_REGISTRY_CODES } from '../utils/warningAcknowledgment';
 import { acknowledgeWarning, acknowledgeDuplicateWarning, acknowledgeWarningsBulk } from '../services/api';
 import McuNameDialog from './dialogs/McuNameDialog';
@@ -39,10 +42,6 @@ type PinUse = {
 
 function isPinParam(paramName: string): boolean {
   return PIN_PARAM_NAMES.has(paramName) || paramName.endsWith('_pin');
-}
-
-function basename(filename: string): string {
-  return filename.replace(/^.*[\\/]/, '');
 }
 
 /** Build a map of pin value → list of sections using it (excluding inversion prefix) */
@@ -137,6 +136,10 @@ export default function SettingsPanel() {
   const [mcuNamePrompt, setMcuNamePrompt] = useState<{
     nodeId: string;
     purpose: 'demote';  // old primary needs a name
+    // MCU being made primary — its name disappears from the project, so the
+    // demote-confirm step must strip its pin prefix project-wide AFTER the
+    // demote side has prefixed the old primary's bare pins (ordering law).
+    promotedMcuName: string;
   } | null>(null);
   const mcuNameMotion = useDialogMotion(Boolean(mcuNamePrompt));
 
@@ -197,11 +200,11 @@ export default function SettingsPanel() {
 
   const includeParents = useMemo(() => {
     if (!sectionConfigFile) return [] as string[];
-    const targetBasename = basename(sectionConfigFile);
+    const targetBasename = basenameOf(sectionConfigFile);
     return Object.entries(configFiles)
       .filter(([filename, cf]) => (
         filename !== sectionConfigFile
-        && cf.includes.some((includePath) => basename(includePath) === targetBasename)
+        && cf.includes.some((includePath) => basenameOf(includePath) === targetBasename)
       ))
       .map(([filename]) => filename);
   }, [sectionConfigFile, configFiles]);
@@ -210,9 +213,9 @@ export default function SettingsPanel() {
     if (!sectionConfigFile) return null;
     if (includeParents.length === 0) return `Defined in ${sectionConfigFile}`;
     if (includeParents.length === 1) {
-      return `Defined in ${sectionConfigFile} via [include ${basename(sectionConfigFile)}] from ${includeParents[0]}`;
+      return `Defined in ${sectionConfigFile} via [include ${basenameOf(sectionConfigFile)}] from ${includeParents[0]}`;
     }
-    return `Defined in ${sectionConfigFile} via [include ${basename(sectionConfigFile)}] from ${includeParents.join(', ')}`;
+    return `Defined in ${sectionConfigFile} via [include ${basenameOf(sectionConfigFile)}] from ${includeParents.join(', ')}`;
   }, [sectionConfigFile, includeParents]);
 
   // Pin conflict detection
@@ -349,14 +352,13 @@ export default function SettingsPanel() {
     const existingSections = configFiles[filename]?.sections || targetConfigSections;
     const draft = buildUniqueSectionDraft(sectionType, displayName, schemaDef, existingSections);
     addSubComponentNode(selectedNodeId, draft.sectionType, draft.label, draft.fullHeader, filename);
-    addSection(filename, {
-      section_type: draft.sectionType,
-      section_name: draft.sectionName,
-      full_header: draft.fullHeader,
-      line_number: 0,
-      params: [],
-      header_comments: [],
-    });
+    // #74: the panel's add paths follow the same law as the add-menu — the
+    // section's own type picks the schema (a stacked stepper renumbers to a
+    // variant whose schema differs), the requested type is the fallback.
+    // Required params land as present-but-empty so the validator can anchor
+    // "Empty value for 'x'" to a line instead of a location-less missing.
+    // #94: through the ONE payload helper shared with the add-menu.
+    addSection(filename, sectionDraftPayload(schemas, draft, schemaDef));
     // Keep menu open for multi-select
   }, [selectedNodeId, schemas, addSubComponentNode, addSection, hwData, activeFile, configFiles, targetConfigSections]);
 
@@ -375,14 +377,9 @@ export default function SettingsPanel() {
     const existingSections = configFiles[filename]?.sections || targetConfigSections;
     const draft = buildUniqueSectionDraft(sectionType, displayName, schemaDef, existingSections);
     addFeatureNode(selectedNodeId, draft.sectionType, draft.label, draft.fullHeader, filename);
-    addSection(filename, {
-      section_type: draft.sectionType,
-      section_name: draft.sectionName,
-      full_header: draft.fullHeader,
-      line_number: 0,
-      params: [],
-      header_comments: [],
-    });
+    // #74/#94: same materialize-on-add law and same payload helper as the
+    // sub-component path.
+    addSection(filename, sectionDraftPayload(schemas, draft, schemaDef));
     // Keep menu open for multi-select
   }, [selectedNodeId, schemas, addFeatureNode, addSection, hwData, activeFile, configFiles, targetConfigSections, hasFeatureSectionType]);
 
@@ -484,6 +481,14 @@ export default function SettingsPanel() {
   // Toggle primary MCU - handles pin prefix updates, MCU section renaming, and config file renaming
   const handleTogglePrimary = useCallback(() => {
     if (!selectedNodeId) return;
+    // #66 follow-up (Cliff 2026-12-28): the primary card's button is
+    // display-only. The demote-only path below used planPrimarySwap with NO
+    // promote counterpart — it renamed printer.cfg to {name}.cfg and nothing
+    // took the name, leaving a project with no printer.cfg, which Klipper
+    // cannot load. Primary now moves only via another card's Set as Primary,
+    // whose swap renames printer.cfg onto the new file (printer.cfg-always-
+    // exists law). No pushHistory for a no-op click either (undo law).
+    if ((hwData as Record<string, unknown>)?.isPrimary) return;
     useGraphStore.getState().pushHistory();
     const currentIsPrimary = (hwData as Record<string, unknown>)?.isPrimary as boolean;
     const { renameConfigFile } = useConfigStore.getState();
@@ -499,7 +504,10 @@ export default function SettingsPanel() {
         newConfigFile,
         nodes,
       });
-      for (const r of plan.renames) renameConfigFile(r.from, r.to);
+      applyRenames(plan, renameConfigFile);
+      // #95: same-file promotes rename nothing (printer.cfg must survive) —
+      // the headerSwap is what actually moves [mcu].
+      applyHeaderSwap(plan, useConfigStore.getState().configFiles, updateConfigFile);
       applyNodeUpdates(plan, (nodeId, data) => updateNodeData(nodeId, data as Partial<AppNode['data']>));
       applyGroupChildRenames(plan, nodes, (nodeId, data) => updateNodeData(nodeId, data as Partial<AppNode['data']>));
     };
@@ -523,10 +531,14 @@ export default function SettingsPanel() {
           // Old primary has no MCU name — need to prompt for one before proceeding
           updateNodeData(selectedNodeId, { isPrimary: true } as Partial<AppNode['data']>);
           updateNodeData(oldPrimary.id, { isPrimary: false } as Partial<AppNode['data']>);
-          setMcuNamePrompt({ nodeId: oldPrimary.id, purpose: 'demote' });
 
-          // Promote the new primary: strip its MCU prefix
           const newMcuName = (newNodeData?.mcuName as string) || '';
+          setMcuNamePrompt({ nodeId: oldPrimary.id, purpose: 'demote', promotedMcuName: newMcuName });
+
+          // Promote the new primary: header + own-file prefix strip. The
+          // PROJECT-wide strip of this MCU's prefix is deliberately deferred
+          // to handleMcuNameConfirm — it must run after the demote side
+          // prefixes the old primary's bare pins (prefix-first-then-strip).
           if (newMcuName) {
             applyMcuNameChange(selectedNodeId, newMcuName, '');
           }
@@ -546,7 +558,7 @@ export default function SettingsPanel() {
           newConfigFile,
           nodes,
         });
-        for (const r of plan.renames) renameConfigFile(r.from, r.to);
+        applyRenames(plan, renameConfigFile);
         applyNodeUpdates(plan, (nodeId, data) => updateNodeData(nodeId, data as Partial<AppNode['data']>));
         applyGroupChildRenames(plan, nodes, (nodeId, data) => updateNodeData(nodeId, data as Partial<AppNode['data']>));
       }
@@ -557,10 +569,6 @@ export default function SettingsPanel() {
         applyMcuNameChange(selectedNodeId, newMcuName, '');
       }
       updateNodeData(selectedNodeId, { isPrimary: true } as Partial<AppNode['data']>);
-    } else {
-      // DEMOTING this node from primary — need an MCU name
-      setMcuNamePrompt({ nodeId: selectedNodeId, purpose: 'demote' });
-      updateNodeData(selectedNodeId, { isPrimary: false } as Partial<AppNode['data']>);
     }
   }, [selectedNodeId, hwData, nodes, updateNodeData, applyMcuNameChange]);
 
@@ -598,9 +606,26 @@ export default function SettingsPanel() {
           : '',
         nodes,
       });
-      for (const r of plan.renames) renameConfigFile(r.from, r.to);
+      applyRenames(plan, renameConfigFile);
+      applyHeaderSwap(plan, useConfigStore.getState().configFiles, updateConfigFile); // #95
       applyNodeUpdates(plan, (nodeId, data) => updateNodeData(nodeId, data as Partial<AppNode['data']>));
       applyGroupChildRenames(plan, nodes, (nodeId, data) => updateNodeData(nodeId, data as Partial<AppNode['data']>));
+
+      // Cliff dogfood bug 2026-12-29: promotion deleted the promoted MCU's
+      // NAME but not the `Name:` pin references living in the DEMOTED file
+      // (they were never the promoted node's own file or child files), so
+      // step_pin: EBBCan:gpio18 survived as a dangling reference. Strip the
+      // promoted prefix across EVERY file — here, last, after the demote
+      // side's prefix pass and the renames (prefix-first-then-strip law).
+      if (mcuNamePrompt.promotedMcuName) {
+        const cs = useConfigStore.getState();
+        const stripped = stripMcuPrefixProjectWide(cs.configFiles, mcuNamePrompt.promotedMcuName, cs.schemas);
+        for (const filename of Object.keys(stripped)) {
+          if (stripped[filename] === cs.configFiles[filename]) continue;
+          cs.updateConfigFile(filename, stripped[filename]);
+          void cs.revalidateFile(filename);
+        }
+      }
     }
 
     setMcuNamePrompt(null);
@@ -861,13 +886,13 @@ export default function SettingsPanel() {
           <div className="flex-1 overflow-y-auto">
             <div className="p-3 space-y-2">
               {(['usb', 'canbus', 'uart'] as const).map((type) => {
-                // Params that should be active for each comm type
-                const SERIAL_PARAMS = ['serial', 'baud'];
-                const CANBUS_PARAMS = ['canbus_uuid', 'canbus_interface'];
                 return (
                   <button
                     key={type}
                     onClick={() => {
+                      // #A8: clicking the ALREADY-ACTIVE type is a no-op — it must
+                      // not even arm undo (same law as the reparent/remove guards).
+                      if (type === commType) return;
                       useGraphStore.getState().pushHistory();
                       updateEdgeData(selectedEdgeId, { commType: type } as Partial<AppEdge['data']>);
                       // Toggle MCU params: comment/uncomment based on selected comm type.
@@ -875,34 +900,14 @@ export default function SettingsPanel() {
                       // detect field are the only visible difference between them.
                       // Serial params are only touched when the selected type
                       // actually differs (CAN ⇄ serial-family): switching to CAN
-                      // comments serials; switching back restores ONE serial only
-                      // if none is active — never uncomment a second serial, which
-                      // would silently swap which device is in use.
+                      // comments the serial family AND restart_method (#76);
+                      // switching back restores EVERY commented serial/baud when
+                      // none is active. The full decision table lives in commToggleOps.
                       if (mcuSection && targetConfigFile) {
                         const wantSerial = type === 'usb' || type === 'uart';
                         const wantCanbus = type === 'canbus';
-                        const serialParams = mcuSection.params.filter((p) => SERIAL_PARAMS.includes(p.key) && p.key !== '_comment_');
-                        const activeSerialCount = serialParams.filter((p) => !p.is_commented_out).length;
-                        for (const param of mcuSection.params) {
-                          if (param.key === '_comment_') continue;
-                          if (CANBUS_PARAMS.includes(param.key)) {
-                            // Ensure canbus params exist and are uncommented for CAN
-                            if (wantCanbus && param.is_commented_out) {
-                              toggleParamCommented(targetConfigFile, mcuSection.full_header, param.key);
-                            } else if (!wantCanbus && !param.is_commented_out) {
-                              toggleParamCommented(targetConfigFile, mcuSection.full_header, param.key);
-                            }
-                          } else if (SERIAL_PARAMS.includes(param.key)) {
-                            // CAN: comment every serial/baud param.
-                            if (wantCanbus && !param.is_commented_out) {
-                              toggleParamCommented(targetConfigFile, mcuSection.full_header, param.key);
-                            } else if (wantSerial && activeSerialCount === 0 && param.is_commented_out) {
-                              // Back from CAN with no active serial: restore the
-                              // first commented one only. If a serial is already
-                              // active, leave everything untouched.
-                              toggleParamCommented(targetConfigFile, mcuSection.full_header, param.key);
-                            }
-                          }
+                        for (const key of commToggleOps(mcuSection.params, type)) {
+                          toggleParamCommented(targetConfigFile, mcuSection.full_header, key);
                         }
                         // Add missing params for the selected comm type
                         const existingKeys = new Set(mcuSection.params.map((p) => p.key));
@@ -983,8 +988,8 @@ export default function SettingsPanel() {
       const srcFile = (srcNode?.data as Record<string, unknown> | undefined)?.configFile as string | undefined;
       const tgtFile = (tgtNode?.data as Record<string, unknown> | undefined)?.configFile as string | undefined;
       // Include direction: the primary file includes the non-primary one
-      const srcIsPrimary = !!(srcNode?.data as Record<string, unknown> | undefined)?.isPrimary || srcFile === 'printer.cfg';
-      const tgtIsPrimary = !!(tgtNode?.data as Record<string, unknown> | undefined)?.isPrimary || tgtFile === 'printer.cfg';
+      const srcIsPrimary = !!(srcNode?.data as Record<string, unknown> | undefined)?.isPrimary || basenameOf(srcFile ?? '') === 'printer.cfg';
+      const tgtIsPrimary = !!(tgtNode?.data as Record<string, unknown> | undefined)?.isPrimary || basenameOf(tgtFile ?? '') === 'printer.cfg';
       const includingFile = srcIsPrimary && !tgtIsPrimary ? srcFile : tgtFile;
       const includedFile = srcIsPrimary && !tgtIsPrimary ? tgtFile : srcFile;
       return (
@@ -1050,7 +1055,7 @@ export default function SettingsPanel() {
                 useGraphStore.getState().removeEdge(configEdge.id);
                 // Comment out the include in the primary file (direction-agnostic)
                 if (srcFile && tgtFile && srcFile !== tgtFile) {
-                  const srcIsPrimary2 = !!(srcNode?.data as Record<string, unknown> | undefined)?.isPrimary || srcFile === 'printer.cfg';
+                  const srcIsPrimary2 = !!(srcNode?.data as Record<string, unknown> | undefined)?.isPrimary || basenameOf(srcFile ?? '') === 'printer.cfg';
                   if (srcIsPrimary2) {
                     useConfigStore.getState().removeInclude(srcFile, tgtFile);
                   } else {

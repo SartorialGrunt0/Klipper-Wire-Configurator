@@ -56,6 +56,3 @@ export const ISSUE_MARKER: Record<IssueSeverity, IssueMarkerSpec> = {
   },
 };
 
-export function issueSeverityOf(severity: string): IssueSeverity {
-  return severity === 'error' || severity === 'warning' ? severity : 'info';
-}

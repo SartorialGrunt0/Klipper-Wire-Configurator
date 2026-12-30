@@ -4,11 +4,13 @@ import { useConfigStore } from '../../stores/configStore';
 import { useGraphStore } from '../../stores/graphStore';
 import { useValidationSettingsStore } from '../../stores/validationSettingsStore';
 import * as api from '../../services/api';
+import { exportConfigText } from '../../utils/exportConfig';
 import { buildProjectGraph } from '../../utils/graphBuilder';
 import { filterFindings } from '../../utils/validationVisibility';
 import { restoreLayoutAfterRebuild } from '../../utils/layoutPersistence';
 import { loadProjectIntoStores } from '../../services/graphSync';
 import { buildInitialSelection, findOverlappingFiles } from '../../utils/importSelection';
+import { basenameOf } from '../../utils/pathName';
 import { countChangedLines, createConfigPatch } from '../../utils/configDiff';
 import type { ConfigFile } from '../../types/config';
 import Modal, { DialogHeader } from '../Modal';
@@ -137,7 +139,7 @@ export default function ImportDialog({ onClose, motion }: ImportDialogProps) {
           hasChanges = true; // brand-new file = pending addition
           break;
         }
-        const current = await api.exportConfig(fileResult.config);
+        const current = await exportConfigText(fileResult.config);
         if (countChangedLines(createConfigPatch(filename, original, current)) > 0) {
           hasChanges = true;
           break;
@@ -218,8 +220,7 @@ export default function ImportDialog({ onClose, motion }: ImportDialogProps) {
         );
         for (const entry of cfgEntries) {
           const blob = await entry.async('blob');
-          const basename = entry.name.split('/').pop() ?? entry.name;
-          cfgFiles.push(new File([blob], basename, { type: 'text/plain' }));
+          cfgFiles.push(new File([blob], basenameOf(entry.name), { type: 'text/plain' }));
         }
       } catch {
         // Unreadable/corrupt zip — fall through; if no .cfg files survive,
@@ -512,7 +513,7 @@ export default function ImportDialog({ onClose, motion }: ImportDialogProps) {
               <div className="space-y-1 text-xs">
                 <div className="flex items-center gap-2">
                   <span className="text-[var(--color-text-secondary)]">Main file:</span>
-                  <span className="font-mono text-[var(--color-text-primary)]">{projectSummary.mainFile.replace(/^.*[\\/]/, '')}</span>
+                  <span className="font-mono text-[var(--color-text-primary)]">{basenameOf(projectSummary.mainFile)}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-[var(--color-text-secondary)]">MCUs:</span>

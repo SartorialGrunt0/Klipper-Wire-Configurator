@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ConfigFile, ConfigParam, ConfigSection, ValidationResult } from '@/types/config';
+import type { ConfigFile, ValidationResult } from '@/types/config';
 import { useConfigStore } from '@/stores/configStore';
 import { planApprovedEditApply } from '@/utils/approvalApply';
 import { configFile as makeConfigFile, configParam as makeParam, configSection as makeSection } from '@/test-utils/factories';

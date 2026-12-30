@@ -59,8 +59,3 @@ export function ackKindForSection(
   return registry ? 'registry' : null;
 }
 
-export function sectionHasAcknowledgeableWarning(
-  issues: ReadonlyArray<Pick<{ severity: string; code?: string }, 'severity' | 'code'>>,
-): boolean {
-  return ackKindForSection(issues) !== null;
-}

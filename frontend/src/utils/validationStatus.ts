@@ -1,4 +1,3 @@
-import type { ValidationError } from '../types/config';
 import type { ValidationStatus } from '../types/graph';
 
 export function combineValidationStatuses(
@@ -9,18 +8,6 @@ export function combineValidationStatuses(
   return 'valid';
 }
 
-export function sectionValidationStatus(
-  errors: ValidationError[],
-  sectionHeader: string,
-): ValidationStatus {
-  let status: ValidationStatus = 'valid';
-  for (const issue of errors) {
-    if (issue.section !== sectionHeader) continue;
-    if (issue.severity === 'error') return 'error';
-    if (issue.severity === 'warning') status = 'warning';
-  }
-  return status;
-}
 
 /**
  * Dot model for graph nodes and list rows: a dot means "there is something

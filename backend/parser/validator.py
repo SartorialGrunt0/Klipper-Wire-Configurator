@@ -11,7 +11,6 @@ Checks for:
 """
 from __future__ import annotations
 
-import glob
 import os
 
 from parser.config_parser import ConfigFile, ConfigSection
@@ -176,28 +175,26 @@ def _include_self_reference(config: ConfigFile) -> ValidationError | None:
     self-include never terminates and the printer cannot start. Cross-file
     loops need the project pass (`_check_include_cycles`); a self-include is
     visible from ONE file, so it is caught here — and therefore on every
-    validation path, including single-file editor validation.
+    validation path, including single-file editor validation. The
+    include-line scan is the shared `project_checks._active_include_lines`
+    law (#96).
     """
     own = _basename(config.filename)
     if not own:
         return None
-    for section in config.sections:
-        if section.section_type != "include" or section.is_commented_out:
-            continue
-        spec = section.section_name.strip()
-        if not spec or glob.has_magic(spec):
-            continue
+    for _holder, line_number, full_header, spec in (
+            project_checks._active_include_lines({config.filename: config})):
         if _basename(spec) == own:
             return ValidationError(
                 severity="error",
-                section=section.full_header,
+                section=full_header,
                 param="",
                 message=(
                     f"[include {spec}] makes {own} include itself — Klipper "
                     "loads includes recursively, so this file can never "
                     "finish loading. Remove that include line."
                 ),
-                line_number=section.line_number,
+                line_number=line_number,
                 code="include_cycle",
             )
     return None
@@ -500,6 +497,19 @@ def _check_mcu_communication(ctx: _FileCheckContext, section: ConfigSection) -> 
     if section.section_type != "mcu":
         return
     active_params = ctx.active_params
+    # Param findings anchor on THEIR line (house pattern: _unknown_param_-
+    # finding, gcode_scan, hardware_checks pass param.line_number, and the
+    # UI's resolveIssueLine trusts any backend line > 0 — a section number
+    # here would pin the gutter dot to the header forever). Which
+    # occurrence of a duplicated key is active is NOT decided here anymore:
+    # ConfigSection.active_param_map (getlast, Klipper override semantics)
+    # is the one definition, shared with every other consumer (#93).
+    active_param_objs = section.active_param_map()
+
+    def _param_line(key: str) -> int:
+        p = active_param_objs.get(key)
+        return p.line_number if p is not None and p.line_number else section.line_number
+
     has_serial = "serial" in active_params
     has_baud = "baud" in active_params
     has_canbus = "canbus_uuid" in active_params
@@ -509,9 +519,10 @@ def _check_mcu_communication(ctx: _FileCheckContext, section: ConfigSection) -> 
             section=section.full_header,
             param="serial",
             message="Cannot specify both 'serial' and 'canbus_uuid'. Use one communication method.",
-            line_number=section.line_number,
+            line_number=_param_line("serial"),
         ))
     elif not has_serial and not has_canbus:
+        # No param line exists to point at — the header is the honest anchor.
         ctx.result.errors.append(ValidationError(
             severity="error",
             section=section.full_header,
@@ -525,8 +536,41 @@ def _check_mcu_communication(ctx: _FileCheckContext, section: ConfigSection) -> 
             section=section.full_header,
             param="baud",
             message="Cannot specify 'baud' when 'canbus_uuid' is set. Baud only applies to serial connections.",
-            line_number=section.line_number,
+            line_number=_param_line("baud"),
         ))
+    # #76: the four SILENT startup-fails. Present-but-empty IS specified in
+    # Klipper ('' is not None — mcu.py), and emptiness is judged in whichever
+    # branch is LIVE, so the values come from section.params (active_params is
+    # a set of NAMES only, see validator._FileCheckContext).
+    active_values = {k: (p.value or "") for k, p in active_param_objs.items()}
+    if has_canbus:
+        # Klipper's CAN branch takes over whenever canbus_uuid is PRESENT (even
+        # empty, '' is not None — mcu.py), so these options are live and MUST
+        # have values.
+        if not active_values.get("canbus_uuid", "").strip():
+            ctx.result.errors.append(ValidationError(
+                severity="error", section=section.full_header, param="canbus_uuid",
+                message="Empty value for 'canbus_uuid'. Klipper fails at startup "
+                        "(Invalid CAN uuid) — fill in a UUID or comment the line out.",
+                line_number=_param_line("canbus_uuid")))
+        if "canbus_interface" in active_values and not active_values["canbus_interface"].strip():
+            ctx.result.errors.append(ValidationError(
+                severity="error", section=section.full_header, param="canbus_interface",
+                message="Empty value for 'canbus_interface'. Klipper fails at startup "
+                        "(Unable to open CAN port) — name the interface (e.g. can0) or comment it out.",
+                line_number=_param_line("canbus_interface")))
+        if "restart_method" in active_values:
+            ctx.result.errors.append(ValidationError(
+                severity="error", section=section.full_header, param="restart_method",
+                message="Cannot specify 'restart_method' when 'canbus_uuid' is set. "
+                        "restart_method applies only to serial connections (comment it out).",
+                line_number=_param_line("restart_method")))
+    elif has_serial and not active_values.get("serial", "").strip():
+        ctx.result.errors.append(ValidationError(
+            severity="error", section=section.full_header, param="serial",
+            message="Empty value for 'serial'. Klipper fails at startup "
+                    "(Unable to open serial port) — set the device path (e.g. /dev/serial/by-id/...).",
+            line_number=_param_line("serial")))
 
 
 def _unknown_param_finding(sec_def: SectionDef, section: ConfigSection, param) -> ValidationError:
@@ -989,6 +1033,7 @@ def _check_missing_includes(
     results: dict[str, ValidationResult],
     active_files: set[str],
     all_basenames: set[str],
+    include_lines: list[tuple[str, int, str, str]] | None = None,
 ) -> None:
     # Check that non-glob [include] targets exist in the loaded project
     # (F19). A plain missing include is a Klipper startup hard-fail
@@ -999,40 +1044,37 @@ def _check_missing_includes(
     # exactly where Klipper would have looked. KWC often loads a PARTIAL
     # import, where the file may exist on disk; the save-gate wording
     # ("will *likely* prevent Klipper from starting") keeps that honest.
-    # Globs are never flagged: a glob that matches nothing is legal in
-    # Klipper (glob.has_magic) and can never be "resolved" in-memory.
-    for filename, config in configs.items():
-        if filename not in active_files:
-            continue
-        for section in config.sections:
-            if section.section_type != "include" or section.is_commented_out:
-                continue
-            spec = section.section_name.strip()
-            if not spec or glob.has_magic(spec):
-                continue
-            if _basename(spec) not in all_basenames:
-                include_dir = os.path.dirname(filename.replace("\\", "/"))
-                resolved = (
-                    f"{include_dir}/{spec}" if include_dir else spec
-                )
-                message = (
-                    f"Include file '{resolved}' was not found in the "
-                    "loaded project."
-                )
-                hardware_checks.emit_error_once(results[filename], ValidationError(
-                    severity="error",
-                    section=section.full_header,
-                    param="",
-                    message=message,
-                    line_number=section.line_number,
-                    code="missing_include",
-                ))
+    # Globs are never flagged: they name patterns and can never be
+    # "resolved" in-memory — the shared _active_include_lines scan already
+    # drops them; `include_lines` is the orchestrator's one pre-walked scan
+    # (#96), falling back to walking the project here when not supplied.
+    lines = (include_lines if include_lines is not None
+             else project_checks._active_include_lines(configs, active_files))
+    for holder, line_number, full_header, spec in lines:
+        if _basename(spec) not in all_basenames:
+            include_dir = os.path.dirname(holder.replace("\\", "/"))
+            resolved = (
+                f"{include_dir}/{spec}" if include_dir else spec
+            )
+            message = (
+                f"Include file '{resolved}' was not found in the "
+                "loaded project."
+            )
+            hardware_checks.emit_error_once(results[holder], ValidationError(
+                severity="error",
+                section=full_header,
+                param="",
+                message=message,
+                line_number=line_number,
+                code="missing_include",
+            ))
 
 
 def _append_include_cycle_findings(
     configs: dict[str, ConfigFile],
     results: dict[str, ValidationResult],
     active_files: set[str],
+    include_lines: list[tuple[str, int, str, str]] | None = None,
 ) -> None:
     # Circular includes: Klipper resolves [include] recursively with no
     # visited-set guard, so A -> B -> A never terminates and the printer
@@ -1042,8 +1084,16 @@ def _append_include_cycle_findings(
     # Phase-5 parity sweep 2026-09-24). Deterministic graph walk over the
     # loaded project; the finding is anchored on the file+line holding the
     # edge that closes the cycle, and names the whole loop so the fix is
-    # obvious. Globs are skipped, exactly as in the missing-include pass.
-    for filename, finding in project_checks._check_include_cycles(configs, active_files):
+    # obvious. Both passes below consume the ONE include-line scan (#96)
+    # instead of each re-walking every section.
+    for filename, finding in project_checks._check_include_cycles(
+            configs, active_files, include_lines):
+        results[filename].errors.append(finding)
+    # #75: the same load-twice failure mode reached through TWO HOLDERS on
+    # one file instead of a loop (UI re-home law's validation mirror). Same
+    # seam, same active-only, non-commented edge model.
+    for filename, finding in project_checks._check_include_single_source(
+            configs, active_files, include_lines):
         results[filename].errors.append(finding)
 
 
@@ -1132,9 +1182,17 @@ def validate_project_configs(configs: dict[str, ConfigFile], *,
 
     _emit_kinematics_warnings(results, configs, active_files)
 
-    _check_missing_includes(configs, results, active_files, all_basenames)
+    # C-96: ONE scan of the project's active include lines feeds the
+    # missing-include, cycle and single-source passes; each used to
+    # re-walk every section with its own copy of the filter.
+    include_lines = list(project_checks._active_include_lines(
+        configs, active_files))
 
-    _append_include_cycle_findings(configs, results, active_files)
+    _check_missing_includes(configs, results, active_files, all_basenames,
+                            include_lines)
+
+    _append_include_cycle_findings(configs, results, active_files,
+                                   include_lines)
 
     _check_cross_file_pins(configs, results, active_files)
 

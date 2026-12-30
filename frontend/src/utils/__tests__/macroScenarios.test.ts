@@ -5,7 +5,7 @@ import {
   executeSimulationStep,
   executeStandaloneCommand,
 } from '@/utils/gcodeSimulator';
-import type { ConfigFile, ConfigParam, ConfigSection } from '@/types/config';
+import type { ConfigFile, ConfigSection } from '@/types/config';
 import type { MachineProfile, MacroSourceItem, SimulationStep } from '@/types/macroDesigner';
 import { configFile as makeConfigFile, configParam as makeParam, configSection, machineProfile, macroSource } from '@/test-utils/factories';
 

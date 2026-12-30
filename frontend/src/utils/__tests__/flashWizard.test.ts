@@ -26,7 +26,7 @@ import {
   stepRowsFromStatus,
   undetectedSavedProfiles,
 } from '@/utils/flashWizard';
-import type { NativeFlashArtifact, NativeFlashField, NativeFlashJobStatus, NativeFlashProfileSummary } from '@/services/api';
+import type { NativeFlashArtifact, NativeFlashField, NativeFlashJobStatus } from '@/services/api';
 import { flashProfileSummary as makeProfile } from '@/test-utils/factories';
 
 function makeStatus(overrides: Partial<NativeFlashJobStatus>): NativeFlashJobStatus {

@@ -9,6 +9,8 @@
 
 import type { ConfigFile, ConfigSection, ConfigParam, SectionSchema, ValidationResult } from '../types/config';
 import type { HardwareType, CommunicationType } from '../types/config';
+import { buildReachableIncludes, resolveIncludeKey } from './configReachability';
+import { basenameOf } from './pathName';
 import { getBoardTypeMarker } from './boardTypeMarker';
 import { filterValidationMap } from './validationVisibility';
 import { useValidationSettingsStore } from '../stores/validationSettingsStore';
@@ -41,7 +43,8 @@ interface GraphStore {
   addCommunicationEdge: (sourceId: string, targetId: string, commType: CommunicationType, sourceHandle?: string, targetHandle?: string, isNotIncluded?: boolean) => string;
   updateNodeData: (id: string, data: Record<string, unknown>) => void;
   toggleHardwareCollapse: (id: string) => void;
-  autoArrange: () => void;
+  /** #89: layout-only arrange for rebuild paths — the old autoArrange(false). */
+  arrangeStructurally: () => void;
 }
 
 /** Info about a discovered MCU across the project */
@@ -121,15 +124,10 @@ function detectMcuReference(section: ConfigSection, mcuNames: string[]): string 
  * Determine the main config file from a set of files.
  * Priority: printer.cfg > file with most [include] directives > file with unnamed [mcu] > first file.
  */
-/** Strip any leading path components and return just the basename. */
-function basename(filename: string): string {
-  return filename.replace(/^.*[\\/]/, '');
-}
-
 function findMainFile(configs: Record<string, ConfigFile>): string {
   const filenames = Object.keys(configs);
   // 1. printer.cfg always wins (match by basename in case browser adds a path prefix)
-  const printerKey = filenames.find((fn) => basename(fn) === 'printer.cfg');
+  const printerKey = filenames.find((fn) => basenameOf(fn) === 'printer.cfg');
   if (printerKey) return printerKey;
   // 2. File with the most includes (it's the root)
   let maxIncludes = -1;
@@ -211,18 +209,15 @@ export function buildProjectGraph(
 
   const mainFile = findMainFile(activeConfigs);
 
-  // Pre-compute included files set (files reachable from main config via active includes).
-  // We store BASENAMES only so that path-prefixed filenames (from webkitdirectory uploads)
-  // still match correctly.
-  const mainConfig = activeConfigs[mainFile];
-  const includedBasenames = new Set<string>([basename(mainFile)]);
-  if (mainConfig) {
-    for (const inc of mainConfig.includes) {
-      includedBasenames.add(basename(inc));
-    }
-  }
+  // Pre-compute included files set (files reachable from the main config via
+  // active includes TRANSITIVELY — Klipper resolves [include] recursively, so
+  // the flat main-file set under-reported and #78 disabled transitively-
+  // included boards). Helper shared with the sync/memo consumers (#78).
+  // Globs stay literal — documented conservative limit (rev-2 F14).
+  // BASENAMES only, so path-prefixed filenames (webkitdirectory uploads) match.
+  const includedBasenames = buildReachableIncludes(activeConfigs, mainFile);
   /** Returns true if the given filename is reachable from the main config. */
-  const isIncluded = (filename: string): boolean => includedBasenames.has(basename(filename));
+  const isIncluded = (filename: string): boolean => includedBasenames.has(basenameOf(filename));
 
   // ── Phase 1: Discover all MCU sections across all files ──────────
   const mcuInfos: McuInfo[] = [];
@@ -331,9 +326,99 @@ export function buildProjectGraph(
   // ── Phase 3: Map files to owner hardware & create include edges ──
   const fileOwner = new Map<string, string>(); // filename → hardware nodeId
 
-  // Primary MCU is the unnamed [mcu] or first non-SBC
-  const primaryMcu = mcuByName.get('') || nonSbcInfos[0] || mcuInfos[0];
+  // Primary MCU is the unnamed [mcu] or the first non-SBC by KLIPPER DECLARE
+  // ORDER — include DFS from the root file. Klipper expands [include] IN
+  // PLACE (configfile.py _parse_config buffers lines up to each include and
+  // parses them as a unit), so a file's own sections written AFTER an include
+  // parse after the include's contents; a file-granular DFS matches its linear
+  // order exactly when includes trail the file's sections (the common
+  // layout). An include placed above a file's remaining named MCU can
+  // diverge — star is UI identity only, worst case benign. Object.entries
+  // order is file-LISTING order (alphabetical on a host load), which let an
+  // alphabetically-early include steal the star from the root board (#66 D2
+  // tie-break: "first-declared named MCU").
+  const declaredOrder = (() => {
+    const order: string[] = [];
+    const seen = new Set<string>();
+    const keys = Object.keys(activeConfigs);
+    const visit = (fileKey: string) => {
+      if (seen.has(fileKey)) return;
+      seen.add(fileKey);
+      order.push(fileKey);
+      for (const inc of activeConfigs[fileKey]?.includes ?? []) {
+        const hit = resolveIncludeKey(keys, inc);
+        if (hit) visit(hit);
+      }
+    };
+    visit(mainFile);
+    for (const k of keys) visit(k); // never-referenced files trail in listing order
+    return order;
+  })();
+  const firstDeclaredNonSbc = declaredOrder
+    .flatMap((f) => mcuInfos.filter((m) => m.sourceFile === f))
+    .find((m) => m.hwType !== 'sbc');
+  const primaryMcu = mcuByName.get('') || firstDeclaredNonSbc || nonSbcInfos[0] || mcuInfos[0];
+  // #66: the star marks the node this resolution ALREADY picks — the flag
+  // catches up to the de facto truth for named-only projects (idempotent with
+  // the unnamed rule in the loop above; an SBC never wins, so an SBC-only
+  // project keeps its flagless degenerate floor).
+  if (primaryMcu.hwType !== 'sbc') {
+    graphStore.updateNodeData(primaryMcu.nodeId, { isPrimary: true });
+  }
   const sbcMcu = sbcInfos[0];
+
+  // ── Nearest-MCU-ancestor resolution (#A3) ──────────────────────────
+  // Reverse include graph over ALL files (every holderFile's ACTIVE [include]
+  // patterns, resolved by exact key or basename). The old passes iterated only
+  // printer.cfg's DIRECT includes / only files that DECLARE an MCU, so a board
+  // hanging under an MCU-less middle file (printer.cfg → extras.cfg →
+  // board.cfg) got neither a mirror edge nor the right file owner.
+  const parentsOf = new Map<string, string[]>();
+  for (const holderFile of activeFilenames) {
+    for (const inc of activeConfigs[holderFile]?.includes ?? []) {
+      // C-88: shared rule — exact key or basename equality (the old inline
+      // endsWith('/base') clauses are a subset of basename equality).
+      const matchedFile = resolveIncludeKey(activeFilenames, inc);
+      if (!matchedFile || matchedFile === holderFile) continue;
+      const list = parentsOf.get(matchedFile);
+      if (list) list.push(holderFile);
+      else parentsOf.set(matchedFile, [holderFile]);
+    }
+  }
+  const mcusByFile = new Map<string, McuInfo[]>();
+  for (const mcu of mcuInfos) {
+    const list = mcusByFile.get(mcu.sourceFile);
+    if (list) list.push(mcu);
+    else mcusByFile.set(mcu.sourceFile, [mcu]);
+  }
+  /**
+   * Node of the nearest ancestor file (BFS over reverse includes, cycle-safe)
+   * that declares an MCU. The primary file is the chain ROOT: reaching it
+   * resolves to the primary MCU node even when its [mcu] lives elsewhere
+   * (named-mainboard projects, #66). Undefined = no chain reaches an MCU.
+   */
+  const nearestMcuHolderNode = (fromFile: string): string | undefined => {
+    const visited = new Set<string>([fromFile]);
+    const queue: string[] = [...(parentsOf.get(fromFile) ?? [])];
+    while (queue.length > 0) {
+      const file = queue.shift() as string;
+      if (visited.has(file)) continue;
+      visited.add(file);
+      const candidates = mcusByFile.get(file);
+      if (candidates && candidates.length > 0) {
+        // Same holder resolution as the old mirror: filter-then-prefer-isPrimary.
+        const holder =
+          candidates.find((m) => m === primaryMcu) ??
+          candidates.find((m) => m.hwType !== 'sbc') ??
+          primaryMcu; // SBC-never-wins (#R2B): an SBC-only non-main file
+        // falls to the primary, never to its own SBC candidate.
+        return holder.nodeId;
+      }
+      if (file === mainFile) return primaryMcu.nodeId;
+      queue.push(...(parentsOf.get(file) ?? []));
+    }
+    return undefined;
+  };
 
   // First pass: files with MCU sections own themselves
   for (const mcu of mcuInfos) {
@@ -342,23 +427,12 @@ export function buildProjectGraph(
     }
   }
 
-  // Second pass: resolve include-only files
-  if (mainConfig) {
-    for (const inc of mainConfig.includes) {
-      const incFilename = inc.replace(/^.*[\\/]/, '');
-      const matchedFile = activeFilenames.find(
-        (fn) => fn === incFilename || fn === inc || fn.endsWith(`/${incFilename}`) || fn.endsWith(`\\${incFilename}`),
-      );
-      if (matchedFile && !fileOwner.has(matchedFile)) {
-        fileOwner.set(matchedFile, primaryMcu.nodeId);
-      }
-    }
-  }
-
-  // Remaining unassigned files → primary MCU (not SBC)
+  // Second pass (#A3): every remaining file attaches to the NEAREST ancestor
+  // file that declares an MCU — the same rule the mirror below uses — and to
+  // the primary MCU node (not SBC) when no include chain reaches one.
   for (const fn of activeFilenames) {
     if (!fileOwner.has(fn)) {
-      fileOwner.set(fn, primaryMcu.nodeId);
+      fileOwner.set(fn, nearestMcuHolderNode(fn) ?? primaryMcu.nodeId);
     }
   }
 
@@ -372,27 +446,43 @@ export function buildProjectGraph(
         if (hasConfigData) {
           // Mark as broken/not-included if the file isn't in printer.cfg's include chain
           // SBC is to the left of MCUs in initial layout → right / left
-          graphStore.addCommunicationEdge(sbcMcu.nodeId, mcu.nodeId, mcu.commType, 'right', 'left', !isIncluded(mcu.sourceFile));
+          // #91: no flag at build time — sync step 5 decides it via
+          // isCommEdgeIncluded, which runs on every rebuild. The old static
+          // !isIncluded(sourceFile) was a third predicate sync overwrote anyway.
+          graphStore.addCommunicationEdge(sbcMcu.nodeId, mcu.nodeId, mcu.commType, 'right', 'left', undefined);
         }
       }
     }
   }
 
-  // Create configuration edges between non-SBC hardware that have [include] relationships
   const allMcuNames = mcuInfos.map((m) => m.name);
-  if (mainConfig) {
-    for (const inc of mainConfig.includes) {
-      const incFilename = inc.replace(/^.*[\\/]/, '');
-      for (const mcu of mcuInfos) {
-        if (mcu.hwType === 'sbc') continue; // SBC edges already handled above
-        if (mcu.sourceFile === incFilename || mcu.sourceFile.endsWith(`/${incFilename}`)) {
-          if (mcu.nodeId !== primaryMcu.nodeId) {
-            // Secondary MCU is to the right of primary in initial layout → left / right
-            graphStore.addConfigurationEdge(mcu.nodeId, primaryMcu.nodeId, mcu.hwType, 'left', 'right');
-          }
-          break;
-        }
-      }
+
+  // Create configuration edges mirroring the ACTIVE [include] directives of
+  // the WHOLE project (#78 rev-2 F01 + review #A3): every file with an MCU
+  // (reachable through MCU-less files or not) attaches to its NEAREST-ANCESTOR
+  // file that declares an MCU — scanning only MCU-declaring holders left
+  // chains like printer.cfg → extras.cfg(no MCU) → board.cfg with NO edge at
+  // boot, so the node-level BFS missed the board and its comm line rendered
+  // disabled. Direction is ALWAYS `included → holder` (plan law 4, mirrors
+  // onConnect); primary-ness only picks WHICH node of the holder file carries
+  // the edge, resolved by filter-then-prefer-isPrimary: the holder file may
+  // host BOTH the primary mainboard and the SBC (graphBuilder inserts the SBC
+  // first — never let it win the edge).
+  {
+    const mirroredPairs = new Set<string>();
+    for (const includedMcu of mcuInfos) {
+      if (includedMcu.hwType === 'sbc') continue;
+      // One mirror per included FILE: its first non-SBC MCU (the old holder
+      // loop resolved the same node when several MCUs share one file).
+      const fileMcus = mcusByFile.get(includedMcu.sourceFile) ?? [];
+      if (fileMcus.find((m) => m.hwType !== 'sbc') !== includedMcu) continue;
+      const holderNodeId = nearestMcuHolderNode(includedMcu.sourceFile);
+      if (!holderNodeId || holderNodeId === includedMcu.nodeId) continue;
+      const pairKey = [includedMcu.nodeId, holderNodeId].sort().join('>');
+      if (mirroredPairs.has(pairKey)) continue;
+      mirroredPairs.add(pairKey);
+      // Secondary MCUs sit right of their holder in the initial layout → left / right
+      graphStore.addConfigurationEdge(includedMcu.nodeId, holderNodeId, includedMcu.hwType, 'left', 'right');
     }
   }
 
@@ -537,7 +627,8 @@ export function buildProjectGraph(
   }
 
   // ── Phase 6: Auto-arrange into radial layout ─────────────────────
-  graphStore.autoArrange();
+  // #79/#89: named layout-only call — builder runs must never arm undo.
+  graphStore.arrangeStructurally();
 }
 
 /**

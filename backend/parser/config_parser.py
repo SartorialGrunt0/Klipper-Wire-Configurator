@@ -39,10 +39,31 @@ class ConfigSection:
         return self.full_header
 
     def get_param(self, key: str) -> Optional[ConfigParam]:
-        for p in self.params:
+        """THE active-param accessor — Klipper getlast semantics (#93).
+
+        RawConfigParser(strict=False) lets a key repeat; the LAST
+        non-commented assignment is the effective value (mcu serial/canbus,
+        gcode bodies, everything). Commented occurrences never participate.
+        Every consumer that asks "which occurrence of a duplicated key is
+        active" must route through here (or active_param_map, which is this
+        rule in bulk form) — never a private scan of self.params.
+        """
+        for p in reversed(self.params):
             if p.key == key and not p.is_commented_out:
                 return p
         return None
+
+    def active_param_map(self) -> dict[str, "ConfigParam"]:
+        """Bulk form of get_param: key -> last active ConfigParam.
+
+        Key order follows first appearance (parameter order); each value is
+        resolved through get_param so the getlast rule lives in exactly one
+        place. Replaces the private `{p.key: p for ...}` copies that used
+        to re-implement it per call site (#76/#93).
+        """
+        keys = list(dict.fromkeys(
+            p.key for p in self.params if not p.is_commented_out))
+        return {k: self.get_param(k) for k in keys}
 
     def get_value(self, key: str, default: str = "") -> str:
         p = self.get_param(key)
