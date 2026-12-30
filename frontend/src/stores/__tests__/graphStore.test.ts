@@ -1749,6 +1749,198 @@ describe('graphStore structure actions', () => {
     )).toBe(false);
   });
 
+describe('syncGraphWithConfig line-shift law (groups survive text edits)', () => {
+  // Product-bug pin (user-reported): a section node's identity is
+  // header#line-number. Deleting a section from the text (or a graph delete
+  // followed by the text view's export+re-parse) shifts every section below
+  // it upward — with pure line-identity matching the sync reads the shifted
+  // sections as "removed" + "added": group nodes lose ALL children and are
+  // deleted, and the sections are re-added as individual nodes. The whole
+  // expanded mainboard ungroups itself. A moved section is the SAME section;
+  // the sync must renumber the node, not delete+re-add it.
+
+  function sec(sectionType: string, sectionName: string, lineNumber: number): ConfigSection {
+    return {
+      section_type: sectionType,
+      section_name: sectionName,
+      full_header: sectionName ? `${sectionType} ${sectionName}` : sectionType,
+      line_number: lineNumber,
+      params:
+        sectionType === 'gcode_macro'
+          ? [{ key: 'gcode', value: `M111 A${sectionName}`, is_commented_out: false, comment: '', separator: ':' }]
+          : [{ key: 'x', value: '1', is_commented_out: false, comment: '', separator: ':' }],
+      header_comments: [], trailing_comments: [], is_commented_out: false,
+    };
+  }
+
+  function cfgWith(sections: ConfigSection[]): ConfigFile {
+    return { filename: 'printer.cfg', sections, includes: [], header_comments: [], raw_text: '' };
+  }
+
+  // Graph as buildProjectGraph would have drawn it from PRE-EDIT text:
+  // printer + force_move cards, a 3-macro group, under the primary board.
+  function builderShapedNodes(preLines: Record<string, number>): AppNode[] {
+    const macroChildren = ['ALPHA', 'BETA', 'GAMMA'].map((name) => ({
+      sectionType: 'gcode_macro',
+      label: `gcode_macro: ${name}`,
+      sectionHeader: `gcode_macro ${name}`,
+      sectionLineNumber: preLines[name],
+      isFeature: true,
+      isSuppressed: false,
+      params: [{ key: 'gcode', value: `M111 A${name}` }],
+      configFile: 'printer.cfg',
+    }));
+    return [
+      makeHwNode('mainboard', { isPrimary: true }),
+      {
+        id: 'feat-exclude', type: 'feature', parentId: 'mainboard', position: { x: 12, y: 0 },
+        data: {
+          label: 'Exclude Object', sectionType: 'exclude_object', sectionHeader: 'exclude_object',
+          sectionLineNumber: preLines.exclude_object, componentGroup: 'gcode',
+          section: sec('exclude_object', '', preLines.exclude_object),
+          parentId: 'mainboard', configFile: 'printer.cfg', hasErrors: false,
+        },
+      },
+      {
+        id: 'sub-printer', type: 'subComponent', parentId: 'mainboard', position: { x: 208, y: 0 },
+        data: {
+          label: 'Printer', sectionType: 'printer', sectionHeader: 'printer',
+          sectionLineNumber: preLines.printer, componentGroup: 'other',
+          section: sec('printer', '', preLines.printer),
+          parentHardwareId: 'mainboard', configFile: 'printer.cfg', hasErrors: false,
+        },
+      },
+      {
+        id: 'feat-force-move', type: 'feature', parentId: 'mainboard', position: { x: 12, y: 0 },
+        data: {
+          label: 'Force Move', sectionType: 'force_move', sectionHeader: 'force_move',
+          sectionLineNumber: preLines.force_move, componentGroup: 'gcode',
+          section: sec('force_move', '', preLines.force_move),
+          parentId: 'mainboard', configFile: 'printer.cfg', hasErrors: false,
+        },
+      },
+      {
+        id: 'grp-macros', type: 'group', parentId: 'mainboard', position: { x: 12, y: 40 },
+        data: {
+          label: 'G-Code Macros', componentGroup: 'gcode_macro', isFeature: true,
+          children: macroChildren, configFile: 'printer.cfg', hasErrors: false,
+        },
+      },
+    ] as unknown as AppNode[];
+  }
+
+  const PRE_LINES = { exclude_object: 4, printer: 10, force_move: 20, ALPHA: 30, BETA: 40, GAMMA: 50 };
+
+  function preEditSections(): ConfigSection[] {
+    return [
+      sec('exclude_object', '', PRE_LINES.exclude_object),
+      sec('printer', '', PRE_LINES.printer),
+      sec('force_move', '', PRE_LINES.force_move),
+      sec('gcode_macro', 'ALPHA', PRE_LINES.ALPHA),
+      sec('gcode_macro', 'BETA', PRE_LINES.BETA),
+      sec('gcode_macro', 'GAMMA', PRE_LINES.GAMMA),
+    ];
+  }
+
+  function setup(preSections: ConfigSection[] = preEditSections()): void {
+    useConfigStore.getState().setConfigFile('printer.cfg', cfgWith(preSections));
+    useGraphStore.setState({ nodes: builderShapedNodes(PRE_LINES), edges: [] });
+  }
+
+  it('keeps the macro group and renumbers shifted nodes after [exclude_object] is deleted from the text', () => {
+    setup();
+    // Delete [exclude_object] (3 lines) in the text view: the debounced parse
+    // returns the model below — every section shifted -3.
+    const shifted = preEditSections().slice(1).map((s) => ({ ...s, line_number: s.line_number - 3 }));
+    useConfigStore.getState().setConfigFile('printer.cfg', cfgWith(shifted));
+
+    useGraphStore.getState().syncGraphWithConfig('printer.cfg');
+
+    const nodes = useGraphStore.getState().nodes;
+    const group = nodes.find((n) => n.id === 'grp-macros');
+    expect(group).toBeDefined();
+    expect(group!.type).toBe('group');
+    const children = (group!.data as Record<string, unknown>).children as Array<Record<string, unknown>>;
+    expect(children.map((c) => c.sectionLineNumber)).toEqual([27, 37, 47]);
+    // Kept cards keep their identity (no delete+re-add churn) and land on the
+    // NEW line numbers.
+    const fm = nodes.find((n) => n.id === 'feat-force-move');
+    expect(fm).toBeDefined();
+    expect((fm!.data as Record<string, unknown>).sectionLineNumber).toBe(17);
+    expect((nodes.find((n) => n.id === 'sub-printer')!.data as Record<string, unknown>).sectionLineNumber).toBe(7);
+    // No duplicate cards: each section is represented exactly once, total = 4.
+    expect(nodes).toHaveLength(4);
+    expect(nodes.filter((n) => (n.data as Record<string, unknown>).sectionHeader === 'gcode_macro ALPHA')).toHaveLength(0);
+    expect(nodes.some((n) => (n.data as Record<string, unknown>).sectionHeader === 'exclude_object')).toBe(false);
+  });
+
+  it('a group member that is REALLY deleted drops from the group; the rest renumber, nothing is re-added', () => {
+    setup();
+    const shifted = preEditSections().slice(1).filter((s) => s.section_name !== 'ALPHA').map((s) => ({ ...s, line_number: s.line_number - 3 }));
+    useConfigStore.getState().setConfigFile('printer.cfg', cfgWith(shifted));
+
+    useGraphStore.getState().syncGraphWithConfig('printer.cfg');
+
+    const nodes = useGraphStore.getState().nodes;
+    const group = nodes.find((n) => n.id === 'grp-macros');
+    expect(group).toBeDefined();
+    const children = (group!.data as Record<string, unknown>).children as Array<Record<string, unknown>>;
+    expect(children.map((c) => c.sectionHeader)).toEqual(['gcode_macro BETA', 'gcode_macro GAMMA']);
+    expect(children.map((c) => c.sectionLineNumber)).toEqual([37, 47]);
+    // ALPHA must NOT come back as a stray individual node.
+    expect(nodes).toHaveLength(4);
+    expect(nodes.filter((n) => n.type === 'feature')).toHaveLength(1);
+  });
+
+  it('a standalone section really deleted is removed, not resurrected by the header fallback', () => {
+    setup();
+    const shifted = preEditSections().filter((s) => s.section_type !== 'force_move').map((s) => ({ ...s, line_number: s.line_number - 2 }));
+    useConfigStore.getState().setConfigFile('printer.cfg', cfgWith(shifted));
+
+    useGraphStore.getState().syncGraphWithConfig('printer.cfg');
+
+    const nodes = useGraphStore.getState().nodes;
+    expect(nodes.find((n) => n.id === 'feat-force-move')).toBeUndefined();
+    expect(nodes.filter((n) => (n.data as Record<string, unknown>).sectionHeader === 'force_move')).toHaveLength(0);
+    const exclude = nodes.find((n) => n.id === 'feat-exclude');
+    expect(exclude).toBeDefined();
+    expect((exclude!.data as Record<string, unknown>).sectionLineNumber).toBe(2);
+    const group = nodes.find((n) => n.id === 'grp-macros');
+    expect(group).toBeDefined();
+    const children = (group!.data as Record<string, unknown>).children as Array<Record<string, unknown>>;
+    expect(children.map((c) => c.sectionLineNumber)).toEqual([28, 38, 48]);
+    expect(nodes).toHaveLength(4);
+  });
+
+  it('sync with an unshifted model is a no-op on node identity (no renumber churn)', () => {
+    setup();
+    useGraphStore.getState().syncGraphWithConfig('printer.cfg');
+    const nodes = useGraphStore.getState().nodes;
+    expect(nodes).toHaveLength(5);
+    expect(nodes.find((n) => n.id === 'feat-force-move')).toBeDefined();
+    expect((nodes.find((n) => n.id === 'feat-force-move')!.data as Record<string, unknown>).sectionLineNumber).toBe(20);
+    expect((nodes.find((n) => n.id === 'sub-printer')!.data as Record<string, unknown>).sectionLineNumber).toBe(10);
+  });
+
+  it('a new section in shifted text still adds one card and keeps the group intact', () => {
+    setup();
+    const shifted = preEditSections().slice(1).map((s) => ({ ...s, line_number: s.line_number - 3 }));
+    const respond = sec('respond', '', 12);
+    shifted.splice(1, 0, respond);
+    useConfigStore.getState().setConfigFile('printer.cfg', cfgWith(shifted));
+
+    useGraphStore.getState().syncGraphWithConfig('printer.cfg');
+
+    const nodes = useGraphStore.getState().nodes;
+    expect(nodes.find((n) => n.id === 'grp-macros')).toBeDefined();
+    const added = nodes.filter((n) => (n.data as Record<string, unknown>).sectionHeader === 'respond');
+    expect(added).toHaveLength(1);
+    expect(added[0].type).toBe('feature');
+    expect(added[0].parentId).toBe('mainboard');
+    expect(nodes).toHaveLength(5);
+  });
+});
+
 // #84: every node-deletion site must re-resolve a selection that pointed at a
 // removed node — walk the PRE-removal parent chain to the first SURVIVING
 // ancestor (rev-2: never reselect a node that died in the same cascade).
