@@ -9,13 +9,16 @@ export interface ResolvedSection {
 /**
  * Resolve a section by (header, file?, line?).
  *
- * When a config file is carried, that file is authoritative: search it first
- * by exact line match when a line is known, then by header alone. If the
- * carried file has no match, return null — never fall through to a
- * duplicate header in another file (that is the bug this util fixes).
+ * Matching is the shared any-line rule (sectionMatchesAnyLine): header
+ * verbatim, and the reference line binds only when it carries a real line
+ * number — null/undefined/0 mean ANY line. One pass, no "exact line first,
+ * header alone second" fallback: a known-but-wrong line is a miss, not a
+ * retry (the old comment here described a law the code never had).
  *
- * Cross-file search happens only when NO file is carried (legacy behavior),
- * preferring an exact line match when one is known.
+ * When a config file is carried, that file is authoritative: if it has no
+ * match, return null — never fall through to a duplicate header in another
+ * file (that is the bug this util fixes). Cross-file search happens only
+ * when NO file is carried (legacy behavior).
  *
  * Returns null when nothing matches.
  */
