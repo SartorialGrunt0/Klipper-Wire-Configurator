@@ -84,21 +84,8 @@ export function syncGraphWithConfigFile(
     return d.configFile === filename && n.type === 'group';
   });
 
-  // Track which section headers have graph nodes
-  const graphSectionHeaders = new Set<string>();
-  for (const n of fileNodes) {
-    const d = n.data as Record<string, unknown>;
-    graphSectionHeaders.add(sectionIdentity(d.sectionHeader as string, d.sectionLineNumber as number | undefined));
-  }
-  for (const n of fileGroups) {
-    const d = n.data as Record<string, unknown>;
-    const children = d.children as Array<{ sectionHeader: string; sectionLineNumber?: number }> | undefined;
-    if (children) {
-      for (const c of children) {
-        graphSectionHeaders.add(sectionIdentity(c.sectionHeader, c.sectionLineNumber));
-      }
-    }
-  }
+  // (Old "which headers have nodes" set retired: the reconciliation below
+  // reads the graph directly, and nothing ever read the set — L6.)
 
   // ── 0. Line-shift reconciliation: a MOVED section is the SAME section ──
   // Node identity carries the parse-time line_number, and any text edit

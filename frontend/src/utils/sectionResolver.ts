@@ -1,4 +1,5 @@
 import type { ConfigFile, ConfigSection } from '@/types/config';
+import { sectionMatchesAnyLine } from './graphSectionIdentity';
 
 export interface ResolvedSection {
   section: ConfigSection;
@@ -26,20 +27,17 @@ export function resolveSection(
 ): ResolvedSection | null {
   if (!header) return null;
 
-  const lineMatch = (s: ConfigSection) =>
-    lineNumber == null || lineNumber === 0 || s.line_number === lineNumber;
-
   if (configFile) {
     const cf = configFiles[configFile];
     if (!cf) return null;
-    const found = cf.sections.find((s) => s.full_header === header && lineMatch(s));
+    const found = cf.sections.find((s) => sectionMatchesAnyLine(s, header, lineNumber));
     if (found) return { section: found, filename: configFile };
     return null;
   }
 
   // Fallback: search across all config files (legacy behavior)
   for (const [filename, cf] of Object.entries(configFiles)) {
-    const found = cf.sections.find((s) => s.full_header === header && lineMatch(s));
+    const found = cf.sections.find((s) => sectionMatchesAnyLine(s, header, lineNumber));
     if (found) return { section: found, filename };
   }
   return null;

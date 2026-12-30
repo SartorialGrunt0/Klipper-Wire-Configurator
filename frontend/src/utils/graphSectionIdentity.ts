@@ -16,10 +16,23 @@ export type SectionRef = {
   configFile?: string;
 };
 
+/** THE any-line rule, single source (was hand-copied into configStore,
+ *  sectionResolver and SettingsPanel — drift there is how identity bugs
+ *  survive). Header must match verbatim; a reference line binds only when
+ *  it carries a real line number — null/undefined/0 all mean "any line"
+ *  (0 is the no-line sentinel sectionIdentity writes). */
+export function sectionMatchesAnyLine(
+  section: { full_header: string; line_number: number },
+  sectionHeader: string,
+  sectionLineNumber?: number | null,
+): boolean {
+  if (section.full_header !== sectionHeader) return false;
+  if (sectionLineNumber == null || sectionLineNumber === 0) return true;
+  return section.line_number === sectionLineNumber;
+}
+
 export function matchesSectionRef(section: { full_header: string; line_number: number }, ref: SectionRef): boolean {
-  if (section.full_header !== ref.sectionHeader) return false;
-  if (ref.sectionLineNumber == null || ref.sectionLineNumber === 0) return true;
-  return section.line_number === ref.sectionLineNumber;
+  return sectionMatchesAnyLine(section, ref.sectionHeader, ref.sectionLineNumber);
 }
 
 export function sectionIdentity(sectionHeader: string, sectionLineNumber?: number): string {

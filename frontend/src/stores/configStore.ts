@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { ConfigFile, ConfigSection, ConfigParam, ValidationResult, SectionSchema } from '../types/config';
 import { useValidationSettingsStore } from './validationSettingsStore';
 import { useChangeSetStore } from './changeSetStore';
+import { sectionMatchesAnyLine as matchesSectionIdentity } from '../utils/graphSectionIdentity';
 import {
   appendSectionBlock,
   materializeFileText,
@@ -21,11 +22,8 @@ function isValidationEnabled(): boolean {
 /** Debounced revalidation timer — shared across all mutation methods. */
 let _revalidateTimer: ReturnType<typeof setTimeout> | null = null;
 
-function matchesSectionIdentity(section: ConfigSection, fullHeader: string, lineNumber?: number): boolean {
-  if (section.full_header !== fullHeader) return false;
-  if (lineNumber == null || lineNumber === 0) return true;
-  return section.line_number === lineNumber;
-}
+// matchesSectionIdentity is the shared any-line rule (graphSectionIdentity),
+// imported aliased — L7 dedupe, do not restate the predicate here.
 
 async function _revalidateFile(
   filename: string,

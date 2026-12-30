@@ -30,6 +30,7 @@ import { useDialogMotion } from '../hooks/useDialogMotion';
 import ParamField from './settings/ParamField';
 import HardwareOverviewPanel from './settings/HardwareOverviewPanel';
 import { sectionToText } from '../utils/sectionToText';
+import { sectionMatchesAnyLine } from '../utils/graphSectionIdentity';
 // Pin param names that should be unique
 const PIN_PARAM_NAMES = new Set(['pin', 'sensor_pin', 'heater_pin', 'step_pin', 'dir_pin', 'enable_pin', 'endstop_pin', 'uart_pin', 'tx_pin', 'cs_pin', 'en_pin', 'a_pin', 'b_pin', 'click_pin', 'pwm_pin']);
 
@@ -731,7 +732,7 @@ export default function SettingsPanel() {
     useGraphStore.getState().pushHistory();
     try {
       const filename = sectionConfigFile || Object.entries(configFiles).find(([_, cf]) =>
-        cf.sections.some((s) => s.full_header === sectionHeader && (effectiveSectionLineNumber == null || effectiveSectionLineNumber === 0 || s.line_number === effectiveSectionLineNumber))
+        cf.sections.some((s) => sectionMatchesAnyLine(s, sectionHeader, effectiveSectionLineNumber))
       )?.[0] || activeFile;
       const currentConfig = configFiles[filename];
       if (!currentConfig) return;
@@ -741,8 +742,7 @@ export default function SettingsPanel() {
       if (!parsedSection) return;
 
       const targetIndex = currentConfig.sections.findIndex((s) =>
-        s.full_header === sectionHeader
-        && (effectiveSectionLineNumber == null || effectiveSectionLineNumber === 0 || s.line_number === effectiveSectionLineNumber),
+        sectionMatchesAnyLine(s, sectionHeader, effectiveSectionLineNumber),
       );
       if (targetIndex === -1) return;
 
