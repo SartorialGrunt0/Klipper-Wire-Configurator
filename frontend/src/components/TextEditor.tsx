@@ -255,7 +255,7 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
       parseConfigText: (text, filename) => api.parseConfigText(text, filename),
       getConfig: () => {
         const s = useConfigStore.getState();
-        return { configFiles: s.configFiles, liveTexts: s.liveTexts };
+        return { configFiles: s.configFiles, liveTexts: s.liveTexts, textParseErrors: s.textParseErrors };
       },
       pushHistory: () => useGraphStore.getState().pushHistory(),
       updateConfigFile: (file, cf) => useConfigStore.getState().updateConfigFile(file, cf),

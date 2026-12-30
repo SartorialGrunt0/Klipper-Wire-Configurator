@@ -17,7 +17,7 @@ function cfg(rawText: string, overrides: Partial<ConfigFile> = {}): ConfigFile {
 
 interface Harness {
   deps: DraftFlushDeps;
-  state: { configFiles: Record<string, ConfigFile>; liveTexts: Record<string, string> };
+  state: { configFiles: Record<string, ConfigFile>; liveTexts: Record<string, string>; textParseErrors?: Record<string, string> };
   pushHistory: ReturnType<typeof vi.fn>;
   updateConfigFile: ReturnType<typeof vi.fn>;
   syncGraph: ReturnType<typeof vi.fn>;
@@ -25,7 +25,7 @@ interface Harness {
 }
 
 function harness(
-  state: { configFiles: Record<string, ConfigFile>; liveTexts: Record<string, string> },
+  state: { configFiles: Record<string, ConfigFile>; liveTexts: Record<string, string>; textParseErrors?: Record<string, string> },
   parse: NonNullable<DraftFlushDeps['parseConfigText']> = async (text, filename) => ({
     config: cfg(text, { filename }),
   }),
@@ -198,6 +198,46 @@ describe('flush guards (review round 1: L3/L5/S4)', () => {
     expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('parse-failed');
     expect(h.setTextParseError).toHaveBeenCalledWith('printer.cfg', 'Unable to parse configuration text.');
   });
+
+  it('clears a stale parse error when the buffer is semantically equal to the model (clean-path law)', async () => {
+    // 'clean' means "nothing to apply" — and a buffer semantically equal to
+    // the model HAS no outstanding parse error, because the model's own text
+    // parsed successfully. Without the clear, a broken draft that dwelled
+    // >=800ms (error set by the debounce) and was fixed to a norm-equal
+    // variant before leaving <800ms left the error set: saveGate blocks the
+    // save and the Toolbar banner reports the file unparseable indefinitely
+    // in graph view, where nothing else clears it (grep: only the active-view
+    // debounce, this flush's write path, and find/replace write the map).
+    const h = harness({
+      configFiles: { 'printer.cfg': cfg('A\nB\n') },
+      liveTexts: { 'printer.cfg': 'A\r\nB \n' },
+      textParseErrors: { 'printer.cfg': 'Unable to parse configuration text.' },
+    });
+    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('clean');
+    expect(h.updateConfigFile).not.toHaveBeenCalled();
+    expect(h.pushHistory).not.toHaveBeenCalled();
+    expect(h.setTextParseError).toHaveBeenCalledWith('printer.cfg', null);
+  });
+
+  it('clears a stale parse error when the buffer is VERBATIM equal (Ctrl+Z-back leg of the same law)', async () => {
+    const h = harness({
+      configFiles: { 'printer.cfg': cfg('A\nB\n') },
+      liveTexts: { 'printer.cfg': 'A\nB\n' },
+      textParseErrors: { 'printer.cfg': 'Unable to parse configuration text.' },
+    });
+    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('clean');
+    expect(h.updateConfigFile).not.toHaveBeenCalled();
+    expect(h.setTextParseError).toHaveBeenCalledWith('printer.cfg', null);
+  });
+
+  it('does not touch the error map on an ordinary clean leave (no churn when nothing was set)', async () => {
+    const h = harness({
+      configFiles: { 'printer.cfg': cfg('A\nB\n') },
+      liveTexts: { 'printer.cfg': 'A\r\nB\r\n' },
+    });
+    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('clean');
+    expect(h.setTextParseError).not.toHaveBeenCalled();
+  });
 });
 
 describe('activationExportIsRedundant (state-checked echo law, replaces the leaked flag)', () => {
@@ -215,6 +255,12 @@ describe('activationExportIsRedundant (state-checked echo law, replaces the leak
 
   it('false when the buffer belongs to another file (file switch / cross-file activation)', () => {
     expect(activationExportIsRedundant(model('DRAFT\n'), 'OTHER FILE TEXT\n', 'other.cfg', 'printer.cfg')).toBe(false);
+  });
+
+  it('false when the buffer text EQUALS the active file but is owned by another file (ownership term locked)', () => {
+    // B's buffer verbatim equals B's text while C is active — the export run
+    // belongs to C and must not skip on B's cleanliness.
+    expect(activationExportIsRedundant(model('DRAFT\n'), 'DRAFT\n', 'other.cfg', 'printer.cfg')).toBe(false);
   });
 
   it('false without a model or without raw_text (never skip toward a blank textarea)', () => {

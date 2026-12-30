@@ -21,6 +21,7 @@ export interface DraftFlushDeps {
   getConfig: () => {
     configFiles: Record<string, ConfigFile>;
     liveTexts: Record<string, string>;
+    textParseErrors?: Record<string, string>;
   };
   pushHistory: () => void;
   updateConfigFile: (filename: string, cf: ConfigFile) => void;
@@ -46,7 +47,16 @@ export async function flushPendingTextDraft(
   // differs from raw_text only by CRLF and push a bogus undo step for text
   // the model already holds.
   const norm = (t: string) => t.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
-  if (norm(draft) === norm(model.raw_text ?? '')) return 'clean';
+  if (norm(draft) === norm(model.raw_text ?? '')) {
+    // 'clean' also means "no outstanding text-parse error": the buffer is
+    // semantically the model's own text, which parsed successfully. A stale
+    // error from an earlier broken draft would otherwise block the save gate
+    // and pin the banner in graph view, where nothing else clears the map.
+    if ((deps.getConfig().textParseErrors ?? {})[filename] !== undefined) {
+      deps.setTextParseError(filename, null);
+    }
+    return 'clean';
+  }
 
   let parsed: { config: ConfigFile };
   try {
