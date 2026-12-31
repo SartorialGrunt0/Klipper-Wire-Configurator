@@ -293,13 +293,34 @@ describe('round-3 review law fixes (R3)', () => {
     expect(useConfigStore.getState().configFiles['printer.cfg'].raw_text).toBe(PRINTER_TEXT); // undo survived
   });
 
-  it('R3-F3 import merge: loadProjectIntoStores drops the mirrors of the replaced world', async () => {
-    seed({ 'printer.cfg': PRINTER_TEXT + '# stale session buffer\n' });
+  it('R3-F3 import merge: loadProjectIntoStores drops mirrors/parse-errors per imported file, keeps untouched drafts', async () => {
+    seed({ 'printer.cfg': PRINTER_TEXT + '# stale session buffer\n', 'other.cfg': 'other.cfg = kept draft\n' });
+    useConfigStore.setState((st) => ({ textParseErrors: { ...st.textParseErrors, 'printer.cfg': 'stale parse failure' } }));
     const { loadProjectIntoStores } = await import('@/services/graphSync');
     loadProjectIntoStores({
       files: { 'printer.cfg': { config: cfg('printer.cfg', '# imported\n'), validation: { has_errors: false, has_warnings: false, errors: [] }, raw_text: '# imported\n' } },
     });
-    expect(useConfigStore.getState().liveTexts).toEqual({});
+    const st = useConfigStore.getState();
+    expect('printer.cfg' in st.liveTexts).toBe(false); // replaced world's mirror gone
+    expect(st.liveTexts['other.cfg']).toBe('other.cfg = kept draft\n'); // untouched file keeps its draft
+    expect('printer.cfg' in st.textParseErrors).toBe(false); // old-world parse failure cleared; import carries its own
+  });
+
+  it('R3-F1b undo: ops queued behind an ahead buffer die with the undone world (no drain resurrection)', async () => {
+    seed({ 'printer.cfg': PRINTER_TEXT + '# typed\n' });
+    useGraphStore.getState().pushHistory();
+    useConfigStore.getState().addSection('printer.cfg', {
+      section_type: 'fan', section_name: '', full_header: 'fan', line_number: 0,
+      params: [{ key: 'pin', value: 'PD2', comment: '', is_commented_out: false }],
+      header_comments: [],
+    });
+    expect(useConfigStore.getState().pendingTextOps['printer.cfg']).toHaveLength(1); // queued behind the ahead buffer
+    useGraphStore.getState().undo();
+    expect(useConfigStore.getState().pendingTextOps['printer.cfg'] ?? []).toHaveLength(0);
+    const calls = vi.mocked(api.parseConfigText).mock.calls.length;
+    await flushDraftsBeforeSave({ files: ['printer.cfg'] });
+    expect(vi.mocked(api.parseConfigText).mock.calls.length).toBe(calls);
+    expect(useConfigStore.getState().configFiles['printer.cfg'].raw_text).toBe(PRINTER_TEXT); // undone add NOT resurrected
   });
 
   it('R3 source locks: undo/redo co-write the mirrors + clear the queue; cross-file replace publishes its mirror', () => {

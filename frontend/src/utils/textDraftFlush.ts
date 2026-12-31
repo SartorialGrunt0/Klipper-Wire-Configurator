@@ -116,7 +116,7 @@ export async function flushPendingTextDraft(
 
   // The buffer may have moved during the round-trip (user returned and
   // typed), or the MODEL may have been replaced outright (project load /
-  // host-open while the parse was in flight — loadConfigs clears the mirror,
+  // host-open while the parse was in flight — loadProjectIntoStores clears the mirror,
   // but a slower path can land the parse before anything notices). Either
   // way the newer owner wins; do not clobber it with parse(draft).
   const after = deps.getConfig();

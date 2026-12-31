@@ -323,7 +323,10 @@ let edgeRemoveBatchPending = false;
  *  mirror is co-written to the restored raw_text (the model is speaking);
  *  mirrors for files the snapshot no longer holds are dropped; a restored
  *  file with no raw_text (never fetched) keeps its mirror (edit-ahead
- *  semantics for textless models are unchanged). */
+ *  semantics for textless models are unchanged). A restored file that never
+ *  HAD a mirror still gets one: without a key, the save flush falls back to
+ *  editTextByFilename — a mounted-inactive textarea holding pre-undo text —
+ *  which would silently undo the restore at the next Save. */
 function coWriteMirrors(
   live: Record<string, string>,
   restored: Record<string, { raw_text?: string }>,
