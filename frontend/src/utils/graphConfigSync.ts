@@ -300,21 +300,34 @@ export function syncGraphWithConfigFile(
   const parentId = parentNode?.id;
 
   if (parentId) {
-    // Rebuild set of current graph headers after removals
+    // Rebuild set of current graph headers after removals.
+    // L1 path-qualification law: membership is keyed `${owningFile}|${header#line}`,
+    // never the bare header#line identity. A twin in ANOTHER file — same header
+    // at the same line (path twins like cfg/a/macro.cfg vs cfg/b/macro.cfg, or
+    // a header edit that collides with a twin) — must never answer "already on
+    // the canvas" for THIS file's section: that pairs the edit with the wrong
+    // node, deletes this file's card as "removed" and leaves the section
+    // cardless. The inner header#line identity (occurrence suffix included) and
+    // layoutPersistence's logicalKey (#99) are unchanged — this qualification is
+    // diff-pairing only. A node/child carrying no configFile falls back to THIS
+    // file, keeping legacy flagless cards' suppression behavior.
+    const qualified = (file: string | undefined, identity: string) =>
+      `${file ?? filename}|${identity}`;
     const currentGraphHeaders = new Set<string>();
     for (const n of updatedNodes) {
       const nd = n.data as Record<string, unknown>;
       if (n.type === 'subComponent' || n.type === 'feature') {
-        currentGraphHeaders.add(sectionIdentity(nd.sectionHeader as string, nd.sectionLineNumber as number | undefined));
+        currentGraphHeaders.add(qualified(nd.configFile as string | undefined, sectionIdentity(nd.sectionHeader as string, nd.sectionLineNumber as number | undefined)));
       } else if (n.type === 'group') {
-        const ch = nd.children as Array<{ sectionHeader: string; sectionLineNumber?: number }> | undefined;
-        if (ch) for (const c of ch) currentGraphHeaders.add(sectionIdentity(c.sectionHeader, c.sectionLineNumber));
+        const nodeFile = nd.configFile as string | undefined;
+        const ch = nd.children as Array<{ sectionHeader: string; sectionLineNumber?: number; configFile?: string }> | undefined;
+        if (ch) for (const c of ch) currentGraphHeaders.add(qualified(c.configFile ?? nodeFile, sectionIdentity(c.sectionHeader, c.sectionLineNumber)));
       }
     }
 
     for (const sec of cf.sections) {
       if (sec.section_type === 'include') continue;
-      if (currentGraphHeaders.has(sectionIdentityForSection(sec))) continue;
+      if (currentGraphHeaders.has(qualified(filename, sectionIdentityForSection(sec)))) continue;
 
       const isFeature = FEATURE_TYPES.has(sec.section_type);
       const isSub = SUB_COMPONENT_TYPES.has(sec.section_type) || isDynamicSubComponentType(sec.section_type);
