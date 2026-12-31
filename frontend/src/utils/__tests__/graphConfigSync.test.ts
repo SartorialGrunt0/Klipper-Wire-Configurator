@@ -208,3 +208,90 @@ describe('membership fallback normalization (R1-F6)', () => {
     expect(cards[0].id).toBe('card-empty-flag');
   });
 });
+
+describe('blank-line shift must not ungroup a group (grouping law)', () => {
+  it('card and its mirroring group entry claim the section ONCE', () => {
+    // Cliff's repro: a blank line after [force_move] shifts the grouped
+    // macros +1. The group node stores children entries AND the cards exist
+    // as child nodes; the section is ONE claim. Claimed twice, the FIFO pass
+    // starves the entry, its stale line fails step 1's existence check, the
+    // group is dropped with "no children left" and the cards orphan flat.
+    useConfigStore.setState({
+      configFiles: {
+        'printer.cfg': cfgOf('printer.cfg', [
+          sec('mcu', '', 0), sec('printer', '', 3), sec('force_move', '', 6),
+          sec('gcode_macro', 'FOO', 11), sec('gcode_macro', 'BAR', 21),
+        ]),
+      },
+    });
+    const foo = sec('gcode_macro', 'FOO', 10);
+    const bar = sec('gcode_macro', 'BAR', 20);
+    useGraphStore.setState({
+      nodes: [
+        makeHw('hw', 'printer.cfg'),
+        {
+          id: 'grp', type: 'group', position: { x: 0, y: 0 }, parentId: 'hw',
+          data: {
+            label: 'Macros', configFile: 'printer.cfg', componentGroup: 'gcode', isFeature: true,
+            children: [
+              { sectionHeader: 'gcode_macro FOO', sectionLineNumber: 10, configFile: 'printer.cfg' },
+              { sectionHeader: 'gcode_macro BAR', sectionLineNumber: 20, configFile: 'printer.cfg' },
+            ],
+          },
+        } as unknown as AppNode,
+        makeCard('card-foo', 'grp', foo, 'printer.cfg'),
+        makeCard('card-bar', 'grp', bar, 'printer.cfg'),
+      ],
+      edges: [],
+    });
+
+    useGraphStore.getState().syncGraphWithConfig('printer.cfg');
+
+    const nodes = useGraphStore.getState().nodes;
+    const grp = nodes.find((n) => n.id === 'grp');
+    expect(grp).toBeDefined(); // the group survives the shift
+    expect(nodes.find((n) => n.id === 'card-foo')?.parentId).toBe('grp');
+    expect(nodes.find((n) => n.id === 'card-bar')?.parentId).toBe('grp');
+    const grpData = grp!.data as unknown as { children: Array<{ sectionHeader: string; sectionLineNumber?: number }> };
+    expect(grpData.children.map((c) => c.sectionLineNumber)).toEqual([11, 21]); // entries followed the cards
+    expect((nodes.find((n) => n.id === 'card-foo')!.data as Record<string, unknown>).sectionLineNumber).toBe(11);
+    expect((nodes.find((n) => n.id === 'card-bar')!.data as Record<string, unknown>).sectionLineNumber).toBe(21);
+  });
+
+  it('a section genuinely deleted from inside a group still drops just that entry', () => {
+    useConfigStore.setState({
+      configFiles: {
+        'printer.cfg': cfgOf('printer.cfg', [
+          sec('mcu', '', 0), sec('gcode_macro', 'FOO', 10), // BAR deleted
+        ]),
+      },
+    });
+    useGraphStore.setState({
+      nodes: [
+        makeHw('hw', 'printer.cfg'),
+        {
+          id: 'grp', type: 'group', position: { x: 0, y: 0 }, parentId: 'hw',
+          data: {
+            label: 'Macros', configFile: 'printer.cfg', componentGroup: 'gcode', isFeature: true,
+            children: [
+              { sectionHeader: 'gcode_macro FOO', sectionLineNumber: 10, configFile: 'printer.cfg' },
+              { sectionHeader: 'gcode_macro BAR', sectionLineNumber: 20, configFile: 'printer.cfg' },
+            ],
+          },
+        } as unknown as AppNode,
+        makeCard('card-foo', 'grp', sec('gcode_macro', 'FOO', 10), 'printer.cfg'),
+        makeCard('card-bar', 'grp', sec('gcode_macro', 'BAR', 20), 'printer.cfg'),
+      ],
+      edges: [],
+    });
+
+    useGraphStore.getState().syncGraphWithConfig('printer.cfg');
+
+    const nodes = useGraphStore.getState().nodes;
+    expect(nodes.find((n) => n.id === 'card-bar')).toBeUndefined();
+    const grp = nodes.find((n) => n.id === 'grp');
+    expect(grp).toBeDefined(); // one child left -> group lives
+    expect((grp!.data as unknown as { children: unknown[] }).children).toHaveLength(1);
+    expect(nodes.find((n) => n.id === 'card-foo')?.parentId).toBe('grp');
+  });
+});

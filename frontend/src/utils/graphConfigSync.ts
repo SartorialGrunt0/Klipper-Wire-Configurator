@@ -117,14 +117,31 @@ export function syncGraphWithConfigFile(
     const d = n.data as Record<string, unknown>;
     refSites.push({ nodeId: n.id, header: d.sectionHeader as string, line: d.sectionLineNumber as number | undefined });
   }
+  // A group's child entry that mirrors one of the group's own card nodes is
+  // NOT a second claim on the section — it's the same section seen twice.
+  // Claimed twice, the FIFO pass starves whichever entry lost, its stale line
+  // then fails step 1's existence check, the group is dropped "with no
+  // children left", and the surviving cards orphan into flat = the group
+  // silently ungroups on any blank-line shift. Card and entry claim ONCE:
+  // the card is the live ref; the mirroring entry follows the card's match
+  // (and self-heals its stored line).
+  type ChildFollower = { groupId: string; childIndex: number; cardNodeId: string };
+  const childFollowers: ChildFollower[] = [];
+  const groupChildLines = new Map<string, Array<number | undefined>>();
   for (const n of fileGroups) {
     const children = (n.data as Record<string, unknown>).children as
       | Array<{ sectionHeader: string; sectionLineNumber?: number; configFile?: string }>
       | undefined;
     if (!children) continue;
+    groupChildLines.set(n.id, children.map((c) => c.sectionLineNumber));
     children.forEach((c, i) => {
       if ((c.configFile || filename) !== filename) return; // other files' entries are untouched here
-      refSites.push({ nodeId: n.id, childIndex: i, header: c.sectionHeader, line: c.sectionLineNumber });
+      const card = fileNodes.find((cn) => {
+        const cd = cn.data as Record<string, unknown>;
+        return cn.parentId === n.id && cd.sectionHeader === c.sectionHeader;
+      });
+      if (card) childFollowers.push({ groupId: n.id, childIndex: i, cardNodeId: card.id });
+      else refSites.push({ nodeId: n.id, childIndex: i, header: c.sectionHeader, line: c.sectionLineNumber });
     });
   }
   // Pass A: exact line identity claims its instance first, so a shifted card
@@ -159,6 +176,20 @@ export function syncGraphWithConfigFile(
     }
     if (site.childIndex == null) up.nodeLine = site.matched.line_number;
     else up.children.set(site.childIndex, site.matched.line_number);
+  }
+  // Mirroring entries follow their card's match (see childFollowers above);
+  // a stale stored line self-heals here, so step 1 never drops it as gone.
+  for (const f of childFollowers) {
+    const cardSite = refSites.find((s) => s.nodeId === f.cardNodeId);
+    const m = cardSite?.matched;
+    if (!m) continue;
+    if (groupChildLines.get(f.groupId)?.[f.childIndex] === m.line_number) continue;
+    let up = renumbered.get(f.groupId);
+    if (!up) {
+      up = { children: new Map() };
+      renumbered.set(f.groupId, up);
+    }
+    up.children.set(f.childIndex, m.line_number);
   }
   if (renumbered.size > 0) {
     changed = true;
