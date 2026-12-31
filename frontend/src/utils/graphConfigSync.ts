@@ -311,8 +311,12 @@ export function syncGraphWithConfigFile(
     // layoutPersistence's logicalKey (#99) are unchanged — this qualification is
     // diff-pairing only. A node/child carrying no configFile falls back to THIS
     // file, keeping legacy flagless cards' suppression behavior.
+    // file-level siblings in steps 0-2 (`configFile || filename`): an EMPTY
+    // string also means THIS file (addSubComponentNode/addFeatureNode resolve
+    // to ''), so `??` would key '' as "|identity" — a second key space that
+    // suppresses nothing while steps 0-2 treat the entry as local.
     const qualified = (file: string | undefined, identity: string) =>
-      `${file ?? filename}|${identity}`;
+      `${file || filename}|${identity}`;
     const currentGraphHeaders = new Set<string>();
     for (const n of updatedNodes) {
       const nd = n.data as Record<string, unknown>;

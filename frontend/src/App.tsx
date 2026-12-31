@@ -178,7 +178,7 @@ export default function App() {
   // time to fire. `keepalive` is what makes that work: a plain fetch is
   // aborted when the document dies, and there is no local copy to fall back on.
   useEffect(() => {
-    const onUnload = () => {
+    const onUnload = (event: PageTransitionEvent) => {
       const graph = useGraphStore.getState();
       saveLayoutNow(graph.nodes, graph.edges, true);
       // #100 best-effort: start the text-draft flush chain so a parse that
@@ -190,7 +190,15 @@ export default function App() {
       // model to disk anyway. The guarantee for typed text is the Save-path
       // flush in ApplyDialog (#100); this call only wins the races the
       // browser allows and is strictly no-worse-than-today.
-      void flushDraftsBeforeSave();
+      // Review R1-F3: SILENT + bfcache-gated + swallowed rejection. On
+      // bfcache entry (persisted) the fetch is suspended, not failed — and
+      // an aborted fetch is indistinguishable from a syntax error, so a
+      // non-silent flush here would wake the RESTORED page with a phantom
+      // parse error that hard-blocks its next save. Freezing is not dying:
+      // skip the text flush when the page may come back.
+      if (!event.persisted) {
+        void flushDraftsBeforeSave({ silent: true }).catch(() => {});
+      }
     };
     // pagehide ALONE: Chromium and Firefox fire beforeunload AND pagehide on a
     // navigation, so registering both flushed the identical keepalive POST

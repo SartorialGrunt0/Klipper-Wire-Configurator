@@ -178,7 +178,7 @@ describe('save/pagehide wiring source locks (#100)', () => {
 
   it('ApplyDialog flushes before it composes the save payload', () => {
     const src = readFileSync(path.join(srcDir, 'components', 'dialogs', 'ApplyDialog.tsx'), 'utf8');
-    const flush = src.indexOf('await flushDraftsBeforeSave()');
+    const flush = src.indexOf('await flushDraftsBeforeSave({ files })');
     const gateCheck = src.indexOf('.textParseErrors;\n    const blockedFile');
     const payload = src.indexOf('const exportedFiles: Record<string, string> = {};');
     const apply = src.indexOf('api.applyNativeConfig(');
@@ -205,5 +205,41 @@ describe('save/pagehide wiring source locks (#100)', () => {
         !file.endsWith(path.join('components', 'dialogs', 'ApplyDialog.tsx')),
     );
     expect(offenders.map((f) => path.relative(srcDir, f))).toEqual([]);
+  });
+});
+
+describe('round-1 review law fixes (R1)', () => {
+  it('R1-F2 SCOPE: files outside the payload list are not flushed', async () => {
+    seed({ 'printer.cfg': '[mcu]\nserial: /dev/ttyUSB0\n# typed\n', 'shelf.cfg': '# shelf model\n# typed too\n' });
+    useConfigStore.setState((s) => ({
+      configFiles: { ...s.configFiles, 'shelf.cfg': cfg('shelf.cfg', '# shelf model\n') },
+    }));
+    const before = vi.mocked(api.parseConfigText).mock.calls.length;
+    await flushDraftsBeforeSave({ files: ['printer.cfg'] });
+    expect(vi.mocked(api.parseConfigText).mock.calls.length).toBe(before + 1); // only the payload file
+    expect(useConfigStore.getState().configFiles['shelf.cfg'].raw_text).toBe('# shelf model\n'); // shelf untouched
+  });
+
+  it('R1-F3 SILENCE: a failing parse on the unload path never writes textParseErrors', async () => {
+    seed({ 'printer.cfg': PRINTER_TEXT + '# typed\n' });
+    const spy = vi.mocked(api.parseConfigText).mockRejectedValueOnce(new TypeError('fetch aborted'));
+    await flushDraftsBeforeSave({ files: ['printer.cfg'], silent: true });
+    expect(useConfigStore.getState().textParseErrors['printer.cfg']).toBeUndefined();
+    spy.mockImplementation((text: string, filename?: string) => Promise.resolve({
+      config: { filename: filename ?? 'printer.cfg', sections: [], includes: [], header_comments: [], raw_text: text },
+      validation: { has_errors: false, has_warnings: false, errors: [] },
+    }));
+  });
+
+  it('R1-F3/F4 source locks: bfcache-gated silent pagehide; latched, feedback-first, payload-scoped save flush', () => {
+    const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+    const src = readFileSync(path.join(srcDir, 'App.tsx'), 'utf8');
+    expect(src).toMatch(/event\.persisted[\s\S]{0,120}flushDraftsBeforeSave\(\{ silent: true \}\)\.catch\(\(\) => \{\}\)/);
+    const dlg = readFileSync(path.join(srcDir, 'components', 'dialogs', 'ApplyDialog.tsx'), 'utf8');
+    const apply = dlg.slice(dlg.indexOf('const handleApply = useCallback'));
+    expect(apply).toContain('if (applyingRef.current) return;');
+    expect(apply.indexOf("setStatus('exporting')")).toBeLessThan(apply.indexOf('flushDraftsBeforeSave({ files })'));
+    expect(apply.indexOf('flushDraftsBeforeSave({ files })')).toBeLessThan(apply.indexOf('const parseErrors = useConfigStore.getState().textParseErrors'));
+    expect(apply).toContain('} finally {');
   });
 });

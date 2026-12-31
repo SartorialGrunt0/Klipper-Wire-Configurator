@@ -191,3 +191,20 @@ describe('sync membership law within one file (pins unchanged by L1)', () => {
     expect(nodes.find((n) => n.id === 'card-t2')).toBeDefined();
   });
 });
+
+describe('membership fallback normalization (R1-F6)', () => {
+  it("a feature node with configFile '' is THIS file: its section stays suppressed (no duplicate card)", () => {
+    const s = sec('fan', '', 3);
+    useConfigStore.setState({ configFiles: { 'printer.cfg': cfgOf('printer.cfg', [s]) } });
+    useGraphStore.setState({
+      nodes: [makeHw('hw', 'printer.cfg'), makeCard('card-empty-flag', 'hw', s, '')],
+      edges: [],
+    });
+    useGraphStore.getState().syncGraphWithConfig('printer.cfg');
+    const cards = useGraphStore.getState().nodes.filter(
+      (n) => (n.data as Record<string, unknown>).sectionHeader === 'fan',
+    );
+    expect(cards).toHaveLength(1); // '' falls back to filename: suppressed, not duplicated
+    expect(cards[0].id).toBe('card-empty-flag');
+  });
+});

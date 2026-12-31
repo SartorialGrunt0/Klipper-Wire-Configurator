@@ -26,10 +26,24 @@ import { useConfigStore } from '../stores/configStore';
 import { useGraphStore } from '../stores/graphStore';
 import { flushPendingTextDraft } from './textDraftFlush';
 
-/** Await the draft flush for every file whose editor buffer is mirrored in
- *  the store. Call it BEFORE composing any save payload. */
-export async function flushDraftsBeforeSave(): Promise<void> {
-  for (const filename of Object.keys(useConfigStore.getState().liveTexts)) {
+export interface FlushDraftsOptions {
+  /** Files to flush; default: every file in the mirror (unload path).
+   *  A Save MUST pass its payload files: flushing a shelf file would make
+   *  it model-ahead-of-disk right as the save's markClean() declares the
+   *  project saved (review R1-F2). */
+  files?: string[];
+  /** Unload mode: never write textParseErrors. An aborted parse fetch is
+   *  indistinguishable from a syntax error — a flush racing document death
+   *  must not wake a restored page into a phantom save-blocker (R1-F3). */
+  silent?: boolean;
+}
+
+/** Await the draft flush for the given files (default: every mirrored
+ *  buffer). Call it BEFORE composing any save payload. */
+export async function flushDraftsBeforeSave(opts: FlushDraftsOptions = {}): Promise<void> {
+  const { files, silent = false } = opts;
+  const targets = files ?? Object.keys(useConfigStore.getState().liveTexts);
+  for (const filename of targets) {
     await flushPendingTextDraft(filename, {
       parseConfigText: (text, file) => api.parseConfigText(text, file),
       getConfig: () => {
@@ -39,7 +53,9 @@ export async function flushDraftsBeforeSave(): Promise<void> {
       pushHistory: () => useGraphStore.getState().pushHistory(),
       updateConfigFile: (file, cf) => useConfigStore.getState().updateConfigFile(file, cf),
       syncGraph: (file) => useGraphStore.getState().syncGraphWithConfig(file),
-      setTextParseError: (file, error) => useConfigStore.getState().setTextParseError(file, error),
+      setTextParseError: (file, error) => {
+        if (!silent) useConfigStore.getState().setTextParseError(file, error);
+      },
     });
   }
 }

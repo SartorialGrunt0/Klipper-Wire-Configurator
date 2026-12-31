@@ -90,12 +90,15 @@ export async function flushPendingTextDraft(
     // deliberately NO pushHistory: whitespace-only sync is not an undo-worthy
     // edit, so the no-churn law that motivated the norm-test survives intact —
     // a view switch never grows the undo stack for text the model already
-    // semantically holds. Graph sync runs like the flushed path's, and the sync
-    // is VERBATIM, which makes the next flush of an untouched buffer strict-
+    // semantically holds. The write is VERBATIM, which makes the next flush of an untouched buffer strict-
     // equal: the path converges and can never re-arm.
     clearStaleParseError();
     deps.updateConfigFile(filename, { ...model, raw_text: draft });
-    deps.syncGraph(filename);
+    // NO graph sync here (review R1-F7): the sections are UNCHANGED by
+    // construction (norm-equal means only EOL style / buffer-end whitespace
+    // moved, so no line_number shifts), yet a sync over a drifted canvas
+    // would mutate cards with no history entry — un-undoable churn under a
+    // no-churn label. The next real sync converges.
     return 'whitespace-synced';
   }
 

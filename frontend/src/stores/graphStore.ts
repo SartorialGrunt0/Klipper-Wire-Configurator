@@ -124,6 +124,9 @@ interface GraphState {
   removeNodeFromGraph: (id: string) => void;
   duplicateNode: (id: string) => void;
   updateNodeData: (id: string, data: Partial<AppNode['data']>) => void;
+  /** Repoint every graph reference (node-level AND group children) from one
+   *  file name to another — the rename law, review R1-F5. */
+  renameFileOnGraph: (oldName: string, newName: string) => void;
   setSelectedNode: (id: string | null) => void;
   setDragHoverHardwareId: (id: string | null) => void;
 
@@ -702,6 +705,31 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       nodes: s.nodes.map((n) =>
         n.id === id ? { ...n, data: { ...n.data, ...data } } : n,
       ) as AppNode[],
+    })),
+
+  renameFileOnGraph: (oldName, newName) =>
+    // Review R1-F5: a file rename must repoint BOTH identity families —
+    // node-level data.configFile AND group children's configFile. graphSync
+    // step 3 keys membership `configFile|header#line`; a child left on the
+    // old path keys the OLD string while the sections key the NEW one, so
+    // every section of a renamed file inside an expanded group loses its
+    // suppression and gets a duplicate card. (mcuPrimary has the same law
+    // as applyGroupChildRenames; this is the rename-path twin.)
+    set((s) => ({
+      nodes: s.nodes.map((n) => {
+        const d = n.data as Record<string, unknown>;
+        const touches = d.configFile === oldName;
+        const ch = d.children as Array<Record<string, unknown>> | undefined;
+        const childHits = Array.isArray(ch) && ch.some((c) => c.configFile === oldName);
+        if (!touches && !childHits) return n;
+        const nextData: Record<string, unknown> = touches ? { ...d, configFile: newName } : { ...d };
+        if (childHits) {
+          nextData.children = (ch as Array<Record<string, unknown>>).map((c) =>
+            c.configFile === oldName ? { ...c, configFile: newName } : c,
+          );
+        }
+        return { ...n, data: nextData } as AppNode;
+      }) as AppNode[],
     })),
 
   setSelectedNode: (id) => {

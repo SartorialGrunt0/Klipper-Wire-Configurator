@@ -201,7 +201,18 @@ function withSectionTextOp(
   }
   const applied = applyTextOpToText(nextFile.raw_text, op, nextFile.sections);
   if (applied === null) return base;
-  return { configFiles: { ...s.configFiles, [filename]: { ...nextFile, raw_text: applied } } };
+  // The mirror tracks the model here (contract changeSetReview's path
+  // already honours): we got here because textBufferIsAhead said the buffer
+  // was NOT ahead — it equaled the old text — so leaving it behind would
+  // silently turn a synced mirror into a LAGGING one. A lagging mirror reads
+  // as "draft pending" to flushDraftsBeforeSave (#100), whose flush would
+  // then parse the old buffer over this very edit — graph-side section ops
+  // would roll back at the next save. Mirrorless files (editor never opened)
+  // get no key: absence is unambiguous, a stale value is not.
+  return {
+    configFiles: { ...s.configFiles, [filename]: { ...nextFile, raw_text: applied } },
+    ...(filename in s.liveTexts ? { liveTexts: { ...s.liveTexts, [filename]: applied } } : {}),
+  };
 }
 
 /** Drop the queued ops for one header — the one-way door's purge. */

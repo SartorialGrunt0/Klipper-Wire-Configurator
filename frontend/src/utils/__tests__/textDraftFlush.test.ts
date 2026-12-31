@@ -163,7 +163,7 @@ describe('flush guards (review round 1: L3/L5/S4)', () => {
   // which is what preserved the no-churn intent of this test in the first place (a view
   // switch must never push an undo step for text the model already semantically holds).
   // Undo count unchanged is still asserted; the "no model write" half is what changed.
-  it('norm-equal but strictly different: syncs the buffer verbatim, no history, graph synced (L3)', async () => {
+  it('norm-equal but strictly different: syncs the buffer verbatim, no history, no canvas sync (L3/R1-F7)', async () => {
     const crlf = 'A\r\nB\r\n';
     const h = harness({
       configFiles: { 'printer.cfg': cfg('A\nB\n') },
@@ -173,7 +173,7 @@ describe('flush guards (review round 1: L3/L5/S4)', () => {
     expect(h.pushHistory).not.toHaveBeenCalled();
     const [, written] = h.updateConfigFile.mock.calls[0] as [string, ConfigFile];
     expect(written.raw_text).toBe(crlf);
-    expect(h.syncGraph).toHaveBeenCalledWith('printer.cfg');
+    expect(h.syncGraph).not.toHaveBeenCalled(); // R1-F7: no canvas sync on the sync leg
 
     const trailing = 'A\n  \n';
     const h2 = harness({
@@ -184,7 +184,7 @@ describe('flush guards (review round 1: L3/L5/S4)', () => {
     expect(h2.pushHistory).not.toHaveBeenCalled();
     const [, written2] = h2.updateConfigFile.mock.calls[0] as [string, ConfigFile];
     expect(written2.raw_text).toBe(trailing);
-    expect(h2.syncGraph).toHaveBeenCalledWith('printer.cfg');
+    expect(h2.syncGraph).not.toHaveBeenCalled(); // R1-F7 (no canvas sync on this leg)
   });
 
   it('is superseded when the model object is replaced during the parse round-trip', async () => {
@@ -277,7 +277,7 @@ describe('flush guards (review round 1: L3/L5/S4)', () => {
 });
 
 describe('whitespace-only drafts reach the model (Ledger L3: the whitespace lottery)', () => {
-  it('a trailing-whitespace-only draft syncs: raw_text = the draft, no history, graph synced, no parse', async () => {
+  it('a trailing-whitespace-only draft syncs: raw_text = the draft, no history, no canvas sync, no parse', async () => {
     // The bug this fixes: a whitespace-only edit was declared "clean" by the
     // norm-test, so neither raw_text nor the file on disk ever saw the buffer
     // — until an unrelated later keystroke happened to make the buffers differ
@@ -300,7 +300,7 @@ describe('whitespace-only drafts reach the model (Ledger L3: the whitespace lott
     const [file, written] = h.updateConfigFile.mock.calls[0] as [string, ConfigFile];
     expect(file).toBe('printer.cfg');
     expect(written.raw_text).toBe(draft);
-    expect(h.syncGraph).toHaveBeenCalledWith('printer.cfg');
+    expect(h.syncGraph).not.toHaveBeenCalled(); // R1-F7
   });
 
   it('a CRLF-only difference lands through the same sync path (norm-equal, strictly different)', async () => {
@@ -313,7 +313,7 @@ describe('whitespace-only drafts reach the model (Ledger L3: the whitespace lott
     const [, written] = h.updateConfigFile.mock.calls[0] as [string, ConfigFile];
     expect(written.raw_text).toBe(crlf);
     expect(h.pushHistory).not.toHaveBeenCalled();
-    expect(h.syncGraph).toHaveBeenCalledWith('printer.cfg');
+    expect(h.syncGraph).not.toHaveBeenCalled(); // R1-F7
   });
 
   it('the sync converges: a second flush of the same buffer is strict-clean, and re-adding the whitespace stays churn-free', async () => {
