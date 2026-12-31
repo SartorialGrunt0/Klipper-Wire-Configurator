@@ -238,7 +238,8 @@ function TextEditor({ isActive = true }: { isActive?: boolean }) {
   // the OLD graph and graph/save-side actions wrote from the stale config:
   // the edit was silently discarded (Sir 2026-12-26). Flush the store's
   // per-keystroke buffer mirror through the same write path the debounce
-  // uses; clean/superseded drafts short-circuit.
+  // uses; clean/superseded drafts short-circuit, whitespace-only ones sync
+  // without an undo step (L3).
   const flushScopeRef = useRef({ isActive, activeFile });
   useEffect(() => {
     const prev = flushScopeRef.current;
