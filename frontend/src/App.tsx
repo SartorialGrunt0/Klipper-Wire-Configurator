@@ -38,6 +38,7 @@ import { useVisibility } from './stores/validationSettingsStore';
 import { isSaveShortcut } from './utils/editorShortcuts';
 import { useUiStore } from './stores/uiStore';
 import { buildLayoutPayload } from './utils/layoutPersistence';
+import { flushDraftsBeforeSave } from './utils/saveFlow';
 import { useMacroDesignerStore } from './stores/macroDesignerStore';
 import { useDialogMotion } from './hooks/useDialogMotion';
 import { useThemeRevision } from './hooks/useThemeRevision';
@@ -180,6 +181,16 @@ export default function App() {
     const onUnload = () => {
       const graph = useGraphStore.getState();
       saveLayoutNow(graph.nodes, graph.edges, true);
+      // #100 best-effort: start the text-draft flush chain so a parse that
+      // is already in flight can land the debounce-window text into the
+      // model. Honest limitation: unlike the layout keepalive POST above,
+      // the flush is an async parse→write round-trip and the document may
+      // die before it completes — there is no synchronous API to persist an
+      // un-parsed buffer during unload, and nothing on this path writes the
+      // model to disk anyway. The guarantee for typed text is the Save-path
+      // flush in ApplyDialog (#100); this call only wins the races the
+      // browser allows and is strictly no-worse-than-today.
+      void flushDraftsBeforeSave();
     };
     // pagehide ALONE: Chromium and Firefox fire beforeunload AND pagehide on a
     // navigation, so registering both flushed the identical keepalive POST

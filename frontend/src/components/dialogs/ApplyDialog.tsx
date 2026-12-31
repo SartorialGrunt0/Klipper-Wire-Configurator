@@ -10,6 +10,7 @@ import { selectSaveGateIssues, warningToBulkAck, type SaveGateFinding } from '..
 import { filterValidationMap } from '../../utils/validationVisibility';
 import { parsePatch, type DiffLine } from '../../utils/configDiff';
 import { exportConfigText } from '../../utils/exportConfig';
+import { flushDraftsBeforeSave } from '../../utils/saveFlow';
 import * as api from '../../services/api';
 import Modal, { DialogHeader } from '../Modal';
 import { StatusPill, FindingsPill } from '../FileStatusPill';
@@ -370,6 +371,14 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       setMessage('No files selected.');
       return;
     }
+
+    // #100: typed text lives in the buffer mirror until the ~800ms parse
+    // debounce fires — a Save that beats the timer would compose this payload
+    // from the stale model and ship without it. Flush every pending draft
+    // BEFORE the parse-error gate reads textParseErrors below, so a draft
+    // that fails to parse surfaces its error here and hard-blocks the save
+    // exactly like the debounce's own failure path (last-good model held).
+    await flushDraftsBeforeSave();
 
     // Text view holds the last-good model while a file fails to parse — block
     // saving so the user's latest (unparseable) text can't be silently dropped.

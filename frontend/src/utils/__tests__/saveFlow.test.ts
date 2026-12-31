@@ -1,0 +1,191 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ConfigFile } from '@/types/config';
+
+/**
+ * Ledger L2 (#100) — the save path flushes pending TEXT DRAFTS before it
+ * composes any payload.
+ *
+ * The editor mirrors typed text into `liveTexts` on every keystroke, but the
+ * parse that folds a draft into the MODEL (raw_text + sections) waits on the
+ * ~800ms debounce. Save composes its payload from the model — so anything
+ * typed inside that window was missing from the file on disk (and a tab close
+ * lost it outright). The fix reuses PR #83's flushPendingTextDraft and routes
+ * every manual save through it BEFORE payload composition, at the single
+ * chokepoint all save paths share (ApplyDialog.handleApply — Toolbar's Save
+ * button and Ctrl/Cmd+S both just open that dialog; the source locks below
+ * pin that no other module reaches applyNativeConfig).
+ *
+ * Law pins here:
+ *  1. draft text with a pending debounce lands in the saved payload verbatim;
+ *  2. clean drafts cause no extra work (no parse, no history, no write);
+ *  3. a parse-failing draft surfaces via textParseErrors and the EXISTING
+ *     save gate blocks the save (selectSaveGateIssues `blocked`);
+ *  4. source locks: the flush sits before the payload composition in
+ *     handleApply, the pagehide handler starts the flush chain, and the
+ *     ApplyDialog remains the single applyNativeConfig call site.
+ */
+
+vi.mock('@/services/api', () => ({
+  parseConfigText: vi.fn(async (text: string, filename: string) => ({
+    config: {
+      filename,
+      sections: [],
+      includes: [],
+      header_comments: [],
+      raw_text: text,
+    },
+  })),
+  exportConfig: vi.fn(async (cf: ConfigFile) => cf.raw_text ?? '# exported'),
+  validateConfig: vi.fn(async () => ({ has_errors: false, has_warnings: false, errors: [] })),
+  validateProject: vi.fn(async () => ({})),
+}));
+
+import * as api from '@/services/api';
+import { useConfigStore } from '@/stores/configStore';
+import { useGraphStore } from '@/stores/graphStore';
+import { flushDraftsBeforeSave } from '../saveFlow';
+import { exportConfigText } from '../exportConfig';
+import { selectSaveGateIssues } from '../saveGate';
+
+function cfg(filename: string, rawText: string): ConfigFile {
+  return { filename, sections: [], includes: [], header_comments: [], raw_text: rawText };
+}
+
+const PRINTER_TEXT = '[mcu]\nserial: /dev/ttyUSB0\n';
+
+function seed(liveTexts: Record<string, string> = {}) {
+  useGraphStore.setState({ undoStack: [], redoStack: [] });
+  useConfigStore.setState({
+    configFiles: { 'printer.cfg': cfg('printer.cfg', PRINTER_TEXT) },
+    activeFile: 'printer.cfg',
+    validation: {},
+    validationText: {},
+    schemas: {},
+    selectedSection: null,
+    selectedSectionFile: null,
+    selectedSectionLine: null,
+    originalTexts: { 'printer.cfg': PRINTER_TEXT },
+    liveTexts,
+    pendingTextOps: {},
+    isDirty: true,
+    textParseErrors: {},
+    pendingLineJump: null,
+  });
+}
+
+const exportPayload = (): ConfigFile => {
+  const calls = (api.exportConfig as ReturnType<typeof vi.fn>).mock.calls;
+  return calls[calls.length - 1][0] as ConfigFile;
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe('flushDraftsBeforeSave (#100: the debounce window must not eat saves)', () => {
+  it('lands draft text typed inside the debounce window in the saved payload', async () => {
+    const draft = `${PRINTER_TEXT}\n[fan]\npin: PB0\n`;
+    seed({ 'printer.cfg': draft });
+
+    await flushDraftsBeforeSave();
+    // This mirrors handleApply's composition: read the model, export through
+    // the seam. Before the fix the model still held PRINTER_TEXT and the
+    // payload shipped without the fan the user had typed.
+    await exportConfigText(useConfigStore.getState().configFiles['printer.cfg']);
+
+    expect(exportPayload().raw_text).toBe(draft);
+    expect(useConfigStore.getState().configFiles['printer.cfg'].raw_text).toBe(draft);
+    // The flush owns the same write law as the debounce: one undo step.
+    expect(useGraphStore.getState().undoStack).toHaveLength(1);
+  });
+
+  it('clean drafts cause no extra work — no parse, no history push, no model write', async () => {
+    seed({ 'printer.cfg': `${PRINTER_TEXT}\n` }); // norm-equal: buffer-ahead law says clean
+    const modelBefore = useConfigStore.getState().configFiles['printer.cfg'];
+
+    await flushDraftsBeforeSave();
+
+    expect(api.parseConfigText).not.toHaveBeenCalled();
+    expect(useConfigStore.getState().configFiles['printer.cfg']).toBe(modelBefore);
+    expect(useGraphStore.getState().undoStack).toHaveLength(0);
+  });
+
+  it('a parse-failing draft blocks the save through the existing textParseErrors gate', async () => {
+    (api.parseConfigText as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error('bad indent'),
+    );
+    seed({ 'printer.cfg': 'BROKEN {{{' });
+    const modelBefore = useConfigStore.getState().configFiles['printer.cfg'];
+
+    await flushDraftsBeforeSave();
+
+    // Last-good model held, error surfaced (debounce parity)…
+    expect(useConfigStore.getState().configFiles['printer.cfg']).toBe(modelBefore);
+    expect(useConfigStore.getState().textParseErrors['printer.cfg']).toContain('bad indent');
+    // …and the gate ApplyDialog consults hard-blocks the file.
+    const gate = selectSaveGateIssues({}, ['printer.cfg'], useConfigStore.getState().textParseErrors);
+    expect(gate.blocked).toContain('printer.cfg');
+  });
+
+  it('flushes every file with a mirrored buffer, not just the active one', async () => {
+    seed({ 'printer.cfg': `${PRINTER_TEXT}# touched\n`, 'moonraker.conf': 'moonraker draft\n' });
+    useConfigStore.getState().setConfigFile('moonraker.conf', cfg('moonraker.conf', 'old\n'));
+
+    await flushDraftsBeforeSave();
+
+    expect(useConfigStore.getState().configFiles['printer.cfg'].raw_text).toContain('# touched');
+    expect(useConfigStore.getState().configFiles['moonraker.conf'].raw_text).toBe('moonraker draft\n');
+  });
+});
+
+describe('save/pagehide wiring source locks (#100)', () => {
+  const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+  const listSources = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === '__tests__' || entry.name === 'node_modules') continue;
+        out.push(...listSources(full));
+      } else if (/\.tsx?$/.test(entry.name)) {
+        out.push(full);
+      }
+    }
+    return out;
+  };
+
+  it('ApplyDialog flushes before it composes the save payload', () => {
+    const src = readFileSync(path.join(srcDir, 'components', 'dialogs', 'ApplyDialog.tsx'), 'utf8');
+    const flush = src.indexOf('await flushDraftsBeforeSave()');
+    const gateCheck = src.indexOf('.textParseErrors;\n    const blockedFile');
+    const payload = src.indexOf('const exportedFiles: Record<string, string> = {};');
+    const apply = src.indexOf('api.applyNativeConfig(');
+    // Positive controls: every landmark must exist before ordering can mean anything.
+    expect(flush).toBeGreaterThan(-1);
+    expect(gateCheck).toBeGreaterThan(flush); // flush lands errors BEFORE the block check reads them
+    expect(payload).toBeGreaterThan(gateCheck);
+    expect(apply).toBeGreaterThan(payload);
+  });
+
+  it('the pagehide handler starts the flush chain (best-effort, documented)', () => {
+    const src = readFileSync(path.join(srcDir, 'App.tsx'), 'utf8');
+    const handler = src.indexOf("window.addEventListener('pagehide'");
+    expect(handler).toBeGreaterThan(-1);
+    const flush = src.indexOf('flushDraftsBeforeSave', handler - 2000);
+    expect(flush).toBeGreaterThan(-1);
+    expect(src.slice(handler - 2000, handler + 200)).toContain('flushDraftsBeforeSave');
+  });
+
+  it('ApplyDialog stays the single applyNativeConfig call site — the flush cannot be bypassed', () => {
+    const offenders = listSources(srcDir).filter(
+      (file) =>
+        /api\.applyNativeConfig\(/.test(readFileSync(file, 'utf8')) &&
+        !file.endsWith(path.join('components', 'dialogs', 'ApplyDialog.tsx')),
+    );
+    expect(offenders.map((f) => path.relative(srcDir, f))).toEqual([]);
+  });
+});
