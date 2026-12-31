@@ -404,9 +404,11 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
 
     // Text view holds the last-good model while a file fails to parse — block
     // saving so the user's latest (unparseable) text can't be silently dropped.
-    // Scan EVERY selected name, not just the noteworthy payload: a file whose
-    // MODEL is unchanged but whose editor text fails to parse is hidden by the
-    // diff predicate yet must still hard-block the save (pre-filter semantics).
+    // Scan EVERY selected name, not just the noteworthy payload: an error the
+    // debounce already recorded for a hidden file must still hard-block (pre-
+    // filter semantics). Files with a still-unflushed sub-debounce draft are
+    // not scanned here — they are not in the payload (R1-F2 scope) and their
+    // text reaches disk via their own debounce + a later save.
     const parseErrors = useConfigStore.getState().textParseErrors;
     const blockedFile = Array.from(selectedFiles).find((fn) => parseErrors[fn]);
     if (blockedFile) {

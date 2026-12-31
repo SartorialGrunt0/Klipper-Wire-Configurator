@@ -243,3 +243,31 @@ describe('round-1 review law fixes (R1)', () => {
     expect(apply).toContain('} finally {');
   });
 });
+
+  it('R2-F1 regression: buffer-ahead -> queued section op -> text lands (drain) -> flush keeps the op in the payload', async () => {
+    // The drain path of the queue advances raw_text past the landed text. If
+    // it left the mirror on the landed text, the mirror would read as a
+    // pending draft and this very flush would parse it back OVER the drained
+    // op (silent loss of a graph-side section at Save).
+    const AHEAD = PRINTER_TEXT + '# typed\n';
+    seed({ 'printer.cfg': AHEAD });
+    useConfigStore.getState().addSection('printer.cfg', {
+      section_type: 'fan', section_name: '', full_header: 'fan', line_number: 0,
+      params: [{ key: 'pin', value: 'PD2', comment: '', is_commented_out: false }],
+      header_comments: [],
+    });
+    expect(useConfigStore.getState().pendingTextOps['printer.cfg']).toHaveLength(1);
+    // The text lands: updateConfigFile(parsed draft) drains the queue.
+    const cf = useConfigStore.getState().configFiles['printer.cfg'];
+    useConfigStore.getState().updateConfigFile('printer.cfg', { ...cf, raw_text: AHEAD });
+    const st = useConfigStore.getState();
+    expect(st.pendingTextOps['printer.cfg'] ?? []).toHaveLength(0);
+    expect(st.configFiles['printer.cfg'].raw_text).toContain('[fan]');
+    expect(st.liveTexts['printer.cfg']).toBe(st.configFiles['printer.cfg'].raw_text); // R2 mirror law
+    const calls = vi.mocked(api.parseConfigText).mock.calls.length;
+    await flushDraftsBeforeSave({ files: ['printer.cfg'] });
+    expect(vi.mocked(api.parseConfigText).mock.calls.length).toBe(calls); // nothing pending: clean, no parse
+    const saved = await exportConfigText(useConfigStore.getState().configFiles['printer.cfg']);
+    expect(saved).toContain('[fan]');
+    expect(saved).toContain('PD2');
+  });

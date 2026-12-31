@@ -922,12 +922,19 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
         }
       }
       if (!changed) return { pendingTextOps: nextOps };
+      // Mirror law (R2-F1, same as withSectionTextOp): the drain advanced
+      // raw_text past the buffer the drain precondition saw (which equaled
+      // it) — a mirror left on the pre-drain text now READS as a pending
+      // draft, and the next save's flushDraftsBeforeSave would parse that
+      // lagging buffer over the ops just drained. Co-write it. The editor
+      // subscribes liveTexts, so the textarea follows.
       return {
         configFiles: {
           ...s.configFiles,
           [filename]: { ...cf, raw_text: text, ...(modelChanged ? { sections } : {}) },
         },
         pendingTextOps: nextOps,
+        ...(filename in s.liveTexts ? { liveTexts: { ...s.liveTexts, [filename]: text } } : {}),
       };
     }),
 
