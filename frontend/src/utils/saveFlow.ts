@@ -11,8 +11,9 @@
  * No editor registry is needed: the flush reads the store's buffer mirror,
  * which the editor updates on every keystroke (including the active
  * editor's buffer), and `flushPendingTextDraft` short-circuits clean or
- * unknown files at zero cost — so iterating `liveTexts` keys covers every
- * editor with a pending draft, mounted or not.
+ * unknown files at zero cost (norm-equal buffers take the churnless sync,
+ * never a parse) — so iterating `liveTexts` keys covers every editor with a
+ * pending draft, mounted or not.
  *
  * Sequential on purpose: each flush pushes a history entry before writing,
  * and parallel flushes would interleave (undo would capture half the

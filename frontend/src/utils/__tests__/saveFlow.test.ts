@@ -20,7 +20,9 @@ import type { ConfigFile } from '@/types/config';
  *
  * Law pins here:
  *  1. draft text with a pending debounce lands in the saved payload verbatim;
- *  2. clean drafts cause no extra work (no parse, no history, no write);
+ *  2. clean drafts cause no extra work (no parse, no history, no write), and a
+ *     whitespace-only draft is synced into the model with no parse and no
+ *     history entry (L3 — it must still reach the payload);
  *  3. a parse-failing draft surfaces via textParseErrors and the EXISTING
  *     save gate blocks the save (selectSaveGateIssues `blocked`);
  *  4. source locks: the flush sits before the payload composition in
@@ -102,14 +104,30 @@ describe('flushDraftsBeforeSave (#100: the debounce window must not eat saves)',
     expect(useGraphStore.getState().undoStack).toHaveLength(1);
   });
 
-  it('clean drafts cause no extra work — no parse, no history push, no model write', async () => {
-    seed({ 'printer.cfg': `${PRINTER_TEXT}\n` }); // norm-equal: buffer-ahead law says clean
+  it('a verbatim-equal draft causes no extra work — no parse, no history push, no model write', async () => {
+    seed({ 'printer.cfg': PRINTER_TEXT }); // strict-equal: nothing outstanding
     const modelBefore = useConfigStore.getState().configFiles['printer.cfg'];
 
     await flushDraftsBeforeSave();
 
     expect(api.parseConfigText).not.toHaveBeenCalled();
     expect(useConfigStore.getState().configFiles['printer.cfg']).toBe(modelBefore);
+    expect(useGraphStore.getState().undoStack).toHaveLength(0);
+  });
+
+  it('a whitespace-only draft is synced into the model without churn (L3)', async () => {
+    // Ledger L3 changed the norm-equal half of this suite's "clean" law: a
+    // buffer that differs from raw_text only by newlines/trailing space used
+    // to be skipped entirely, so the whitespace never reached the model (and
+    // never reached the file this payload is exported from). It now lands —
+    // but still with no parse round-trip and no undo step.
+    const draft = `${PRINTER_TEXT}\n`;
+    seed({ 'printer.cfg': draft });
+
+    await flushDraftsBeforeSave();
+
+    expect(api.parseConfigText).not.toHaveBeenCalled();
+    expect(useConfigStore.getState().configFiles['printer.cfg'].raw_text).toBe(draft);
     expect(useGraphStore.getState().undoStack).toHaveLength(0);
   });
 
