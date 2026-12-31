@@ -201,7 +201,18 @@ function withSectionTextOp(
   }
   const applied = applyTextOpToText(nextFile.raw_text, op, nextFile.sections);
   if (applied === null) return base;
-  return { configFiles: { ...s.configFiles, [filename]: { ...nextFile, raw_text: applied } } };
+  // The mirror tracks the model here (contract changeSetReview's path
+  // already honours): we got here because textBufferIsAhead said the buffer
+  // was NOT ahead — it equaled the old text — so leaving it behind would
+  // silently turn a synced mirror into a LAGGING one. A lagging mirror reads
+  // as "draft pending" to flushDraftsBeforeSave (#100), whose flush would
+  // then parse the old buffer over this very edit — graph-side section ops
+  // would roll back at the next save. Mirrorless files (editor never opened)
+  // get no key: absence is unambiguous, a stale value is not.
+  return {
+    configFiles: { ...s.configFiles, [filename]: { ...nextFile, raw_text: applied } },
+    ...(filename in s.liveTexts ? { liveTexts: { ...s.liveTexts, [filename]: applied } } : {}),
+  };
 }
 
 /** Drop the queued ops for one header — the one-way door's purge. */
@@ -911,12 +922,19 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
         }
       }
       if (!changed) return { pendingTextOps: nextOps };
+      // Mirror law (R2-F1, same as withSectionTextOp): the drain advanced
+      // raw_text past the buffer the drain precondition saw (which equaled
+      // it) — a mirror left on the pre-drain text now READS as a pending
+      // draft, and the next save's flushDraftsBeforeSave would parse that
+      // lagging buffer over the ops just drained. Co-write it. The editor
+      // subscribes liveTexts, so the textarea follows.
       return {
         configFiles: {
           ...s.configFiles,
           [filename]: { ...cf, raw_text: text, ...(modelChanged ? { sections } : {}) },
         },
         pendingTextOps: nextOps,
+        ...(filename in s.liveTexts ? { liveTexts: { ...s.liveTexts, [filename]: text } } : {}),
       };
     }),
 

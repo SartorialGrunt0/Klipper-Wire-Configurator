@@ -10,6 +10,7 @@ import { selectSaveGateIssues, warningToBulkAck, type SaveGateFinding } from '..
 import { filterValidationMap } from '../../utils/validationVisibility';
 import { parsePatch, type DiffLine } from '../../utils/configDiff';
 import { exportConfigText } from '../../utils/exportConfig';
+import { flushDraftsBeforeSave } from '../../utils/saveFlow';
 import * as api from '../../services/api';
 import Modal, { DialogHeader } from '../Modal';
 import { StatusPill, FindingsPill } from '../FileStatusPill';
@@ -31,6 +32,9 @@ interface ApplyDialogProps {
 
 export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false, onAnalyzeWithAi, onShowTextView }: ApplyDialogProps) {
   const storeSnapshot = useRef(useConfigStore.getState());
+  // Review R1-F4: re-entrancy latch for handleApply (button + Enter paths
+  // race the async pre-payload flush window).
+  const applyingRef = useRef(false);
   const { configFiles, originalTexts } = storeSnapshot.current;
   const { configPath } = useNativeStore();
   const isDirty = useConfigStore((s) => s.isDirty);
@@ -371,14 +375,44 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       return;
     }
 
+    // Review R1-F4: the flush is N sequential parse round-trips BEFORE the
+    // payload exists, and the Save button only disables on status
+    // 'exporting'/'applying' — without a guard, Enter-mashing opens a
+    // re-entrancy window of double flushes and double applyNativeConfig.
+    if (applyingRef.current) return;
+    applyingRef.current = true;
+
+    // #100: typed text lives in the buffer mirror until the ~800ms parse
+    // debounce fires — a Save that beats the timer would compose this payload
+    // from the stale model and ship without it. Flush the PAYLOAD files
+    // (review R1-F2: shelf files must not be model-advanced right as
+    // markClean() declares the project saved) BEFORE the parse-error gate
+    // reads textParseErrors below, so a draft that fails to parse surfaces
+    // its error here and hard-blocks the save exactly like the debounce's
+    // own failure path (last-good model held). Feedback first: the flush
+    // window must never look like a frozen dialog.
+    setStatus('exporting');
+    setMessage('Syncing editor text...');
+    try {
+      await flushDraftsBeforeSave({ files });
+    } catch (err) {
+      applyingRef.current = false;
+      setStatus('error');
+      setMessage(errorMessage(err, 'Unable to sync editor text before saving.'));
+      return;
+    }
+
     // Text view holds the last-good model while a file fails to parse — block
     // saving so the user's latest (unparseable) text can't be silently dropped.
-    // Scan EVERY selected name, not just the noteworthy payload: a file whose
-    // MODEL is unchanged but whose editor text fails to parse is hidden by the
-    // diff predicate yet must still hard-block the save (pre-filter semantics).
+    // Scan EVERY selected name, not just the noteworthy payload: an error the
+    // debounce already recorded for a hidden file must still hard-block (pre-
+    // filter semantics). Files with a still-unflushed sub-debounce draft are
+    // not scanned here — they are not in the payload (R1-F2 scope) and their
+    // text reaches disk via their own debounce + a later save.
     const parseErrors = useConfigStore.getState().textParseErrors;
     const blockedFile = Array.from(selectedFiles).find((fn) => parseErrors[fn]);
     if (blockedFile) {
+      applyingRef.current = false;
       setStatus('error');
       setMessage(`Cannot save "${blockedFile}": the text in the editor can't be parsed. Fix it in the text view first.`);
       return;
@@ -450,6 +484,8 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
     } catch (err) {
       setStatus('error');
       setMessage(errorMessage(err, 'Save failed'));
+    } finally {
+      applyingRef.current = false; // R1-F4: one latch, released on every exit
     }
   }, [selectedFiles, configFiles, configPath, isNoteworthy]);
 

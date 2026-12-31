@@ -302,12 +302,18 @@ describe('flush + save-path queue hygiene', () => {
   });
 
   it('flush applies ops in order: add, then delete, then add again', () => {
-    useConfigStore.setState({ liveTexts: { 'printer.cfg': `${PRINTER_TEXT}\n` } });
+    // The buffer must be GENUINELY ahead (norm-different): a mirror that is
+    // merely strictly-different is "not ahead" under the store's norm law,
+    // and since the R1-F1 refresh a direct write KEEPS it in step — no op
+    // would queue at all in that state (all four ops land directly, which is
+    // the CORRECT behavior, just not the ordering path this test pins).
+    const AHEAD = `${PRINTER_TEXT}# typed\n`;
+    useConfigStore.setState({ liveTexts: { 'printer.cfg': AHEAD } });
     useConfigStore.getState().addSection('printer.cfg', sec('fan', [['pin', 'PB0']]));
     useConfigStore.getState().upsertSection('printer.cfg', sec('fan', [['pin', 'PC1']]));
     useConfigStore.getState().removeSection('printer.cfg', 'fan');
     useConfigStore.getState().addSection('printer.cfg', sec('fan', [['pin', 'PD2']]));
-    landText(`${PRINTER_TEXT}\n`);
+    landText(AHEAD);
     const text = textOf();
     expect(occurrences(text, 'fan')).toBe(1);
     expect(text).toContain('pin: PD2');
@@ -466,5 +472,29 @@ describe('copy/save/import queue hygiene (B3/B4/B7)', () => {
     expect(/api\.applyNativeConfig\([\s\S]*?clearPendingTextOps/.test(
       'const r = await api.applyNativeConfig(f, p, d); markClean();',
     )).toBe(false);
+  });
+});
+
+describe('the direct-write path keeps the liveTexts mirror in step (save-flush regression law, R1-F1)', () => {
+  // flushDraftsBeforeSave (#100) treats ANY mirror entry that differs from
+  // raw_text as a pending draft. textBufferIsAhead cannot tell "buffer ahead"
+  // from "buffer behind", so a graph-side direct raw_text write that leaves a
+  // synced mirror behind silently turns that mirror into a lagging draft —
+  // and the next save would parse the OLD buffer over this very edit.
+  it('addSection with a synced mirror refreshes the mirror to the applied text', () => {
+    seed();
+    useConfigStore.setState((s) => ({ liveTexts: { 'printer.cfg': s.configFiles['printer.cfg'].raw_text! } }));
+    useConfigStore.getState().addSection('printer.cfg', sec('fan', [['pin', '']]));
+    const st = useConfigStore.getState();
+    const raw = st.configFiles['printer.cfg'].raw_text!;
+    expect(raw).toContain('[fan]');
+    expect(st.liveTexts['printer.cfg']).toBe(raw); // mirror equals the NEW text: flush sees 'clean'
+  });
+
+  it('a file the editor never opened stays mirrorless (absence is unambiguous; a stale value is not)', () => {
+    seed();
+    useConfigStore.setState({ liveTexts: {} });
+    useConfigStore.getState().addSection('printer.cfg', sec('fan', [['pin', '']]));
+    expect('printer.cfg' in useConfigStore.getState().liveTexts).toBe(false);
   });
 });

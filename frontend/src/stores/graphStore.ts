@@ -124,6 +124,9 @@ interface GraphState {
   removeNodeFromGraph: (id: string) => void;
   duplicateNode: (id: string) => void;
   updateNodeData: (id: string, data: Partial<AppNode['data']>) => void;
+  /** Repoint every graph reference (node-level AND group children) from one
+   *  file name to another — the rename law, review R1-F5. */
+  renameFileOnGraph: (oldName: string, newName: string) => void;
   setSelectedNode: (id: string | null) => void;
   setDragHoverHardwareId: (id: string | null) => void;
 
@@ -315,6 +318,26 @@ function cascadeRemovedIds(nodesBefore: AppNode[], rootId: string): Set<string> 
  *  the same batch. Set while that batch is in flight so onNodesChange skips its
  *  duplicate history push (the edge push already captured the full state). */
 let edgeRemoveBatchPending = false;
+
+/** Mirror law for wholesale snapshot restores (R3-F1): every restored file's
+ *  mirror is co-written to the restored raw_text (the model is speaking);
+ *  mirrors for files the snapshot no longer holds are dropped; a restored
+ *  file with no raw_text (never fetched) keeps its mirror (edit-ahead
+ *  semantics for textless models are unchanged). A restored file that never
+ *  HAD a mirror still gets one: without a key, the save flush falls back to
+ *  editTextByFilename — a mounted-inactive textarea holding pre-undo text —
+ *  which would silently undo the restore at the next Save. */
+function coWriteMirrors(
+  live: Record<string, string>,
+  restored: Record<string, { raw_text?: string }>,
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const [file, cf] of Object.entries(restored)) {
+    if (typeof cf.raw_text === 'string') next[file] = cf.raw_text;
+    else if (file in live) next[file] = live[file];
+  }
+  return next;
+}
 
 export const useGraphStore = create<GraphState>((set, get) => ({
   nodes: [],
@@ -702,6 +725,31 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       nodes: s.nodes.map((n) =>
         n.id === id ? { ...n, data: { ...n.data, ...data } } : n,
       ) as AppNode[],
+    })),
+
+  renameFileOnGraph: (oldName, newName) =>
+    // Review R1-F5: a file rename must repoint BOTH identity families —
+    // node-level data.configFile AND group children's configFile. graphSync
+    // step 3 keys membership `configFile|header#line`; a child left on the
+    // old path keys the OLD string while the sections key the NEW one, so
+    // every section of a renamed file inside an expanded group loses its
+    // suppression and gets a duplicate card. (mcuPrimary has the same law
+    // as applyGroupChildRenames; this is the rename-path twin.)
+    set((s) => ({
+      nodes: s.nodes.map((n) => {
+        const d = n.data as Record<string, unknown>;
+        const touches = d.configFile === oldName;
+        const ch = d.children as Array<Record<string, unknown>> | undefined;
+        const childHits = Array.isArray(ch) && ch.some((c) => c.configFile === oldName);
+        if (!touches && !childHits) return n;
+        const nextData: Record<string, unknown> = touches ? { ...d, configFile: newName } : { ...d };
+        if (childHits) {
+          nextData.children = (ch as Array<Record<string, unknown>>).map((c) =>
+            c.configFile === oldName ? { ...c, configFile: newName } : c,
+          );
+        }
+        return { ...n, data: nextData } as AppNode;
+      }) as AppNode[],
     })),
 
   setSelectedNode: (id) => {
@@ -1773,6 +1821,13 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       ...state,
       configFiles: cloneSnapshot(prev.configFiles),
       activeFile: prev.activeFile,
+      // Mirror law (R3-F1): a wholesale snapshot restore is the model
+      // speaking — every surviving mirror would LEAD the restored raw_text,
+      // and the save-path flush would read that lead as a draft and REVERT
+      // the undo at the next Save. The queue twin is equally stale: queued
+      // text ops describe the undone world.
+      liveTexts: coWriteMirrors(state.liveTexts, prev.configFiles),
+      pendingTextOps: {},
       validation: {},
       isDirty: true,
     }));
@@ -1801,6 +1856,9 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       ...state,
       configFiles: cloneSnapshot(next.configFiles),
       activeFile: next.activeFile,
+      // Mirror law (R3-F1), see undo.
+      liveTexts: coWriteMirrors(state.liveTexts, next.configFiles),
+      pendingTextOps: {},
       validation: {},
       isDirty: true,
     }));

@@ -154,20 +154,37 @@ it('writes history BEFORE the model write (undo must capture the pre-change conf
 });
 
 describe('flush guards (review round 1: L3/L5/S4)', () => {
-  it('is clean when the draft differs from raw_text only by newlines/trailing space (store buffer law)', async () => {
+  // REWRITTEN ON PURPOSE (Ledger L3). This test used to pin the OLD law — "norm-equal
+  // ⇒ clean, write nothing" — which is what made a whitespace-only edit invisible to the
+  // model: the file on disk and raw_text kept the stale text until some later keystroke
+  // forced a real flush (the whitespace lottery). The norm-test conflated two laws, so it
+  // is split here: norm-equal AND strictly equal stays clean; norm-equal but strictly
+  // different now syncs the buffer's exact bytes into the model WITHOUT touching history,
+  // which is what preserved the no-churn intent of this test in the first place (a view
+  // switch must never push an undo step for text the model already semantically holds).
+  // Undo count unchanged is still asserted; the "no model write" half is what changed.
+  it('norm-equal but strictly different: syncs the buffer verbatim, no history, no canvas sync (L3/R1-F7)', async () => {
+    const crlf = 'A\r\nB\r\n';
     const h = harness({
       configFiles: { 'printer.cfg': cfg('A\nB\n') },
-      liveTexts: { 'printer.cfg': 'A\r\nB\r\n' },
+      liveTexts: { 'printer.cfg': crlf },
     });
-    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('clean');
-    expect(h.updateConfigFile).not.toHaveBeenCalled();
+    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('whitespace-synced');
+    expect(h.pushHistory).not.toHaveBeenCalled();
+    const [, written] = h.updateConfigFile.mock.calls[0] as [string, ConfigFile];
+    expect(written.raw_text).toBe(crlf);
+    expect(h.syncGraph).not.toHaveBeenCalled(); // R1-F7: no canvas sync on the sync leg
 
+    const trailing = 'A\n  \n';
     const h2 = harness({
       configFiles: { 'printer.cfg': cfg('A\n') },
-      liveTexts: { 'printer.cfg': 'A\n  \n' },
+      liveTexts: { 'printer.cfg': trailing },
     });
-    expect(await flushPendingTextDraft('printer.cfg', h2.deps)).toBe('clean');
-    expect(h2.updateConfigFile).not.toHaveBeenCalled();
+    expect(await flushPendingTextDraft('printer.cfg', h2.deps)).toBe('whitespace-synced');
+    expect(h2.pushHistory).not.toHaveBeenCalled();
+    const [, written2] = h2.updateConfigFile.mock.calls[0] as [string, ConfigFile];
+    expect(written2.raw_text).toBe(trailing);
+    expect(h2.syncGraph).not.toHaveBeenCalled(); // R1-F7 (no canvas sync on this leg)
   });
 
   it('is superseded when the model object is replaced during the parse round-trip', async () => {
@@ -199,7 +216,7 @@ describe('flush guards (review round 1: L3/L5/S4)', () => {
     expect(h.setTextParseError).toHaveBeenCalledWith('printer.cfg', 'Unable to parse configuration text.');
   });
 
-  it('clears a stale parse error when the buffer is semantically equal to the model (clean-path law)', async () => {
+  it('clears a stale parse error when the buffer is norm-equal, whitespace-sync leg included', async () => {
     // 'clean' means "nothing to apply" — and a buffer semantically equal to
     // the model HAS no outstanding parse error, because the model's own text
     // parsed successfully. Without the clear, a broken draft that dwelled
@@ -208,15 +225,27 @@ describe('flush guards (review round 1: L3/L5/S4)', () => {
     // save and the Toolbar banner reports the file unparseable indefinitely
     // in graph view, where nothing else clears it (grep: only the active-view
     // debounce, this flush's write path, and find/replace write the map).
+    // L3 note: the norm-equal case now splits in two, and BOTH legs clear —
+    // the strict leg because nothing changed, the sync leg because the model
+    // now literally holds the buffer's text (which parses).
     const h = harness({
       configFiles: { 'printer.cfg': cfg('A\nB\n') },
       liveTexts: { 'printer.cfg': 'A\r\nB \n' },
       textParseErrors: { 'printer.cfg': 'Unable to parse configuration text.' },
     });
-    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('clean');
-    expect(h.updateConfigFile).not.toHaveBeenCalled();
+    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('whitespace-synced');
+    expect(h.updateConfigFile).toHaveBeenCalledTimes(1);
     expect(h.pushHistory).not.toHaveBeenCalled();
     expect(h.setTextParseError).toHaveBeenCalledWith('printer.cfg', null);
+
+    const h2 = harness({
+      configFiles: { 'printer.cfg': cfg('A\nB\n') },
+      liveTexts: { 'printer.cfg': 'A\nB\n' },
+      textParseErrors: { 'printer.cfg': 'Unable to parse configuration text.' },
+    });
+    expect(await flushPendingTextDraft('printer.cfg', h2.deps)).toBe('clean');
+    expect(h2.updateConfigFile).not.toHaveBeenCalled();
+    expect(h2.setTextParseError).toHaveBeenCalledWith('printer.cfg', null);
   });
 
   it('clears a stale parse error when the buffer is VERBATIM equal (Ctrl+Z-back leg of the same law)', async () => {
@@ -230,13 +259,107 @@ describe('flush guards (review round 1: L3/L5/S4)', () => {
     expect(h.setTextParseError).toHaveBeenCalledWith('printer.cfg', null);
   });
 
-  it('does not touch the error map on an ordinary clean leave (no churn when nothing was set)', async () => {
+  it('does not touch the error map on an ordinary leave, strict-clean or whitespace-synced', async () => {
     const h = harness({
       configFiles: { 'printer.cfg': cfg('A\nB\n') },
       liveTexts: { 'printer.cfg': 'A\r\nB\r\n' },
     });
-    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('clean');
+    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('whitespace-synced');
     expect(h.setTextParseError).not.toHaveBeenCalled();
+
+    const h2 = harness({
+      configFiles: { 'printer.cfg': cfg('A\nB\n') },
+      liveTexts: { 'printer.cfg': 'A\nB\n' },
+    });
+    expect(await flushPendingTextDraft('printer.cfg', h2.deps)).toBe('clean');
+    expect(h2.setTextParseError).not.toHaveBeenCalled();
+  });
+});
+
+describe('whitespace-only drafts reach the model (Ledger L3: the whitespace lottery)', () => {
+  it('a trailing-whitespace-only draft syncs: raw_text = the draft, no history, no canvas sync, no parse', async () => {
+    // The bug this fixes: a whitespace-only edit was declared "clean" by the
+    // norm-test, so neither raw_text nor the file on disk ever saw the buffer
+    // — until an unrelated later keystroke happened to make the buffers differ
+    // for real and dragged the whitespace along with it.
+    const parse = vi.fn(async (text: string, filename: string) => ({
+      config: cfg(text, { filename }),
+    }));
+    const draft = 'A\nB\n   ';
+    const h = harness(
+      {
+        configFiles: { 'printer.cfg': cfg('A\nB\n') },
+        liveTexts: { 'printer.cfg': draft },
+      },
+      parse,
+    );
+    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('whitespace-synced');
+    expect(parse).not.toHaveBeenCalled();
+    expect(h.pushHistory).not.toHaveBeenCalled();
+    expect(h.updateConfigFile).toHaveBeenCalledTimes(1);
+    const [file, written] = h.updateConfigFile.mock.calls[0] as [string, ConfigFile];
+    expect(file).toBe('printer.cfg');
+    expect(written.raw_text).toBe(draft);
+    expect(h.syncGraph).not.toHaveBeenCalled(); // R1-F7
+  });
+
+  it('a CRLF-only difference lands through the same sync path (norm-equal, strictly different)', async () => {
+    const crlf = '[mcu]\r\nserial: /dev/ttyUSB0\r\n';
+    const h = harness({
+      configFiles: { 'printer.cfg': cfg('[mcu]\nserial: /dev/ttyUSB0\n') },
+      liveTexts: { 'printer.cfg': crlf },
+    });
+    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('whitespace-synced');
+    const [, written] = h.updateConfigFile.mock.calls[0] as [string, ConfigFile];
+    expect(written.raw_text).toBe(crlf);
+    expect(h.pushHistory).not.toHaveBeenCalled();
+    expect(h.syncGraph).not.toHaveBeenCalled(); // R1-F7
+  });
+
+  it('the sync converges: a second flush of the same buffer is strict-clean, and re-adding the whitespace stays churn-free', async () => {
+    // Convergence law: the sync writes the buffer VERBATIM, so the very next
+    // flush of an untouched buffer is strict-equal and writes nothing — the
+    // sync can never loop or re-arm. Deleting and re-adding the whitespace is
+    // two more syncs, still zero history entries.
+    const state: {
+      configFiles: Record<string, ConfigFile>;
+      liveTexts: Record<string, string>;
+    } = {
+      configFiles: { 'printer.cfg': cfg('A\nB\n  ') },
+      liveTexts: { 'printer.cfg': 'A\nB\n  ' },
+    };
+    const h = harness(state);
+    // This test walks a sequence, so the write must actually land: make the
+    // seam behave like the store instead of only recording calls.
+    h.updateConfigFile.mockImplementation((file, cf) => {
+      state.configFiles[file] = cf;
+    });
+    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('clean');
+    expect(h.updateConfigFile).not.toHaveBeenCalled();
+
+    state.liveTexts['printer.cfg'] = 'A\nB\n';
+    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('whitespace-synced');
+    expect(h.updateConfigFile).toHaveBeenCalledTimes(1);
+    expect((h.updateConfigFile.mock.calls[0] as [string, ConfigFile])[1].raw_text).toBe('A\nB\n');
+
+    state.liveTexts['printer.cfg'] = 'A\nB\n  ';
+    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('whitespace-synced');
+    expect(h.updateConfigFile).toHaveBeenCalledTimes(2);
+    expect((h.updateConfigFile.mock.calls[1] as [string, ConfigFile])[1].raw_text).toBe('A\nB\n  ');
+
+    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('clean');
+    expect(h.updateConfigFile).toHaveBeenCalledTimes(2);
+    expect(h.pushHistory).not.toHaveBeenCalled();
+  });
+
+  it('keeps a real (not norm-equal) edit on the flushing path: history + parse + write', async () => {
+    // The other law, untouched by L3: a semantic change is undo-worthy.
+    const h = harness({
+      configFiles: { 'printer.cfg': cfg('A\nB\n') },
+      liveTexts: { 'printer.cfg': 'A\nB\n   C\n' },
+    });
+    expect(await flushPendingTextDraft('printer.cfg', h.deps)).toBe('flushed');
+    expect(h.pushHistory).toHaveBeenCalledTimes(1);
   });
 });
 

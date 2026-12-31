@@ -117,14 +117,9 @@ export function useEditorFileOps(params: EditorFileOpsParams) {
       return;
     }
     renameConfigFile(renameDialog.file, newName);
-    // Update graph nodes referencing this file
-    const graphState = useGraphStore.getState();
-    for (const node of graphState.nodes) {
-      const d = node.data as Record<string, unknown>;
-      if (d.configFile === renameDialog.file) {
-        graphState.updateNodeData(node.id, { configFile: newName } as Partial<typeof node.data>);
-      }
-    }
+    // Update graph references — the full rename law (R1-F5): node-level
+    // configFile AND group children, in one store action.
+    useGraphStore.getState().renameFileOnGraph(renameDialog.file, newName);
     setRenameDialog(null);
     setFileError('');
   };

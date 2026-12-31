@@ -2870,3 +2870,28 @@ describe('history availability is derived from the stacks (#89)', () => {
     expect(selectCanUndo(useGraphStore.getState())).toBe(true);
   });
 });
+
+describe('renameFileOnGraph (the rename law, R1-F5)', () => {
+  it('repoints node-level configFile AND group children that carry the old file', () => {
+    useGraphStore.setState({
+      nodes: [
+        { id: 'hw', type: 'hardware', position: { x: 0, y: 0 }, data: { label: 'hw', configFile: 'old.cfg' } } as unknown as AppNode,
+        { id: 'grp', type: 'group', position: { x: 0, y: 0 }, data: {
+          label: 'grp', configFile: 'other.cfg',
+          children: [
+            { sectionHeader: '[fan]', configFile: 'old.cfg' },
+            { sectionHeader: '[heater_bed]', configFile: 'other.cfg' },
+          ],
+        } } as unknown as AppNode,
+        { id: 'untouched', type: 'hardware', position: { x: 0, y: 0 }, data: { label: 'u', configFile: 'keep.cfg' } } as unknown as AppNode,
+      ],
+    });
+    useGraphStore.getState().renameFileOnGraph('old.cfg', 'new.cfg');
+    const nodes = useGraphStore.getState().nodes;
+    expect((nodes.find((n) => n.id === 'hw')!.data as Record<string, unknown>).configFile).toBe('new.cfg');
+    const grp = nodes.find((n) => n.id === 'grp')!.data as Record<string, unknown>;
+    expect((grp.children as Array<Record<string, unknown>>)[0].configFile).toBe('new.cfg');
+    expect((grp.children as Array<Record<string, unknown>>)[1].configFile).toBe('other.cfg');
+    expect((nodes.find((n) => n.id === 'untouched')!.data as Record<string, unknown>).configFile).toBe('keep.cfg');
+  });
+});

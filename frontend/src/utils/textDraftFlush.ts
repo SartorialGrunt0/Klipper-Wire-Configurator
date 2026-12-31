@@ -11,6 +11,14 @@
  * component bookkeeping: mirror vs raw_text tells us whether an apply is
  * outstanding, and the write mirrors the debounced path exactly
  * (history, then model with raw_text = the draft, then graph sync).
+ *
+ * Three outcomes for a mirrored buffer, by how far the buffers differ (L3):
+ * strictly equal → 'clean' (nothing outstanding); norm-equal but different →
+ * 'whitespace-synced' (the buffer's exact bytes land in the model, NO history
+ * entry, since whitespace is not undo-worthy); otherwise → 'flushed' (parse,
+ * history, write, graph sync). Skipping the middle case used to be 'clean',
+ * which left whitespace-only edits invisible to the model until some later
+ * keystroke forced a real flush.
  */
 import type { ConfigFile } from '../types/config';
 import { errorMessage } from './errorMessage';
@@ -29,7 +37,13 @@ export interface DraftFlushDeps {
   setTextParseError: (filename: string, error: string | null) => void;
 }
 
-export type DraftFlushOutcome = 'clean' | 'flushed' | 'parse-failed' | 'superseded' | 'no-file';
+export type DraftFlushOutcome =
+  | 'clean'
+  | 'whitespace-synced'
+  | 'flushed'
+  | 'parse-failed'
+  | 'superseded'
+  | 'no-file';
 
 export async function flushPendingTextDraft(
   filename: string,
@@ -41,21 +55,51 @@ export async function flushPendingTextDraft(
   // No mirror = the editor never held this file; no model = nothing to write into.
   if (!model || draft == null) return 'no-file';
   // raw_text is what the last apply wrote; equal buffers mean the debounce
-  // already applied everything (the echo case). Equality uses the store's
-  // OWN buffer-ahead law (configStore textBufferIsAhead's norm: newlines +
-  // trailing whitespace) — a stricter === here would flush a buffer that
-  // differs from raw_text only by CRLF and push a bogus undo step for text
-  // the model already holds.
+  // already applied everything (the echo case). The norm (the store's OWN
+  // buffer-ahead law, configStore textBufferIsAhead: newlines + trailing
+  // whitespace) still decides whether anything is OUTSTANDING, but it no longer
+  // decides what gets written: inside the norm-equal branch, a strict === picks
+  // between the true no-op and a churnless verbatim sync (L3). Norm-equal-but-
+  // different text must never be pushed through the flushing path either — that
+  // would hand the user a bogus undo step for text the model already holds.
   const norm = (t: string) => t.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
-  if (norm(draft) === norm(model.raw_text ?? '')) {
+  const rawText = model.raw_text ?? '';
+  if (norm(draft) === norm(rawText)) {
     // 'clean' also means "no outstanding text-parse error": the buffer is
     // semantically the model's own text, which parsed successfully. A stale
     // error from an earlier broken draft would otherwise block the save gate
     // and pin the banner in graph view, where nothing else clears the map.
-    if ((state.textParseErrors ?? {})[filename] != null) {
-      deps.setTextParseError(filename, null);
+    const clearStaleParseError = () => {
+      if ((state.textParseErrors ?? {})[filename] != null) {
+        deps.setTextParseError(filename, null);
+      }
+    };
+    if (draft === rawText) {
+      clearStaleParseError();
+      return 'clean';
     }
-    return 'clean';
+    // Ledger L3: norm-equal but STRICTLY different used to be returned as
+    // 'clean', so a whitespace-only edit never reached the model — the file on
+    // disk and raw_text kept the old text until some unrelated later keystroke
+    // made the buffers differ for real and dragged the whitespace along (the
+    // whitespace lottery). The two laws the norm-test conflated are now split:
+    // strict equality is the real no-op above; here the buffer's EXACT bytes
+    // are synced into the model. Still no parse round-trip (a norm-equal buffer
+    // cannot describe anything the model's sections do not already agree with,
+    // and a parse could only add a failure mode to text we know is good), and
+    // deliberately NO pushHistory: whitespace-only sync is not an undo-worthy
+    // edit, so the no-churn law that motivated the norm-test survives intact —
+    // a view switch never grows the undo stack for text the model already
+    // semantically holds. The write is VERBATIM, which makes the next flush of an untouched buffer strict-
+    // equal: the path converges and can never re-arm.
+    clearStaleParseError();
+    deps.updateConfigFile(filename, { ...model, raw_text: draft });
+    // NO graph sync here (review R1-F7): the sections are UNCHANGED by
+    // construction (norm-equal means only EOL style / buffer-end whitespace
+    // moved, so no line_number shifts), yet a sync over a drifted canvas
+    // would mutate cards with no history entry — un-undoable churn under a
+    // no-churn label. The next real sync converges.
+    return 'whitespace-synced';
   }
 
   let parsed: { config: ConfigFile };
@@ -72,7 +116,7 @@ export async function flushPendingTextDraft(
 
   // The buffer may have moved during the round-trip (user returned and
   // typed), or the MODEL may have been replaced outright (project load /
-  // host-open while the parse was in flight — loadConfigs clears the mirror,
+  // host-open while the parse was in flight — loadProjectIntoStores clears the mirror,
   // but a slower path can land the parse before anything notices). Either
   // way the newer owner wins; do not clobber it with parse(draft).
   const after = deps.getConfig();

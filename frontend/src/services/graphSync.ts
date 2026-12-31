@@ -70,6 +70,21 @@ export function loadProjectIntoStores(
 ): { allConfigs: Record<string, ConfigFile>; allValidations: Record<string, ValidationResult> } {
   const setBaseline = options.setBaseline !== false;
   const configStore = useConfigStore.getState();
+  // Mirror law (R3-F3): the arriving project REPLACES the world — mirrors
+  // (editor buffer mirrors) belong to the replaced one. Boot/revert call
+  // clearAll() first; the import MERGE path lands here without it, and a
+  // surviving mirror would parse over the imported text at the next save.
+  useConfigStore.setState((st) => {
+    const liveTexts = { ...st.liveTexts };
+    const textParseErrors = { ...st.textParseErrors };
+    for (const filename of Object.keys(result.files)) {
+      delete liveTexts[filename]; // the arriving raw_text is this file's new world
+      delete textParseErrors[filename]; // the arriving parse result replaces the old one
+    }
+    // Merge paths (import, open-from-pi merge) leave untouched files' drafts
+    // alone — they belong to a world this import didn't replace.
+    return { liveTexts, textParseErrors };
+  });
   const allConfigs: Record<string, ConfigFile> = {};
   const allValidations: Record<string, ValidationResult> = {};
   for (const [filename, fileResult] of Object.entries(result.files)) {
