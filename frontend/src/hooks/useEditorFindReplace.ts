@@ -171,6 +171,15 @@ export function useEditorFindReplace(params: EditorFindReplaceParams) {
       // overwrite raw_text with nextText first, making the fold a no-op.
       foldExternalEdit(file, nextText);
       updateConfigFile(file, { ...result.config, raw_text: nextText });
+      // Mirror law (R3-F2): a cross-file Replace All is the live side of this
+      // file's text whether or not it has a review frame — foldExternalEdit
+      // early-returns without one, so without this publish a previously-
+      // viewed file's mirror would lag the replacement and the save-path
+      // flush would revert it (silent loss of a multi-file replace).
+      {
+        const st = useConfigStore.getState();
+        if (file in st.liveTexts) st.setLiveText(file, nextText);
+      }
       setTextParseError(file, null);
       return true;
     } catch {

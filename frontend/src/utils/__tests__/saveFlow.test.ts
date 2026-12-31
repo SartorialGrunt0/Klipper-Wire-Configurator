@@ -271,3 +271,43 @@ describe('round-1 review law fixes (R1)', () => {
     expect(saved).toContain('[fan]');
     expect(saved).toContain('PD2');
   });
+
+describe('round-3 review law fixes (R3)', () => {
+  it('R3-F1 undo: an undone graph-side edit stays undone across a save flush', async () => {
+    seed({ 'printer.cfg': PRINTER_TEXT });
+    const g = useGraphStore.getState();
+    g.pushHistory();
+    useConfigStore.getState().addSection('printer.cfg', {
+      section_type: 'fan', section_name: '', full_header: 'fan', line_number: 0,
+      params: [{ key: 'pin', value: 'PD2', comment: '', is_commented_out: false }],
+      header_comments: [],
+    });
+    expect(useConfigStore.getState().configFiles['printer.cfg'].raw_text).toContain('[fan]');
+    useGraphStore.getState().undo();
+    const st = useConfigStore.getState();
+    expect(st.configFiles['printer.cfg'].raw_text).toBe(PRINTER_TEXT);
+    expect(st.liveTexts['printer.cfg']).toBe(PRINTER_TEXT); // mirror co-written with the restore
+    const calls = vi.mocked(api.parseConfigText).mock.calls.length;
+    await flushDraftsBeforeSave({ files: ['printer.cfg'] });
+    expect(vi.mocked(api.parseConfigText).mock.calls.length).toBe(calls); // nothing outstanding
+    expect(useConfigStore.getState().configFiles['printer.cfg'].raw_text).toBe(PRINTER_TEXT); // undo survived
+  });
+
+  it('R3-F3 import merge: loadProjectIntoStores drops the mirrors of the replaced world', async () => {
+    seed({ 'printer.cfg': PRINTER_TEXT + '# stale session buffer\n' });
+    const { loadProjectIntoStores } = await import('@/services/graphSync');
+    loadProjectIntoStores({
+      files: { 'printer.cfg': { config: cfg('printer.cfg', '# imported\n'), validation: { has_errors: false, has_warnings: false, errors: [] }, raw_text: '# imported\n' } },
+    });
+    expect(useConfigStore.getState().liveTexts).toEqual({});
+  });
+
+  it('R3 source locks: undo/redo co-write the mirrors + clear the queue; cross-file replace publishes its mirror', () => {
+    const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+    const gs = readFileSync(path.join(srcDir, 'stores', 'graphStore.ts'), 'utf8');
+    expect(gs.match(/liveTexts: coWriteMirrors\(state\.liveTexts, (prev|next)\.configFiles\),/g)).toHaveLength(2);
+    const fr = readFileSync(path.join(srcDir, 'hooks', 'useEditorFindReplace.ts'), 'utf8');
+    const cross = fr.slice(fr.indexOf('foldExternalEdit(file, nextText);'));
+    expect(cross).toContain('st.setLiveText(file, nextText)');
+  });
+});

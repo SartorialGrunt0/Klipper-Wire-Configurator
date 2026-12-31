@@ -319,6 +319,23 @@ function cascadeRemovedIds(nodesBefore: AppNode[], rootId: string): Set<string> 
  *  duplicate history push (the edge push already captured the full state). */
 let edgeRemoveBatchPending = false;
 
+/** Mirror law for wholesale snapshot restores (R3-F1): every restored file's
+ *  mirror is co-written to the restored raw_text (the model is speaking);
+ *  mirrors for files the snapshot no longer holds are dropped; a restored
+ *  file with no raw_text (never fetched) keeps its mirror (edit-ahead
+ *  semantics for textless models are unchanged). */
+function coWriteMirrors(
+  live: Record<string, string>,
+  restored: Record<string, { raw_text?: string }>,
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const [file, cf] of Object.entries(restored)) {
+    if (typeof cf.raw_text === 'string') next[file] = cf.raw_text;
+    else if (file in live) next[file] = live[file];
+  }
+  return next;
+}
+
 export const useGraphStore = create<GraphState>((set, get) => ({
   nodes: [],
   edges: [],
@@ -1801,6 +1818,13 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       ...state,
       configFiles: cloneSnapshot(prev.configFiles),
       activeFile: prev.activeFile,
+      // Mirror law (R3-F1): a wholesale snapshot restore is the model
+      // speaking — every surviving mirror would LEAD the restored raw_text,
+      // and the save-path flush would read that lead as a draft and REVERT
+      // the undo at the next Save. The queue twin is equally stale: queued
+      // text ops describe the undone world.
+      liveTexts: coWriteMirrors(state.liveTexts, prev.configFiles),
+      pendingTextOps: {},
       validation: {},
       isDirty: true,
     }));
@@ -1829,6 +1853,9 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       ...state,
       configFiles: cloneSnapshot(next.configFiles),
       activeFile: next.activeFile,
+      // Mirror law (R3-F1), see undo.
+      liveTexts: coWriteMirrors(state.liveTexts, next.configFiles),
+      pendingTextOps: {},
       validation: {},
       isDirty: true,
     }));
