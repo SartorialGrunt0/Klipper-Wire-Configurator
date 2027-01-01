@@ -332,3 +332,45 @@ describe('round-3 review law fixes (R3)', () => {
     expect(cross).toContain('st.setLiveText(file, nextText)');
   });
 });
+
+describe('dogfood regression laws (2027-01, #103/#104 era)', () => {
+  const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  it('ApplyDialog fileStatus memo depends on currentTexts; handleAiAnalyze does not', () => {
+    const src = readFileSync(path.join(srcDir, 'components', 'dialogs', 'ApplyDialog.tsx'), 'utf8');
+    const memo = src.slice(src.indexOf('const fileStatus = useMemo'), src.indexOf('const isNoteworthy'));
+    expect(/\}, \[[^\]]*\bcurrentTexts\b[^\]]*\]\);/.test(memo.slice(memo.lastIndexOf('return map')))).toBe(true);
+    const ai = src.slice(src.indexOf('const handleAiAnalyze'), src.indexOf('const handleAiAnalyze') + 12000);
+    const deps = ai.slice(ai.lastIndexOf('}, ['), ai.indexOf(']);', ai.lastIndexOf('}, [')) + 2);
+    expect(deps.includes('currentTexts')).toBe(false);
+  });
+
+  it('every graph-add handler arms undo BEFORE its first mutation (#103 law)', () => {
+    const addMenu = readFileSync(path.join(srcDir, 'components', 'AddMenu.tsx'), 'utf8');
+    for (const [fnName, mutation] of [
+      ['finishAddHardware', 'updateConfigFile(configFile'],
+      ['handleAddSubComponent', 'addSubComponentNode(selectedParent'],
+      ['handleAddFeature', 'addFeatureNode(pId'],
+    ] as const) {
+      const start = addMenu.indexOf(`const ${fnName} =`);
+      const body = addMenu.slice(start, addMenu.indexOf('const handle', start + 5) > start ? addMenu.indexOf('\n  const ', start + 5) : addMenu.length);
+      const push = body.indexOf('pushHistory()');
+      const mut = body.indexOf(mutation);
+      expect(start, fnName).toBeGreaterThan(-1);
+      expect(push, `${fnName} pushHistory`).toBeGreaterThan(-1);
+      expect(mut, `${fnName} mutation`).toBeGreaterThan(-1);
+      expect(push < mut, `${fnName}: push before mutation`).toBe(true);
+    }
+    const panel = readFileSync(path.join(srcDir, 'components', 'SettingsPanel.tsx'), 'utf8');
+    for (const [fnName, mutation] of [
+      ['handleAddSubComponent', 'addSubComponentNode(selectedNodeId'],
+      ['handleAddFeature', 'addFeatureNode('],
+    ] as const) {
+      const start = panel.indexOf(`const ${fnName} = useCallback`);
+      const body = panel.slice(start, panel.indexOf('useCallback', start + 60));
+      expect(start, fnName).toBeGreaterThan(-1);
+      expect(body.indexOf('pushHistory()'), fnName).toBeGreaterThan(-1);
+      expect(body.indexOf('pushHistory()') < body.indexOf(mutation), `${fnName} order`).toBe(true);
+    }
+  });
+});
+

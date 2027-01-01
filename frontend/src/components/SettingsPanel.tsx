@@ -352,6 +352,7 @@ export default function SettingsPanel() {
     const filename = hwData?.configFile || activeFile;
     const existingSections = configFiles[filename]?.sections || targetConfigSections;
     const draft = buildUniqueSectionDraft(sectionType, displayName, schemaDef, existingSections);
+    useGraphStore.getState().pushHistory(); // arm undo for the add (#103)
     addSubComponentNode(selectedNodeId, draft.sectionType, draft.label, draft.fullHeader, filename);
     // #74: the panel's add paths follow the same law as the add-menu — the
     // section's own type picks the schema (a stacked stepper renumbers to a
@@ -377,6 +378,7 @@ export default function SettingsPanel() {
     const filename = hwData?.configFile || activeFile;
     const existingSections = configFiles[filename]?.sections || targetConfigSections;
     const draft = buildUniqueSectionDraft(sectionType, displayName, schemaDef, existingSections);
+    useGraphStore.getState().pushHistory(); // arm undo for the add (#103)
     addFeatureNode(selectedNodeId, draft.sectionType, draft.label, draft.fullHeader, filename);
     // #74/#94: same materialize-on-add law and same payload helper as the
     // sub-component path.

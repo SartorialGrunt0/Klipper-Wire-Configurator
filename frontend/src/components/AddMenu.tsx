@@ -219,6 +219,9 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
       ? 'printer.cfg'
       : `${effectiveLabel.toLowerCase().replace(/\s+/g, '_')}.cfg`;
 
+    // Arm undo for the add itself (undo law #103: the add handlers, not
+    // add*Node, own the snapshot — buildProjectGraph must stay history-free).
+    useGraphStore.getState().pushHistory();
     // Ensure the config file exists in configStore
     const { updateConfigFile } = useConfigStore.getState();
     if (!configFiles[configFile]) {
@@ -355,6 +358,7 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
     const existingSections = configFiles[parentConfigFile]?.sections || [];
     const draft = buildUniqueSectionDraft(sectionType, displayName, schema, existingSections);
 
+    useGraphStore.getState().pushHistory(); // arm undo for the add (#103)
     if (selectedParent) {
       addSubComponentNode(selectedParent, draft.sectionType, draft.label, draft.fullHeader, parentConfigFile);
     } else {
@@ -394,6 +398,7 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
     const existingSections = configFiles[parentConfigFile]?.sections || [];
     const draft = buildUniqueSectionDraft(sectionType, displayName, schema, existingSections);
 
+    useGraphStore.getState().pushHistory(); // arm undo for the add (#103)
     if (pId) {
       addFeatureNode(pId, draft.sectionType, draft.label, draft.fullHeader, parentConfigFile);
     } else {
