@@ -262,7 +262,10 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
       map[fn] = { isDeleted, hasOriginal, hasChanges, unknownText };
     }
     return map;
-  }, [filenames, originalTexts, configFiles]);
+  // currentTexts is LIVE here (the diff reads it): dfde2c9 deleted it by
+  // mistake while killing the dead one in handleAiAnalyze below, freezing the
+  // memo at its mount-time snapshot — every file stuck 'unknownText'.
+  }, [filenames, originalTexts, configFiles, currentTexts]);
 
   const isNoteworthy = useCallback((fn: string) => {
     const s = fileStatus[fn];
@@ -615,7 +618,7 @@ export default function ApplyDialog({ onClose, motion, canAnalyzeWithAi = false,
     } finally {
       setAiAnalyzeLoading(false);
     }
-  }, [canAnalyzeWithAi, configFiles, currentTexts, filenames, onAnalyzeWithAi, restartErrors, restartLogPath, restartMessage]);
+  }, [canAnalyzeWithAi, configFiles, filenames, onAnalyzeWithAi, restartErrors, restartLogPath, restartMessage]);
 
   return (
     <Modal
