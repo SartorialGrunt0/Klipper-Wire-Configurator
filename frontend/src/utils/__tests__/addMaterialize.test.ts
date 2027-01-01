@@ -373,21 +373,60 @@ describe('add entry points carry required params regardless of component (#74 la
   }
 });
 
-describe('save_config tail law (dogfood 2027-01)', () => {
-  const tail = '#*# This file was created automatically and should not be modified.\n#*# [trailer]';
-  it('appendSectionBlock lands the block ABOVE the #*# tail, not at EOF', () => {
-    const text = `[printer]\nkinematics: corexy\n\n[gcode_macro DONE]\ngcode: M84\n\n${tail}\n#*# SAVE_CONFIG\n`;
-    const out = appendSectionBlock(text, '[output_pin test]\npin: PA0');
-    expect(out.indexOf('[output_pin test]')).toBeLessThan(out.indexOf('#*#'));
-    expect(out.indexOf('#*#')).toBeGreaterThan(-1);
-    expect(out.trimEnd().endsWith('#*# SAVE_CONFIG')).toBe(true);
+describe('save_config tail law (dogfood 2027-01, review-hardened)', () => {
+  // The shape Klipper actually writes: column-0 #*# run at EOF.
+  const tail = [
+    '#*# This file was automatically created and should not be modified.',
+    '#*# <---------------------- SAVE_CONFIG ---------------------->',
+    '#*# DO NOT EDIT THIS BLOCK OR BELOW. The contents are auto-generated.',
+    '#*#',
+    '#*# [extruder]',
+    '#*# control = pid',
+  ].join('\n');
+  const head = '[printer]\nkinematics: corexy\n\n[gcode_macro DONE]\ngcode: M84\n';
+  const block = '[output_pin fan]\npin: PA0';
+
+  it('byte-exact: the block lands above the tail, head and tail keep their bytes', () => {
+    const out = appendSectionBlock(`${head}\n${tail}\n`, block);
+    expect(out).toBe(`${head.trimEnd()}\n\n${block}\n\n${tail}\n`);
   });
-  it('appendSectionBlock without a tail behaves exactly as before', () => {
+  it('head survives and the tail is neither truncated nor duplicated', () => {
+    const text = `${head}\n${tail}\n`;
+    const out = appendSectionBlock(text, block);
+    expect(out).toContain(head.trimEnd());
+    expect(out.split('#*#').length).toBe(text.split('#*#').length);
+  });
+  it('an indented #*# marker inside a macro body is NOT a tail — append stays at EOF', () => {
+    const text = '[gcode_macro FOO]\ngcode:\n  M84\n  #*# weird indented marker\n\n[printer]\nx: 1\n';
+    const out = appendSectionBlock(text, '[a]\nb: 1');
+    expect(out).toBe(`${text.trimEnd()}\n\n[a]\nb: 1\n`);
+  });
+  it('a column-0 #*# run followed by real sections is not the tail either', () => {
+    const text = `#*# stale banner from a moved file\n\n[printer]\nx: 1\n`;
+    const out = appendSectionBlock(text, '[a]\nb: 1');
+    expect(out).toBe(`${text.trimEnd()}\n\n[a]\nb: 1\n`);
+  });
+  it('CRLF files keep their endings across the insertion', () => {
+    const crlfHead = head.replace(/\n/g, '\r\n');
+    const crlfTail = tail.replace(/\n/g, '\r\n');
+    const out = appendSectionBlock(`${crlfHead}\r\n${crlfTail}\r\n`, '[output_pin fan]\r\npin: PA0');
+    expect(out).toBe(`${crlfHead.trimEnd()}\r\n\r\n[output_pin fan]\r\npin: PA0\r\n\r\n${crlfTail}\r\n`);
+  });
+  it('a trailing-newline block never leaves double blank lines above the tail', () => {
+    const out = appendSectionBlock(`${head}\n${tail}\n`, `${block}\n\n`);
+    expect(out).toBe(`${head.trimEnd()}\n\n${block}\n\n${tail}\n`);
+  });
+  it('the store-facing writer materializeFileText honors the tail law too (funnel coverage)', () => {
+    const section = {
+      section_type: 'output_pin', section_name: 'test', full_header: 'output_pin test',
+      line_number: 0, is_commented_out: false, header_comments: [], trailing_comments: [],
+      params: [{ key: 'pin', value: 'PA0', is_commented_out: false, comment: '', separator: ':' }],
+    } as any;
+    const out = materializeFileText(`${head}\n${tail}\n`, section);
+    expect(out.indexOf('[output_pin test]')).toBeLessThan(out.indexOf('#*# <'));
+    expect(out.trimEnd().endsWith('#*# control = pid')).toBe(true);
+  });
+  it('no-tail files are byte-identical to the pre-fix writer', () => {
     expect(appendSectionBlock('[printer]\nx: 1\n', '[a]\nb: 1')).toBe('[printer]\nx: 1\n\n[a]\nb: 1\n');
   });
-  it('a file whose text IS only the tail still keeps the tail last', () => {
-    const out = appendSectionBlock(`${tail}\n`, '[a]\nb: 1');
-    expect(out.indexOf('[a]')).toBeLessThan(out.indexOf('#*#'));
-  });
 });
-

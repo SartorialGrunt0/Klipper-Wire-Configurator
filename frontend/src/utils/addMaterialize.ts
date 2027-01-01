@@ -112,16 +112,28 @@ export function sectionTextBlock(section: ConfigSection): string {
  *  (CRLF files keep their endings); an empty input yields just the section. */
 export function appendSectionBlock(existingText: string, block: string): string {
   if (existingText.trim() === '') return `${block}\n`;
-  // The `#*#` save_config tail must STAY LAST — Klipper regenerates it and
-  // does not read sections below it. Appended blocks land ABOVE the tail
-  // (the remove/replace siblings already stop at isSaveConfigLine; the
-  // append must not be the one writer that ignores it — dogfood #103-era fix).
+  // The save_config tail must STAY LAST — Klipper regenerates it and does
+  // not read sections below it. The tail is the TRAILING RUN of column-0
+  // `#*#` lines (the shape Klipper writes and the backend's
+  // _preserved_tail_start honors); a `#*#` marker indented or mid-file is
+  // an inert comment and must NOT be treated as a tail — splitting there
+  // would splice config into the middle of the file.
+  const cleanBlock = block.replace(/\s+$/, '');
   const lines = existingText.split('\n');
-  const tail = lines.findIndex(isSaveConfigLine);
-  if (tail === -1) return `${existingText.replace(/\s+$/, '')}\n\n${block}\n`;
-  const head = lines.slice(0, tail).join('\n').replace(/\s+$/, '');
-  const rest = lines.slice(tail).join('\n').replace(/\s+$/, '');
-  return `${head === '' ? '' : `${head}\n\n`}${block}\n\n${rest}\n`;
+  let tailStart = -1;
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i].replace(/\r$/, '');
+    if (line.trim() === '') continue;
+    if (/^#\*#/.test(line)) { tailStart = i; continue; }
+    break;
+  }
+  if (tailStart === -1) return `${existingText.replace(/\s+$/, '')}\n\n${cleanBlock}\n`;
+  // Match the file's own EOL for the inserted separators (the doc-law:
+  // appended text never rewrites the bytes it did not have to touch).
+  const eol = /\r\n/.test(existingText) ? '\r\n' : '\n';
+  const head = lines.slice(0, tailStart).join('\n').replace(/\s+$/, '');
+  const tail = lines.slice(tailStart).join('\n').replace(/\s+$/, '');
+  return `${head === '' ? '' : `${head}${eol}${eol}`}${cleanBlock}${eol}${eol}${tail}${eol}`;
 }
 
 /** The file text for `existingText` plus `section` appended. Pure. */
