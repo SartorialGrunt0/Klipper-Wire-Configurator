@@ -1,7 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'fs';
-import { resolve } from 'path';
+import path from 'path';
+import { fileURLToPath } from 'node:url';
 import { useConfigStore } from '../../stores/configStore';
+import type { ConfigFile, ConfigSection } from '../../types/config';
+
+// The add revalidation timer fires ~500ms in and reaches for the API; keep
+// it mocked so this store-touching test stays hermetic (repo convention).
+const validateConfigMock = vi.fn(async () => ({ has_errors: false, has_warnings: false, errors: [] }));
+const validateProjectMock = vi.fn(async () => ({}));
+vi.mock('@/services/api', () => ({
+  get validateConfig() { return validateConfigMock; },
+  get validateProject() { return validateProjectMock; },
+}));
 
 /**
  * Dogfood law on REAL bytes: adding a section to a real saved config splices
@@ -12,7 +23,10 @@ import { useConfigStore } from '../../stores/configStore';
  * text and the model halves; BOTH halves must ship the tail once.
  */
 const REAL = readFileSync(
-  resolve(__dirname, '../../../../reference/Trident_backup/printer_data/config/printer.cfg'),
+  path.join(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../../../../reference/Trident_backup/printer_data/config/printer.cfg',
+  ),
   'utf8',
 );
 
@@ -31,7 +45,7 @@ function seedRealFile() {
     break;
   }
   expect(tailStart).toBeGreaterThan(-1);
-  const sections = lines
+  const sections: ConfigSection[] = lines
     .map((line, i) => ({ line, i }))
     .filter(({ line }) => /^\[[-\w .]+\]/.test(line))
     .map(({ line, i }) => {
@@ -41,7 +55,7 @@ function seedRealFile() {
         section_type: sp === -1 ? full : full.slice(0, sp),
         section_name: sp === -1 ? '' : full.slice(sp + 1),
         full_header: full,
-        line_number: i,
+        line_number: i + 1, // parse_config's line_number is 1-based
         is_commented_out: false,
         header_comments: [],
         trailing_comments: [] as string[],
@@ -52,28 +66,27 @@ function seedRealFile() {
     .slice(tailStart)
     .filter((l) => l.trim() !== '');
 
+  const file: ConfigFile = {
+    filename: 'printer.cfg',
+    raw_text: REAL,
+    sections,
+    includes: [],
+    header_comments: [],
+  };
   useConfigStore.setState({
-    configFiles: {
-      'printer.cfg': {
-        filename: 'printer.cfg',
-        raw_text: REAL,
-        sections,
-        includes: [],
-        header_comments: [],
-      } as never,
-    },
+    configFiles: { 'printer.cfg': file },
     activeFile: 'printer.cfg',
     pendingTextOps: {},
     liveTexts: {},
     textParseErrors: {},
-  } as never);
+  });
 }
 
 describe('add to a real saved config (Trident printer.cfg bytes)', () => {
   it('lands the block above the SAVE_CONFIG banner with the tail shipped once', () => {
     seedRealFile();
     expect(countBanners(REAL)).toBe(1);
-    useConfigStore.getState().addSection('printer.cfg', {
+    const added: ConfigSection = {
       section_type: 'output_pin',
       section_name: 'dogfood_tail_check',
       full_header: 'output_pin dogfood_tail_check',
@@ -81,10 +94,14 @@ describe('add to a real saved config (Trident printer.cfg bytes)', () => {
       is_commented_out: false,
       header_comments: [],
       trailing_comments: [],
-      params: [{ key: 'pin', value: 'PA0', is_commented_out: false, comment: '', separator: ':' }],
-    } as never);
+      params: [{ key: 'pin', value: 'PA0', is_commented_out: false, comment: '' }],
+    };
+    useConfigStore.getState().addSection('printer.cfg', added);
     const out = useConfigStore.getState().configFiles['printer.cfg'].raw_text!;
     expect(countBanners(out)).toBe(1);
+    // Presence first: an indexOf(-1) position assert alone is satisfied by
+    // the block never landing at all.
+    expect(out).toContain('[output_pin dogfood_tail_check]');
     expect(out.indexOf('[output_pin dogfood_tail_check]')).toBeLessThan(out.indexOf('#*# <'));
     // The untouched body keeps every one of the file's `#*#` lines exactly once.
     expect((out.match(/^#\*#/gm) || []).length).toBe((REAL.match(/^#\*#/gm) || []).length);

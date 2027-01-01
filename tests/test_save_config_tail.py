@@ -117,6 +117,115 @@ def test_tail_section_edit_preserves_tail_once():
     assert out.rstrip().endswith(TAIL[-1])
 
 
+REAL_CFG = os.path.join(
+    os.path.dirname(__file__), "..", "reference", "Trident_backup",
+    "printer_data", "config", "printer.cfg",
+)
+
+
+def test_real_trident_bytes_add_shape_ships_tail_once():
+    # The same law on the REAL config that dogfooding broke on: splicing the
+    # new block above the banner (the #74 add) moves the tail run from the
+    # old last section's trailing_comments to the new section's in the TEXT
+    # half, while the submitted model still parks it on the old carrier.
+    with open(REAL_CFG, encoding="utf-8") as fh:
+        real = fh.read()
+    real_lines = real.splitlines()
+    banner = next(
+        i for i, line in enumerate(real_lines)
+        if line.startswith("#*# <") and "SAVE_CONFIG" in line
+    )
+    materialized = "\n".join(
+        real_lines[:banner]
+        + ["[output_pin probe_z]", "pin: PA0", ""]
+        + real_lines[banner:]
+    ) + "\n"
+    model = parse_config(real, "printer.cfg").sections  # what the client has
+    submitted = model + [_new_probe_section()]
+    out = cw.smart_export(_config(materialized, submitted))
+    assert out.count("SAVE_CONFIG") == 1, "the real tail block appeared twice"
+    assert len([l for l in out.splitlines() if l.startswith("#*#")]) == len(
+        [l for l in real_lines if l.startswith("#*#")]
+    ), "the real tail's #*# lines were not shipped exactly once"
+    # The real file carries "#BED_MESH_CALIBRATE" TWICE as config bytes (an
+    # indented comment inside a macro body AND a bare trailing comment above
+    # the banner): both must survive the add-shape export exactly once each.
+    assert out.count("#BED_MESH_CALIBRATE") == real.count("#BED_MESH_CALIBRATE")
+    assert out.index("[output_pin probe_z]") < out.index("#*# <")
+
+
+def test_new_section_carrying_tail_ships_tail_once():
+    # The new-section append call site of for_write: a payload that puts the
+    # tail run on a section the raw text does not have yet must still ship
+    # the tail exactly once (the preserved EOF copy wins; the ride-along
+    # copy is not emitted).
+    original = parse_config(TEXT, "printer.cfg")
+    carried = _new_probe_section()
+    carried.trailing_comments = list(TAIL)
+    out = cw.smart_export(_config(TEXT, original.sections + [carried]))
+    assert out.count("SAVE_CONFIG") == 1
+    assert out.count("pressure_advance") == 1
+
+
+def test_export_does_not_mutate_the_submitted_model():
+    # for_write works on a view; the client-submitted sections must come
+    # out of smart_export exactly as they went in.
+    original = parse_config(TEXT, "printer.cfg")
+    sections = original.sections + [_new_probe_section()]
+    before = [list(sec.trailing_comments) for sec in sections]
+    cw.smart_export(_config(MATERIALIZED, sections))
+    assert [list(sec.trailing_comments) for sec in sections] == before
+
+
+def test_near_copy_tail_lookalike_is_kept_not_trimmed():
+    # The no-trim branch: a #*# run on the carrier that is NOT strip-equal
+    # to the preserved tail is the section's own bytes — trimming it would
+    # delete config content, so it is kept and the tail still ships once.
+    original = parse_config(TEXT, "printer.cfg")
+    near = [
+        "#*# carried_near_copy = 1",
+        "#*# [extruder]",
+        "#*#  pressure_advance = 0.99",
+    ]
+    sections = []
+    for sec in original.sections:
+        if sec is original.sections[-1]:
+            own = [c for c in sec.trailing_comments if not c.startswith("#*#")]
+            sec.trailing_comments = own + near
+        sections.append(sec)
+    out = cw.smart_export(_config(TEXT, sections))
+    assert out.count("carried_near_copy") == 1, "a near-copy of the tail was silently dropped"
+    assert out.count("SAVE_CONFIG") == 1, "the preserved tail itself must still ship once"
+
+
+def test_tailless_file_regeneration_is_unaffected():
+    # Empty tail_cmp guard: with no preserved tail there is nothing to
+    # compare against — regeneration behaves as if the fix were not there.
+    assert cw._without_carried_tail_run(["# keep me"], []) == ["# keep me"]
+    text = "[printer]\nkinematics: corexy\n\n[misc]\n#note\n"
+    original = parse_config(text, "printer.cfg")
+    sections = [
+        ConfigSection(
+            section_type=sec.section_type,
+            section_name=sec.section_name,
+            full_header=sec.full_header,
+            params=[
+                ConfigParam(key=p.key, value="hybrid_corexy" if p.key == "kinematics" else p.value)
+                if sec.full_header == "printer" and p.key == "kinematics" else p
+                for p in sec.params
+            ],
+            header_comments=sec.header_comments,
+            trailing_comments=sec.trailing_comments,
+            is_commented_out=sec.is_commented_out,
+            line_number=sec.line_number,
+        )
+        for sec in original.sections
+    ]
+    out = cw.smart_export(_config(text, sections))
+    assert out.count("kinematics: hybrid_corexy") == 1
+    assert "#*#" not in out
+
+
 def test_midfile_star_hash_comments_survive_regeneration():
     # A `#*#`-looking comment block mid-file (NOT the tail) is config bytes
     # like any other: regenerating its section keeps every line.
