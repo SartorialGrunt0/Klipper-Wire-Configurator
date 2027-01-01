@@ -219,6 +219,9 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
       ? 'printer.cfg'
       : `${effectiveLabel.toLowerCase().replace(/\s+/g, '_')}.cfg`;
 
+    // Arm undo for the add itself (undo law #103: the add handlers, not
+    // add*Node, own the snapshot — buildProjectGraph must stay history-free).
+    useGraphStore.getState().pushHistory();
     // Ensure the config file exists in configStore
     const { updateConfigFile } = useConfigStore.getState();
     if (!configFiles[configFile]) {
@@ -284,8 +287,14 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
 
         // If the board should be non-primary and we don't have an MCU name yet, prompt
         if (!isPrimary && createsMcuSection && !mcuName && !templateMcuName) {
-          // Remove the node we just created — will recreate after naming
+          // Remove the node we just created — will recreate after naming.
+          // Roll the rollback up: removeNode's own snapshot would make the
+          // first Ctrl+Z resurrect this half-built state (#103 follow-up).
+          const stackLen = useGraphStore.getState().undoStack.length;
           useGraphStore.getState().removeNode(nodeId);
+          if (useGraphStore.getState().undoStack.length > stackLen) {
+            useGraphStore.setState({ undoStack: useGraphStore.getState().undoStack.slice(0, stackLen) });
+          }
           useConfigStore.getState().removeConfigFile(configFile);
           setTemplateLoading(false);
           setMcuNamePrompt({ hwType, label, templateFilename });
@@ -331,7 +340,13 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
         // Surface the failure instead of silently closing. The node/file
         // created optimistically above is removed so a retry starts clean.
         try {
+          // History-free rollback (see the naming path above): a failed
+          // template load must leave ONE undo point — the pre-add state.
+          const stackLen = useGraphStore.getState().undoStack.length;
           useGraphStore.getState().removeNode(nodeId);
+          if (useGraphStore.getState().undoStack.length > stackLen) {
+            useGraphStore.setState({ undoStack: useGraphStore.getState().undoStack.slice(0, stackLen) });
+          }
           useConfigStore.getState().removeConfigFile(configFile);
         } catch { /* best-effort cleanup */ }
         setTemplateError(`Failed to load template "${templateFilename}": ${(err as Error)?.message || 'unknown error'}`);
@@ -355,6 +370,7 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
     const existingSections = configFiles[parentConfigFile]?.sections || [];
     const draft = buildUniqueSectionDraft(sectionType, displayName, schema, existingSections);
 
+    useGraphStore.getState().pushHistory(); // arm undo for the add (#103)
     if (selectedParent) {
       addSubComponentNode(selectedParent, draft.sectionType, draft.label, draft.fullHeader, parentConfigFile);
     } else {
@@ -394,6 +410,7 @@ export default function AddMenu({ onClose, motion }: AddMenuProps) {
     const existingSections = configFiles[parentConfigFile]?.sections || [];
     const draft = buildUniqueSectionDraft(sectionType, displayName, schema, existingSections);
 
+    useGraphStore.getState().pushHistory(); // arm undo for the add (#103)
     if (pId) {
       addFeatureNode(pId, draft.sectionType, draft.label, draft.fullHeader, parentConfigFile);
     } else {

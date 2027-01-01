@@ -1,6 +1,7 @@
 """Generate Klipper .cfg files from structured data."""
 from __future__ import annotations
 
+import copy
 from collections import defaultdict, deque
 from difflib import SequenceMatcher
 
@@ -15,6 +16,21 @@ def _preserved_tail_start(raw_lines: list[str], save_config_start_line: int) -> 
     while tail_start > 0 and not raw_lines[tail_start - 1].strip():
         tail_start -= 1
     return tail_start
+
+
+def _without_carried_tail_run(trailing: list[str], tail_cmp: list[str]) -> list[str]:
+    """The parser parks the SAVE_CONFIG tail in the trailing comments of
+    whichever section sat last at parse time. When surgical export preserves
+    the raw tail, that ride-along copy is NOT the section's own comment —
+    emitting it beside the preserved block ships the tail twice. Only the
+    exact preserved run is dropped: a `#*#`-looking comment block that is
+    config text (mid-file, or a section other than the carrier) survives."""
+    if not tail_cmp:
+        return trailing
+    filled = [(i, line.strip()) for i, line in enumerate(trailing) if line.strip()]
+    if len(filled) >= len(tail_cmp) and [t for _, t in filled[-len(tail_cmp):]] == tail_cmp:
+        return trailing[:filled[-len(tail_cmp)][0]]
+    return trailing
 
 
 def smart_export(config: ConfigFile) -> str:
@@ -34,6 +50,17 @@ def smart_export(config: ConfigFile) -> str:
     raw_lines = config.raw_text.splitlines()
     original = parse_config(config.raw_text, config.filename)
     preserved_tail_start = _preserved_tail_start(raw_lines, original.save_config_start_line)
+    tail_cmp = [l.strip() for l in raw_lines[preserved_tail_start:] if l.strip()]
+
+    def for_write(sec: ConfigSection) -> ConfigSection:
+        # A regenerated section's trailing copy of the preserved tail must not
+        # be re-emitted (see _without_carried_tail_run).
+        trimmed = _without_carried_tail_run(sec.trailing_comments, tail_cmp)
+        if trimmed == sec.trailing_comments:
+            return sec
+        view = copy.copy(sec)
+        view.trailing_comments = trimmed
+        return view
 
     # Quick check: if sections match 1-to-1 in order, return raw_text verbatim.
     if len(original.sections) == len(config.sections):
@@ -123,7 +150,7 @@ def smart_export(config: ConfigFile) -> str:
                 result_parts.append("\n".join(raw_lines[start:end]))
             else:
                 # Changed — regenerate using original as reference
-                regenerated = write_section(sub_sec, orig_sec)
+                regenerated = write_section(for_write(sub_sec), orig_sec)
                 result_parts.append(regenerated)
                 # Preserve trailing blank lines from original
                 if end > 0 and end <= len(raw_lines):
@@ -137,7 +164,7 @@ def smart_export(config: ConfigFile) -> str:
         else:
             # New section added by user
             result_parts.append("")
-            result_parts.append(write_section(sub_sec))
+            result_parts.append(write_section(for_write(sub_sec)))
 
     if preserved_tail_start < len(raw_lines):
         tail_text = "\n".join(raw_lines[preserved_tail_start:])
