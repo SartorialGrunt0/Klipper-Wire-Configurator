@@ -201,6 +201,11 @@ export function useEditorFindReplace(params: EditorFindReplaceParams) {
       setReplaceNotice('That match moved — search again.');
       return;
     }
+    // Replace-Current can target ANY scoped file (target.file), exactly
+    // like Replace All's batch — which arms once. One action, one undo
+    // point (#103 law symmetry; the R3 mirror co-write in
+    // applyReplacedText covers the non-active branch).
+    useGraphStore.getState().pushHistory();
     void applyReplacedText(target.file, result.text).then((ok) => {
       setReplaceNotice(
         ok

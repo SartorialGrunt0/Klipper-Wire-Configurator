@@ -648,6 +648,11 @@ export default function MacroDesignerDialog({ onClose, motion }: MacroDesignerDi
       return false;
     }
 
+    // #103 law: this is a graph-add entry point (upsertSection +
+    // addFeatureNode below) — it arms undo exactly once, past its no-op
+    // guard; the builder's no-history law stays intact.
+    useGraphStore.getState().pushHistory();
+
     const existingGcode = getSectionParamValue(existingTargetSection || undefined, 'gcode');
     const existingRename = getSectionParamValue(existingTargetSection || undefined, 'rename_existing');
     const existingDescription = getSectionParamValue(existingTargetSection || undefined, 'description');
