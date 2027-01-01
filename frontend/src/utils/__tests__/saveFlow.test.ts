@@ -333,44 +333,118 @@ describe('round-3 review law fixes (R3)', () => {
   });
 });
 
-describe('dogfood regression laws (2027-01, #103/#104 era)', () => {
-  const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-  it('ApplyDialog fileStatus memo depends on currentTexts; handleAiAnalyze does not', () => {
-    const src = readFileSync(path.join(srcDir, 'components', 'dialogs', 'ApplyDialog.tsx'), 'utf8');
-    const memo = src.slice(src.indexOf('const fileStatus = useMemo'), src.indexOf('const isNoteworthy'));
-    expect(/\}, \[[^\]]*\bcurrentTexts\b[^\]]*\]\);/.test(memo.slice(memo.lastIndexOf('return map')))).toBe(true);
-    const ai = src.slice(src.indexOf('const handleAiAnalyze'), src.indexOf('const handleAiAnalyze') + 12000);
-    const deps = ai.slice(ai.lastIndexOf('}, ['), ai.indexOf(']);', ai.lastIndexOf('}, [')) + 2);
-    expect(deps.includes('currentTexts')).toBe(false);
+// ---- dogfood review-round pins (2027-01, #103/#104 era) ----
+const stripComments = (t: string) =>
+  t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+const ARM_RE = /(^|\n)\s*useGraphStore\.getState\(\)\.pushHistory\(\);/;
+const ADD_MUTATIONS = [
+  'addHardwareNode(', 'addSubComponentNode(', 'addFeatureNode(',
+  'addSection(', 'updateConfigFile(', 'upsertSection(',
+];
+/** True iff the snippet arms undo strictly BEFORE its first graph/config
+ *  mutation. Comments are stripped first — prose never counts as an arm. */
+function armsBeforeMutation(src: string): boolean {
+  const t = stripComments(src);
+  const push = t.search(ARM_RE);
+  if (push === -1) return false;
+  const muts = ADD_MUTATIONS.map((m) => t.indexOf(m)).filter((i) => i >= 0);
+  return muts.length === 0 ? true : push < Math.min(...muts);
+}
+/** Handler region from its `const NAME = ` line to the next top-level
+ *  `const`; a missing end boundary FAILS — never silently means "EOF". */
+function handlerBody(src: string, name: string, file: string): string {
+  const start = src.indexOf(`const ${name} =`);
+  expect(start, `${file} ${name} anchor`).toBeGreaterThan(-1);
+  const end = src.indexOf('\n  const ', start + name.length);
+  expect(end, `${file} ${name} end boundary`).toBeGreaterThan(start);
+  return src.slice(start, end);
+}
+
+describe('undo arming law for every graph/config add entry point (#103)', () => {
+  const srcDir2 = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  it('detector self-tests: comment arms, late arms, and hoisted arms all fail', () => {
+    expect(armsBeforeMutation('useGraphStore.getState().pushHistory();\naddSection(f, p);')).toBe(true);
+    expect(armsBeforeMutation('addSection(f, p);\nuseGraphStore.getState().pushHistory();')).toBe(false);
+    expect(armsBeforeMutation("// the store's pushHistory() arms this\naddSection(f, p);")).toBe(false);
+    expect(armsBeforeMutation('const arm = () => useGraphStore.getState().pushHistory();\naddSection(f, p); arm();')).toBe(false);
   });
 
-  it('every graph-add handler arms undo BEFORE its first mutation (#103 law)', () => {
-    const addMenu = readFileSync(path.join(srcDir, 'components', 'AddMenu.tsx'), 'utf8');
-    for (const [fnName, mutation] of [
-      ['finishAddHardware', 'updateConfigFile(configFile'],
-      ['handleAddSubComponent', 'addSubComponentNode(selectedParent'],
-      ['handleAddFeature', 'addFeatureNode(pId'],
-    ] as const) {
-      const start = addMenu.indexOf(`const ${fnName} =`);
-      const body = addMenu.slice(start, addMenu.indexOf('const handle', start + 5) > start ? addMenu.indexOf('\n  const ', start + 5) : addMenu.length);
-      const push = body.indexOf('pushHistory()');
-      const mut = body.indexOf(mutation);
-      expect(start, fnName).toBeGreaterThan(-1);
-      expect(push, `${fnName} pushHistory`).toBeGreaterThan(-1);
-      expect(mut, `${fnName} mutation`).toBeGreaterThan(-1);
-      expect(push < mut, `${fnName}: push before mutation`).toBe(true);
+  it('EVERY component file with an add*Node/upsertSection call site arms undo (enumeration, no hardcoded list)', () => {
+    const dir = path.join(srcDir2, 'components');
+    const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap(
+      (e) => e.isDirectory() ? (e.name === '__tests__' ? [] : walk(path.join(d, e.name)))
+        : e.name.endsWith('.tsx') ? [path.join(d, e.name)] : []);
+    const callSite = /(?:^|[^.\w])(?:addHardwareNode|addSubComponentNode|addFeatureNode|upsertSection)\(/m;
+    const offenders = walk(dir).filter((f) => {
+      const src = stripComments(readFileSync(f, 'utf8'));
+      const uses = new RegExp(callSite.source).test(src.replace(
+        /import[^;]+;/g, ''));
+      return uses && !ARM_RE.test(src);
+    });
+    expect(offenders.map((f) => path.basename(f))).toEqual([]);
+  });
+
+  it('each named add handler arms before its FIRST mutation (min-of-anchors)', () => {
+    const addMenu = readFileSync(path.join(srcDir2, 'components', 'AddMenu.tsx'), 'utf8');
+    for (const name of ['finishAddHardware', 'handleAddSubComponent', 'handleAddFeature']) {
+      expect(armsBeforeMutation(handlerBody(addMenu, name, 'AddMenu')), name).toBe(true);
     }
-    const panel = readFileSync(path.join(srcDir, 'components', 'SettingsPanel.tsx'), 'utf8');
-    for (const [fnName, mutation] of [
-      ['handleAddSubComponent', 'addSubComponentNode(selectedNodeId'],
-      ['handleAddFeature', 'addFeatureNode('],
-    ] as const) {
-      const start = panel.indexOf(`const ${fnName} = useCallback`);
-      const body = panel.slice(start, panel.indexOf('useCallback', start + 60));
-      expect(start, fnName).toBeGreaterThan(-1);
-      expect(body.indexOf('pushHistory()'), fnName).toBeGreaterThan(-1);
-      expect(body.indexOf('pushHistory()') < body.indexOf(mutation), `${fnName} order`).toBe(true);
+    const panel = readFileSync(path.join(srcDir2, 'components', 'SettingsPanel.tsx'), 'utf8');
+    for (const name of ['handleAddSubComponent', 'handleAddFeature']) {
+      expect(armsBeforeMutation(handlerBody(panel, name, 'SettingsPanel')), name).toBe(true);
+    }
+    const md = readFileSync(path.join(srcDir2, 'components', 'dialogs', 'MacroDesignerDialog.tsx'), 'utf8');
+    expect(armsBeforeMutation(handlerBody(md, 'applyMacroItemToConfiguration', 'MacroDesigner')), 'applyMacroItemToConfiguration').toBe(true);
+  });
+
+  it('guards sit BEFORE the arm — a no-op click never arms (commToggleParams law, panel handlers)', () => {
+    const panel = stripComments(readFileSync(path.join(srcDir2, 'components', 'SettingsPanel.tsx'), 'utf8'));
+    for (const name of ['handleAddSubComponent', 'handleAddFeature']) {
+      const body = handlerBody(panel, name, 'SettingsPanel');
+      const guard = body.search(/if \(!selectedNodeId\) return;/);
+      expect(guard, `${name}: guard present`).toBeGreaterThan(-1);
+      // the FIRST arm must sit after the guard — a later legit arm must not
+      // rescue an earlier arm that fires on the no-op path.
+      expect(body.search(ARM_RE), `${name}: first arm after guard`).toBeGreaterThan(guard);
+      const dup = body.indexOf('hasFeatureSectionType(sectionType)');
+      if (dup >= 0) expect(body.search(ARM_RE), `${name}: arm after uniqueness guard`).toBeGreaterThan(dup);
+    }
+  });
+
+  it('Replace-Current arms once per action, symmetric with Replace All (#103 law)', () => {
+    const fr = readFileSync(path.join(srcDir2, 'hooks', 'useEditorFindReplace.ts'), 'utf8');
+    const cur = fr.slice(fr.indexOf('const handleReplaceCurrent'), fr.indexOf('const handleReplaceAllRequest'));
+    expect(armsBeforeMutation(cur), 'handleReplaceCurrent').toBe(true);
+    const all = fr.slice(fr.indexOf('const applyReplaceAll'), fr.indexOf('}, [' , fr.indexOf('const applyReplaceAll')));
+    expect(all).toContain('useGraphStore.getState().pushHistory()');
+  });
+
+  it('template rollback is history-free: removeNode snapshots are rolled up (#103 follow-up)', () => {
+    const addMenu = stripComments(readFileSync(path.join(srcDir2, 'components', 'AddMenu.tsx'), 'utf8'));
+    const sites = addMenu.match(/const stackLen = useGraphStore\.getState\(\)\.undoStack\.length;/g) ?? [];
+    expect(sites).toHaveLength(2);
+    for (const m of addMenu.matchAll(/const stackLen = useGraphStore\.getState\(\)\.undoStack\.length;([\s\S]{0,400}?)useConfigStore\.getState\(\)\.removeConfigFile/g)) {
+      expect(m[1]).toContain('undoStack.slice(0, stackLen)');
     }
   });
 });
 
+describe('ApplyDialog dep law (dfde2c9 regression)', () => {
+  const srcDir3 = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  it('hook reads must match hook deps: fileStatus reads AND depends on currentTexts; handleAiAnalyze does neither', () => {
+    const src = readFileSync(path.join(srcDir3, 'components', 'dialogs', 'ApplyDialog.tsx'), 'utf8');
+    const fsTail = /return map;(?:\s*\/\/[^\n]*\n)*\s*\}, \[([^\]]*)\]\);/.exec(
+      src.slice(src.indexOf('const fileStatus = useMemo'), src.indexOf('const isNoteworthy')));
+    expect(fsTail, 'fileStatus closing deps').not.toBeNull();
+    expect(fsTail![1]).toContain('currentTexts');
+    const start = src.indexOf('const handleAiAnalyze');
+    expect(start).toBeGreaterThan(-1);
+    // A useCallback ends at its own `  }, [deps]);` — anchor there, never a
+    // fixed window (a window swallows the component's JSX, whose reads are
+    // NOT this callback's reads).
+    const term = /\n  \}, \[([^\]]*)\]\);/.exec(src.slice(start));
+    expect(term, 'handleAiAnalyze deps terminator').not.toBeNull();
+    const reads = stripComments(src.slice(start, start + term!.index));
+    expect(reads.includes('currentTexts')).toBe(term![1].includes('currentTexts'));
+  });
+});
