@@ -112,7 +112,16 @@ export function sectionTextBlock(section: ConfigSection): string {
  *  (CRLF files keep their endings); an empty input yields just the section. */
 export function appendSectionBlock(existingText: string, block: string): string {
   if (existingText.trim() === '') return `${block}\n`;
-  return `${existingText.replace(/\s+$/, '')}\n\n${block}\n`;
+  // The `#*#` save_config tail must STAY LAST — Klipper regenerates it and
+  // does not read sections below it. Appended blocks land ABOVE the tail
+  // (the remove/replace siblings already stop at isSaveConfigLine; the
+  // append must not be the one writer that ignores it — dogfood #103-era fix).
+  const lines = existingText.split('\n');
+  const tail = lines.findIndex(isSaveConfigLine);
+  if (tail === -1) return `${existingText.replace(/\s+$/, '')}\n\n${block}\n`;
+  const head = lines.slice(0, tail).join('\n').replace(/\s+$/, '');
+  const rest = lines.slice(tail).join('\n').replace(/\s+$/, '');
+  return `${head === '' ? '' : `${head}\n\n`}${block}\n\n${rest}\n`;
 }
 
 /** The file text for `existingText` plus `section` appended. Pure. */

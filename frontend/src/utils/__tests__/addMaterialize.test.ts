@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
+  appendSectionBlock,
   materializeFileText,
   removeSectionFromText,
   replaceSectionInText,
@@ -371,3 +372,22 @@ describe('add entry points carry required params regardless of component (#74 la
     });
   }
 });
+
+describe('save_config tail law (dogfood 2027-01)', () => {
+  const tail = '#*# This file was created automatically and should not be modified.\n#*# [trailer]';
+  it('appendSectionBlock lands the block ABOVE the #*# tail, not at EOF', () => {
+    const text = `[printer]\nkinematics: corexy\n\n[gcode_macro DONE]\ngcode: M84\n\n${tail}\n#*# SAVE_CONFIG\n`;
+    const out = appendSectionBlock(text, '[output_pin test]\npin: PA0');
+    expect(out.indexOf('[output_pin test]')).toBeLessThan(out.indexOf('#*#'));
+    expect(out.indexOf('#*#')).toBeGreaterThan(-1);
+    expect(out.trimEnd().endsWith('#*# SAVE_CONFIG')).toBe(true);
+  });
+  it('appendSectionBlock without a tail behaves exactly as before', () => {
+    expect(appendSectionBlock('[printer]\nx: 1\n', '[a]\nb: 1')).toBe('[printer]\nx: 1\n\n[a]\nb: 1\n');
+  });
+  it('a file whose text IS only the tail still keeps the tail last', () => {
+    const out = appendSectionBlock(`${tail}\n`, '[a]\nb: 1');
+    expect(out.indexOf('[a]')).toBeLessThan(out.indexOf('#*#'));
+  });
+});
+
