@@ -51,6 +51,7 @@ function GroupNode({ data, selected, id }: NodeProps) {
       headerAlpha="22"
       borderStyle={isFeature ? 'dashed' : 'solid'}
       labelClassName="text-xs font-semibold truncate"
+      slideBadges
       badges={(
         <>
           {isOrphan && <OrphanBadge alignRight={false} />}

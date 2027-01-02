@@ -5,6 +5,7 @@ import type { CustomGroupNodeData } from '../../types/graph';
 import { useGraphStore } from '../../stores/graphStore';
 import NodeActions from './NodeActions';
 import WarningBadge from './WarningBadge';
+import { useHoverReveal } from '../../hooks/useHoverReveal';
 import { validationDotsVisible } from '../../utils/validationVisibility';
 import { useVisibility } from '../../stores/validationSettingsStore';
 
@@ -31,6 +32,9 @@ function CustomGroupNode({ data, selected, id }: NodeProps) {
   const isSelected = selectedNodeId === id;
 
   const [isHovered, setIsHovered] = useState(false);
+  // #102: actions reveal with a show-debounce (hide immediate); raw isHovered
+  // stays only for opacity-only affordances (handle dots).
+  const reveal = useHoverReveal();
   // Settings > Validation: error dots disappear when the tiers are hidden.
   const dotsVisible = validationDotsVisible(useVisibility());
   const { inProgress: isConnecting } = useConnection();
@@ -59,8 +63,8 @@ function CustomGroupNode({ data, selected, id }: NodeProps) {
         // it stretch to fill the card so no flat bg-secondary band shows below.
         ...(collapsed ? { display: 'flex', flexDirection: 'column' as const } : {}),
       }}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
+      onMouseEnter={() => { setIsHovered(true); reveal.enter(); }}
+      onMouseLeave={() => { setIsHovered(false); reveal.leave(); }}
     >
       {!isEmbedded && (
         <>
@@ -91,22 +95,35 @@ function CustomGroupNode({ data, selected, id }: NodeProps) {
         }}
       >
         {nodeData.hasErrors && dotsVisible && <WarningBadge />}
-        <span className="text-xs font-semibold" style={{ color }}>
+        <span className="text-xs font-semibold min-w-0 truncate" style={{ color }}>
           {nodeData.label}
         </span>
+        {/* Child-count badge (#102 round 4, Cliff): parks at the card's right
+            edge (where the actions sit) and SLIDES LEFT into the gutter as
+            the copy/delete buttons appear — transform only, so the slide can
+            never be a layout event (the #102 law). At rest it is flush right
+            instead of hanging out mid-card after the label. */}
         <span
-          className="text-[10px] px-1.5 py-0.5 rounded-full font-bold"
-          style={{ backgroundColor: withAlpha(color, '33'), color }}
+          className="kwc-group-count ml-auto text-[10px] px-1.5 py-0.5 rounded-full font-bold shrink-0"
+          style={{
+            backgroundColor: withAlpha(color, '33'),
+            color,
+            transform: reveal.shown ? 'translateX(0)' : 'translateX(54px)',
+            transition: 'transform 0.15s ease',
+          }}
         >
           {childCount}
         </span>
-        {/* Actions — inline right side, visible on hover */}
-        {isHovered && (
-          <div className="ml-auto shrink-0">
-            <NodeActions nodeId={id} color={color} />
-          </div>
-        )}
       </div>
+
+      {/* Actions — hover-revealed (debounced show, #102), absolute overlay:
+          inline in this flex row the mount/unmount resized the header and
+          bounced the label + handle dots on every hover transition. */}
+      {reveal.shown && (
+        <div className="kwc-node-actions-overlay nodrag nopan">
+          <NodeActions nodeId={id} color={color} />
+        </div>
+      )}
 
       {/* Body — shown when expanded (selected) */}
       {!collapsed && (

@@ -10,8 +10,12 @@
 
 /** Total width of a hardware container node */
 export const CONTAINER_WIDTH = 400;
-/** Height reserved for the hardware node header/info area */
-export const CONTAINER_HEADER_HEIGHT = 110;
+/** Height reserved for the hardware node header/info area. Measured 2027-01-02
+ *  (post #102 label-row removal): header + type/file block ends at ~85px, so
+ *  96 keeps an ~11px breathing band above the first child slot instead of the
+ *  old 25px dead band. reflowParentChildren re-slots children (it runs on
+ *  expand), so pre-existing layouts self-heal on first interaction. */
+export const CONTAINER_HEADER_HEIGHT = 96;
 /** Vertical slot size per child node (compact tiles) */
 export const CHILD_SLOT_HEIGHT = 40;
 /** Padding below last child row */

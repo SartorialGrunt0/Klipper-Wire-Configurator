@@ -708,14 +708,33 @@ input[type="radio"] {
   transition: box-shadow 0.2s;
   min-width: 180px;
 }
+
+/* Hover affordance on the card itself (#102 round 2): the action buttons no
+   longer carry their own pill box, so hovering a hardware/group card outlines
+   the card. outline (not border-color) because both containers set their
+   border color inline (node color), which CSS could never override; not while
+   selected — .kwc-node.selected already outlines accent 2px. */
+.kwc-hardware-container:hover:not(.selected),
+.kwc-group-node-card:hover:not(.selected) {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
 .kwc-node:hover {
   box-shadow: 0 0 20px rgba(56, 189, 248, 0.3);
 }
 .kwc-node.selected {
   box-shadow: 0 0 0 2px var(--color-accent), 0 0 20px rgba(56, 189, 248, 0.4);
 }
+/* The hover pill (#102) reserves a constant right gutter in BOTH header
+   components it can overlay. 64px = 10px pill right offset + ~52px pill +
+   2px clearance. The gutter is CONSTANT (never toggled by hover) precisely so
+   it cannot re-introduce the layout bounce; the price is ~52px of label room
+   at all times, matching what the old in-flow buttons consumed on hover.
+   z-index:10 is decorative inside the card's own stacking context — child
+   cards live at 200-300 OUTSIDE it; raising this value would only leak the
+   pill above unrelated cards. */
 .kwc-node-header {
-  padding: 8px 12px;
+  padding: 8px 64px 8px 12px;
   border-radius: 10px 10px 0 0;
   font-weight: 600;
   font-size: 13px;
@@ -798,7 +817,10 @@ input[type="radio"] {
   box-shadow: 0 0 0 2px var(--color-accent), 0 0 12px rgba(56, 189, 248, 0.3);
 }
 .kwc-tile-header {
-  padding: 6px 10px;
+  /* 50px constant right gutter = the actions-overlay footprint (6px offset +
+     42px button row + 2px clearance); constant so revealing actions is never
+     a layout event (see #102 law above). */
+  padding: 6px 50px 6px 10px;
   border-radius: 6px;
   font-weight: 600;
   font-size: 12px;
@@ -807,20 +829,54 @@ input[type="radio"] {
   gap: 6px;
 }
 
-/* Actions overlay — floats above the card when selected */
+/* Actions ON the tile (#102 round 3, Cliff): inside the header's top-right,
+   hover-revealed or selection-shown; was top:-28px floating ABOVE the card
+   with a box. top:4px centers the 20px buttons on the 28px tile header line
+   (measured: 6px padding + line box; same 4px origin as the node overlay).
+   No box chrome — the tile's own hover glow/border is the affordance. The
+   header reserves a constant 50px right gutter (below) so labels and the
+   ORPHAN/OFF badges end clear of the buttons. */
 .kwc-actions-overlay {
   position: absolute;
-  top: -28px;
-  right: 0;
+  top: 4px;
+  right: 6px;
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 2px 4px;
-  border-radius: 6px;
-  background: var(--color-bg-secondary);
-  border: 1px solid var(--color-bg-tertiary);
-  box-shadow: 0 2px 8px rgba(0,0,0,0.3);
   z-index: 10;
+  animation: kwc-actions-in 0.14s ease-out;
+}
+
+/* Hover actions on hardware/group node cards (#102). position:absolute is the
+   law: an in-flow mount here changed the header row's content height and
+   bounced the header text + connection handle dots on every hover transition.
+   No pill chrome anymore (Cliff 2027-01-02): the buttons sit bare on the card
+   and the hover affordance is the card's own outline (.kwc-hardware-container:
+   hover / .kwc-group-node-card:hover) — the box around the buttons competed
+   with it. top:4px centers the 26px button row on the header text line
+   (expanded header: 34px, items-centered → text center 17 ≈ pill 4..30 center
+   17; collapsed hardware header: text top-anchored at 8px, center ~16 ≈ pill
+   center 17 — within 1px of the text line either way). x-wise the row ends at
+   right:10px, clear of the top-center handle dot (50% width) and inside the
+   right-edge handle dot's outer span; the pill only exists while hovered,
+   exactly when handles are visible anyway. */
+.kwc-node-actions-overlay {
+  position: absolute;
+  top: 4px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  z-index: 10;
+  animation: kwc-actions-in 0.14s ease-out;
+}
+
+/* #102 round 4: actions fade in (they mount instantly on reveal; a bare pop
+   reads as a glitch next to the sliding group-count badge). Fade-only —
+   geometry is final from frame one, honoring the no-layout-motion law. */
+@keyframes kwc-actions-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* Error highlight */

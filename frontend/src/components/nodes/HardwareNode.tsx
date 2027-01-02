@@ -14,6 +14,7 @@ import { HARDWARE_COLORS, HARDWARE_SHAPES, withAlpha } from '../../constants/gra
 import NodeActions from './NodeActions';
 import WarningBadge from './WarningBadge';
 import { useViewportClamp } from '../../hooks/useViewportClamp';
+import { useHoverReveal } from '../../hooks/useHoverReveal';
 import { validationDotsVisible } from '../../utils/validationVisibility';
 import { useVisibility } from '../../stores/validationSettingsStore';
 import type { ValidationStatus } from '../../types/graph';
@@ -46,6 +47,9 @@ function HardwareNode({ data, selected, id }: NodeProps) {
   const { toggleHardwareCollapse, nodes, selectedNodeId, dragHoverHardwareId, removeNode } = useGraphStore();
 
   const [isHovered, setIsHovered] = useState(false);
+  // #102: actions reveal with a show-debounce (hide immediate); raw isHovered
+  // stays only for opacity-only affordances (handle dots, PRIMARY label swap).
+  const reveal = useHoverReveal();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   // Short-viewport law: a node near the canvas bottom anchors the fixed
   // confirm popover past the fold. Vertical clamp only — the popover is
@@ -60,7 +64,7 @@ function HardwareNode({ data, selected, id }: NodeProps) {
   // Show handles on all nodes while any connection drag is in progress
   const { inProgress: isConnecting } = useConnection();
   const showHandles = isHovered || isConnecting;
-  const hidePrimaryLabel = isPrimary && isHovered && collapsed;
+  const hidePrimaryLabel = isPrimary && reveal.shown && collapsed;
 
   // True when a direct child of this hardware node is selected
   const childSelected = !!selectedNodeId && nodes.some(
@@ -106,8 +110,8 @@ function HardwareNode({ data, selected, id }: NodeProps) {
         // it stretch to fill the card so no flat bg-secondary band shows below.
         ...(collapsed ? { display: 'flex', flexDirection: 'column' as const } : {}),
       }}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
+      onMouseEnter={() => { setIsHovered(true); reveal.enter(); }}
+      onMouseLeave={() => { setIsHovered(false); reveal.leave(); }}
     >
 
       {showDeleteConfirm && createPortal(
@@ -245,63 +249,45 @@ function HardwareNode({ data, selected, id }: NodeProps) {
           {nodeData.customImage ? (
             <img src={nodeData.customImage} alt="" className="w-5 h-5 object-contain shrink-0" />
           ) : (
-            <span className="shrink-0 leading-tight" style={{ color, fontSize: 13, fontWeight: 700 }}>
+            <span className="min-w-0 truncate leading-tight" style={{ color, fontSize: 13, fontWeight: 700 }}>
               {hardwareTypeLabel.toUpperCase()}
             </span>
           )}
           <div className="min-w-0 flex flex-col leading-tight">
             {showLabel && <span className="truncate" style={{ color }}>{nodeData.label}</span>}
             {isPrimary && (
-              <span className="kwc-primary-label mt-0.5 w-fit" style={{ opacity: hidePrimaryLabel ? 0 : 1 }}>
+              <span className="kwc-primary-label mt-0.5 w-fit" style={{ opacity: hidePrimaryLabel ? 0 : 1, visibility: hidePrimaryLabel ? 'hidden' : 'visible' }}>
                 PRIMARY
               </span>
             )}
           </div>
         </div>
-        {/* Actions — visible on hover */}
-        {isHovered && (
-          <div className="shrink-0">
-            <NodeActions
-              nodeId={id}
-              color={color}
-              onDeleteRequested={() => setShowDeleteConfirm(true)}
-            />
-          </div>
-        )}
       </div>
+
+      {/* Actions — hover-revealed (debounced show, #102). Rendered into an
+          absolutely-positioned overlay so the mount/unmount is NOT a layout
+          event: in-flow here the 20px buttons changed the header row height
+          and bounced the header text + handle dots on every hover. */}
+      {reveal.shown && (
+        <div className="kwc-node-actions-overlay nodrag nopan">
+          <NodeActions
+            nodeId={id}
+            color={color}
+            onDeleteRequested={() => setShowDeleteConfirm(true)}
+          />
+        </div>
+      )}
 
       {/* Body — hidden when collapsed */}
       {!collapsed && (
-        <>
-          {/* Hardware info */}
-          <div className="kwc-node-body" style={{ borderBottom: `1px solid ${withAlpha(color, '22')}` }}>
-            <div className="text-xs opacity-60 uppercase tracking-wider">
-              {hardwareTypeLabel}
-            </div>
-            <div className="text-xs mt-1 text-[var(--color-text-secondary)]">
-              {nodeData.configFile}
-            </div>
+        <div className="kwc-node-body" style={{ borderBottom: `1px solid ${withAlpha(color, '22')}` }}>
+          <div className="text-xs opacity-60 uppercase tracking-wider">
+            {hardwareTypeLabel}
           </div>
-
-          {/* Column guide labels */}
-          <div
-            className="flex justify-between px-3 py-1"
-            style={{ borderBottom: `1px dashed ${withAlpha(color, '22')}` }}
-          >
-            <span
-              className="text-[9px] uppercase tracking-widest font-semibold opacity-40"
-              style={{ color }}
-            >
-              Features
-            </span>
-            <span
-              className="text-[9px] uppercase tracking-widest font-semibold opacity-40"
-              style={{ color }}
-            >
-              Components
-            </span>
+          <div className="text-xs mt-1 text-[var(--color-text-secondary)]">
+            {nodeData.configFile}
           </div>
-        </>
+        </div>
       )}
     </div>
   );
