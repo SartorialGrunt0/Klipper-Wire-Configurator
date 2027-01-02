@@ -32,6 +32,10 @@ for (const file of ['HardwareNode.tsx', 'CustomGroupNode.tsx']) {
 
     it('the action row mount is gated on the debounced reveal, not raw isHovered', () => {
       // The old in-flow shape was `{isHovered && (<div …><NodeActions/></div>)}`.
+      // BLIND SPOT (round-1 review): this is a regex lock on the source text;
+      // a rewrite that mounts NodeActions in-flow by some NEW syntax would
+      // slip past it. The behavioral witness is the overlay-inside-card DOM
+      // assertion in the Playwright probe, not this file.
       expect(src).not.toMatch(/\{isHovered && \(/);
       expect(src).toContain('useHoverReveal');
       const revealGate = src.match(/\{(showActions|reveal\.shown) && \(/);

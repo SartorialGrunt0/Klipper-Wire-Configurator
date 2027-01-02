@@ -827,12 +827,15 @@ input[type="radio"] {
    .kwc-actions-overlay but positioned INSIDE the header row's top-right
    corner. position:absolute is the law: an in-flow mount here changed the
    header row's content height and bounced the header text + connection
-   handle dots on every hover transition. Header ≈34px tall (8px padding +
-   ~18px line), 20px buttons → top 6px centers them. */
+   handle dots on every hover transition. top/right clear the border-straddling
+   handle dots (±7 px around the edge, Handle 14 px at top/right:-50%) so the
+   buttons never occlude them; the pill only exists while the card is hovered,
+   which is exactly when the handles are visible. Header ≈34px tall holds the
+   26px pill. */
 .kwc-node-actions-overlay {
   position: absolute;
-  top: 6px;
-  right: 8px;
+  top: 7px;
+  right: 10px;
   display: flex;
   align-items: center;
   gap: 2px;

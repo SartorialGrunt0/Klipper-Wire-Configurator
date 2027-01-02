@@ -43,6 +43,8 @@ export function hoverRevealTransition(
       // Hide is never delayed — and a pending reveal must die with the hover.
       return { state: { shown: false, pending: false }, armDelay: false, cancelDelay: true };
     case 'enter':
+      // Already shown (or arming): never re-arm. The `state.shown` branch
+      // makes a spurious 'enter' on a shown card return state unchanged.
       if (state.shown) return { state, armDelay: false, cancelDelay: false };
       if (state.pending) return { state, armDelay: false, cancelDelay: false }; // already armed
       return { state: { shown: false, pending: true }, armDelay: true, cancelDelay: false };

@@ -16,6 +16,9 @@ export function useHoverReveal(delayMs: number = HOVER_ACTIONS_SHOW_DELAY_MS) {
   const [reveal, setReveal] = useState<HoverRevealState>({ shown: false, pending: false });
   const stateRef = useRef(reveal);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Render-time sync, deliberately: there is NO delayMs-keyed effect here, so
+  // a prop change can neither re-arm the reveal nor fire a spurious enter —
+  // the next event just uses the new delay. (Round-1 review note.)
   const delayRef = useRef(delayMs);
   delayRef.current = delayMs;
 
