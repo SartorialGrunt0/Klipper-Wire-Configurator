@@ -825,7 +825,7 @@ describe('graphStore configuration edge redraw/delete', () => {
     const bigGroup: AppNode = {
       id: 'bigGroup',
       type: 'group',
-      position: { x: 12, y: 110 },
+      position: { x: 12, y: CONTAINER_HEADER_HEIGHT },
       parentId: 'hw1',
       data: {
         label: 'Features',
@@ -857,15 +857,15 @@ describe('graphStore configuration edge redraw/delete', () => {
     useGraphStore.getState().setSelectedNode('bigGroup');
 
     // Drag the small group below the big one; it must snap BELOW the big
-    // group's expanded height (110 + 118 = 228), not to a fixed slot.
+    // group's expanded height (origin + 118), not to a fixed slot.
     useGraphStore.getState().snapChildrenToColumns('hw1', 'smallGroup', 400);
 
     const snappedSmall = useGraphStore.getState().nodes.find((n) => n.id === 'smallGroup');
     const snappedBig = useGraphStore.getState().nodes.find((n) => n.id === 'bigGroup');
-    expect(snappedBig?.position.y).toBe(110);
-    expect(snappedSmall?.position.y).toBeGreaterThanOrEqual(110 + 118);
+    expect(snappedBig?.position.y).toBe(CONTAINER_HEADER_HEIGHT);
+    expect(snappedSmall?.position.y).toBeGreaterThanOrEqual(CONTAINER_HEADER_HEIGHT + 118);
     // Big group keeps its expanded height slot (variable), not CHILD_SLOT_HEIGHT
-    expect(snappedSmall!.position.y).not.toBe(110 + 40);
+    expect(snappedSmall!.position.y).not.toBe(CONTAINER_HEADER_HEIGHT + 40);
   });
 });
 
@@ -1037,7 +1037,7 @@ describe('graphStore structure actions', () => {
     const parent = state.nodes.find((n) => n.id === hw)!;
     expect(parent.style).toMatchObject({
       width: CONTAINER_WIDTH,
-      height: CONTAINER_HEADER_HEIGHT + 2 * CHILD_SLOT_HEIGHT + 16,
+      height: Math.max(160, CONTAINER_HEADER_HEIGHT + 2 * CHILD_SLOT_HEIGHT + 16),
     });
 
     const standalone = useGraphStore.getState().addSubComponentNode('', 'fan', 'fan', 'fan');
@@ -1063,7 +1063,7 @@ describe('graphStore structure actions', () => {
       },
     });
     const parent = useGraphStore.getState().nodes.find((n) => n.id === hw)!;
-    expect(parent.style).toMatchObject({ height: CONTAINER_HEADER_HEIGHT + CHILD_SLOT_HEIGHT + 16 });
+    expect(parent.style).toMatchObject({ height: Math.max(160, CONTAINER_HEADER_HEIGHT + CHILD_SLOT_HEIGHT + 16) });
 
     const standalone = useGraphStore.getState().addFeatureNode('', 'bed_mesh', 'bed mesh', 'bed_mesh');
     const standNode = useGraphStore.getState().nodes.find((n) => n.id === standalone)!;
@@ -1094,7 +1094,7 @@ describe('graphStore structure actions', () => {
 
     const parent = useGraphStore.getState().nodes.find((n) => n.id === hw)!;
     expect(parent.style).toMatchObject({
-      height: CONTAINER_HEADER_HEIGHT + CHILD_SLOT_HEIGHT + 16,
+      height: Math.max(160, CONTAINER_HEADER_HEIGHT + CHILD_SLOT_HEIGHT + 16),
     });
   });
 
@@ -1122,7 +1122,7 @@ describe('graphStore structure actions', () => {
     state = useGraphStore.getState();
     hw1 = state.nodes.find((n) => n.id === 'hw1')!;
     expect(hw1.data.collapsed).toBe(false);
-    expect(hw1.style).toMatchObject({ width: CONTAINER_WIDTH, height: 166 });
+    expect(hw1.style).toMatchObject({ width: CONTAINER_WIDTH, height: Math.max(160, CONTAINER_HEADER_HEIGHT + CHILD_SLOT_HEIGHT + 16) });
     expect(state.nodes.find((n) => n.id === 'c1')!.hidden).toBe(false);
     expect(state.nodes.find((n) => n.id === 'c1')!.position).toEqual({
       x: CHILD_RIGHT_X, y: CONTAINER_HEADER_HEIGHT,
@@ -1181,7 +1181,7 @@ describe('graphStore structure actions', () => {
     }
     // Reflowed parent grows for the two feature slots
     expect(state.nodes.find((n) => n.id === 'hw1')!.style).toMatchObject({
-      height: CONTAINER_HEADER_HEIGHT + 2 * CHILD_SLOT_HEIGHT + 16,
+      height: Math.max(160, CONTAINER_HEADER_HEIGHT + 2 * CHILD_SLOT_HEIGHT + 16),
     });
   });
 
@@ -1303,7 +1303,7 @@ describe('graphStore structure actions', () => {
     });
     expect(state.nodes.find((n) => n.id === 'hw1')!.style).toMatchObject({
       width: CONTAINER_WIDTH,
-      height: CONTAINER_HEADER_HEIGHT + CHILD_SLOT_HEIGHT + 16,
+      height: Math.max(160, CONTAINER_HEADER_HEIGHT + CHILD_SLOT_HEIGHT + 16),
     });
 
     useGraphStore.getState().reflowParentChildren('hw2');
@@ -1324,7 +1324,7 @@ describe('graphStore structure actions', () => {
     expect(moved.position).toEqual({ x: CHILD_RIGHT_X, y: CONTAINER_HEADER_HEIGHT });
     expect(moved.data).toMatchObject({ parentHardwareId: 'hw2', configFile: 'b.cfg' });
     expect(state.nodes.find((n) => n.id === 'hw1')!.style).toMatchObject({ height: 160 });
-    expect(state.nodes.find((n) => n.id === 'hw2')!.style).toMatchObject({ height: 166 });
+    expect(state.nodes.find((n) => n.id === 'hw2')!.style).toMatchObject({ height: Math.max(160, CONTAINER_HEADER_HEIGHT + CHILD_SLOT_HEIGHT + 16) });
 
     // Reparent to the same parent is a no-op
     useGraphStore.getState().reparentNode('c1', 'hw2');

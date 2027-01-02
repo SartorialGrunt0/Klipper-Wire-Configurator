@@ -708,6 +708,17 @@ input[type="radio"] {
   transition: box-shadow 0.2s;
   min-width: 180px;
 }
+
+/* Hover affordance on the card itself (#102 round 2): the action buttons no
+   longer carry their own pill box, so hovering a hardware/group card outlines
+   the card. outline (not border-color) because both containers set their
+   border color inline (node color), which CSS could never override; not while
+   selected — .kwc-node.selected already outlines accent 2px. */
+.kwc-hardware-container:hover:not(.selected),
+.kwc-group-node-card:hover:not(.selected) {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
 .kwc-node:hover {
   box-shadow: 0 0 20px rgba(56, 189, 248, 0.3);
 }
@@ -815,7 +826,9 @@ input[type="radio"] {
   gap: 6px;
 }
 
-/* Actions overlay — floats above the card when selected */
+/* Actions overlay — floats above the card when selected. Box chrome stripped
+   (#102 round 2, Cliff): bare buttons; the card itself carries the hover
+   affordance (.kwc-compact-tile:hover glow + .kwc-graph-node:hover border). */
 .kwc-actions-overlay {
   position: absolute;
   top: -28px;
@@ -823,35 +836,29 @@ input[type="radio"] {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 2px 4px;
-  border-radius: 6px;
-  background: var(--color-bg-secondary);
-  border: 1px solid var(--color-bg-tertiary);
-  box-shadow: 0 2px 8px rgba(0,0,0,0.3);
   z-index: 10;
 }
 
-/* Hover actions on hardware/group node cards (#102) — same pill language as
-   .kwc-actions-overlay but positioned INSIDE the header row's top-right
-   corner. position:absolute is the law: an in-flow mount here changed the
-   header row's content height and bounced the header text + connection
-   handle dots on every hover transition. top/right clear the border-straddling
-   handle dots (±7 px around the edge, Handle 14 px at top/right:-50%) so the
-   buttons never occlude them; the pill only exists while the card is hovered,
-   which is exactly when the handles are visible. Header ≈34px tall holds the
-   26px pill. */
+/* Hover actions on hardware/group node cards (#102). position:absolute is the
+   law: an in-flow mount here changed the header row's content height and
+   bounced the header text + connection handle dots on every hover transition.
+   No pill chrome anymore (Cliff 2027-01-02): the buttons sit bare on the card
+   and the hover affordance is the card's own outline (.kwc-hardware-container:
+   hover / .kwc-group-node-card:hover) — the box around the buttons competed
+   with it. top:4px centers the 26px button row on the header text line
+   (expanded header: 34px, items-centered → text center 17 ≈ pill 4..30 center
+   17; collapsed hardware header: text top-anchored at 8px, center ~16 ≈ pill
+   center 17 — within 1px of the text line either way). x-wise the row ends at
+   right:10px, clear of the top-center handle dot (50% width) and inside the
+   right-edge handle dot's outer span; the pill only exists while hovered,
+   exactly when handles are visible anyway. */
 .kwc-node-actions-overlay {
   position: absolute;
-  top: 7px;
+  top: 4px;
   right: 10px;
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 2px 4px;
-  border-radius: 6px;
-  background: var(--color-bg-secondary);
-  border: 1px solid var(--color-bg-tertiary);
-  box-shadow: 0 2px 8px rgba(0,0,0,0.3);
   z-index: 10;
 }
 

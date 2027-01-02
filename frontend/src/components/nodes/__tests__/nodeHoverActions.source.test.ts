@@ -70,5 +70,26 @@ describe('index.css — the overlay is position:absolute', () => {
     const block = css.match(/\.kwc-node-actions-overlay\s*\{[^}]*\}/);
     expect(block).not.toBeNull();
     expect(block![0]).toMatch(/position:\s*absolute/);
+    // Vertical alignment with the header text (Cliff 2027-01-02): 4px centers
+    // the 26px button row on the header text line in both header modes.
+    expect(block![0]).toMatch(/top:\s*4px/);
+  });
+
+  it('neither actions overlay carries box chrome; the card carries the hover outline', () => {
+    // Cliff 2027-01-02: no background/border/shadow/padding boxes around the
+    // buttons — on nodes (.kwc-node-actions-overlay) or file cards
+    // (.kwc-actions-overlay). The hover affordance lives on the card itself.
+    for (const cls of ['kwc-node-actions-overlay', 'kwc-actions-overlay']) {
+      const block = css.match(new RegExp(`\\.${cls}\\s*\\{[^}]*\\}`));
+      expect(block, `.${cls} rule missing`).not.toBeNull();
+      expect(block![0], `.${cls} must not paint its own box`).not.toMatch(
+        /background:|border(-\w+)?:|box-shadow:|padding:/
+      );
+    }
+    // outline (not border-color): both node containers set border-color
+    // inline (node color), which a stylesheet could never override.
+    expect(css).toMatch(
+      /\.kwc-hardware-container:hover[^,{]*,[\s\S]{0,80}\.kwc-group-node-card:hover[^{]*\{[^}]*outline:/
+    );
   });
 });

@@ -280,36 +280,14 @@ function HardwareNode({ data, selected, id }: NodeProps) {
 
       {/* Body — hidden when collapsed */}
       {!collapsed && (
-        <>
-          {/* Hardware info */}
-          <div className="kwc-node-body" style={{ borderBottom: `1px solid ${withAlpha(color, '22')}` }}>
-            <div className="text-xs opacity-60 uppercase tracking-wider">
-              {hardwareTypeLabel}
-            </div>
-            <div className="text-xs mt-1 text-[var(--color-text-secondary)]">
-              {nodeData.configFile}
-            </div>
+        <div className="kwc-node-body" style={{ borderBottom: `1px solid ${withAlpha(color, '22')}` }}>
+          <div className="text-xs opacity-60 uppercase tracking-wider">
+            {hardwareTypeLabel}
           </div>
-
-          {/* Column guide labels */}
-          <div
-            className="flex justify-between px-3 py-1"
-            style={{ borderBottom: `1px dashed ${withAlpha(color, '22')}` }}
-          >
-            <span
-              className="text-[9px] uppercase tracking-widest font-semibold opacity-40"
-              style={{ color }}
-            >
-              Features
-            </span>
-            <span
-              className="text-[9px] uppercase tracking-widest font-semibold opacity-40"
-              style={{ color }}
-            >
-              Components
-            </span>
+          <div className="text-xs mt-1 text-[var(--color-text-secondary)]">
+            {nodeData.configFile}
           </div>
-        </>
+        </div>
       )}
     </div>
   );
