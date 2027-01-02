@@ -5,6 +5,7 @@ import type { CustomGroupNodeData } from '../../types/graph';
 import { useGraphStore } from '../../stores/graphStore';
 import NodeActions from './NodeActions';
 import WarningBadge from './WarningBadge';
+import { useHoverReveal } from '../../hooks/useHoverReveal';
 import { validationDotsVisible } from '../../utils/validationVisibility';
 import { useVisibility } from '../../stores/validationSettingsStore';
 
@@ -31,6 +32,9 @@ function CustomGroupNode({ data, selected, id }: NodeProps) {
   const isSelected = selectedNodeId === id;
 
   const [isHovered, setIsHovered] = useState(false);
+  // #102: actions reveal with a show-debounce (hide immediate); raw isHovered
+  // stays only for opacity-only affordances (handle dots).
+  const reveal = useHoverReveal();
   // Settings > Validation: error dots disappear when the tiers are hidden.
   const dotsVisible = validationDotsVisible(useVisibility());
   const { inProgress: isConnecting } = useConnection();
@@ -59,8 +63,8 @@ function CustomGroupNode({ data, selected, id }: NodeProps) {
         // it stretch to fill the card so no flat bg-secondary band shows below.
         ...(collapsed ? { display: 'flex', flexDirection: 'column' as const } : {}),
       }}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
+      onMouseEnter={() => { setIsHovered(true); reveal.enter(); }}
+      onMouseLeave={() => { setIsHovered(false); reveal.leave(); }}
     >
       {!isEmbedded && (
         <>
@@ -100,13 +104,16 @@ function CustomGroupNode({ data, selected, id }: NodeProps) {
         >
           {childCount}
         </span>
-        {/* Actions — inline right side, visible on hover */}
-        {isHovered && (
-          <div className="ml-auto shrink-0">
-            <NodeActions nodeId={id} color={color} />
-          </div>
-        )}
       </div>
+
+      {/* Actions — hover-revealed (debounced show, #102), absolute overlay:
+          inline in this flex row the mount/unmount resized the header and
+          bounced the label + handle dots on every hover transition. */}
+      {reveal.shown && (
+        <div className="kwc-node-actions-overlay">
+          <NodeActions nodeId={id} color={color} />
+        </div>
+      )}
 
       {/* Body — shown when expanded (selected) */}
       {!collapsed && (
