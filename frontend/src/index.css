@@ -817,7 +817,10 @@ input[type="radio"] {
   box-shadow: 0 0 0 2px var(--color-accent), 0 0 12px rgba(56, 189, 248, 0.3);
 }
 .kwc-tile-header {
-  padding: 6px 10px;
+  /* 50px constant right gutter = the actions-overlay footprint (6px offset +
+     42px button row + 2px clearance); constant so revealing actions is never
+     a layout event (see #102 law above). */
+  padding: 6px 50px 6px 10px;
   border-radius: 6px;
   font-weight: 600;
   font-size: 12px;
@@ -826,13 +829,17 @@ input[type="radio"] {
   gap: 6px;
 }
 
-/* Actions overlay — floats above the card when selected. Box chrome stripped
-   (#102 round 2, Cliff): bare buttons; the card itself carries the hover
-   affordance (.kwc-compact-tile:hover glow + .kwc-graph-node:hover border). */
+/* Actions ON the tile (#102 round 3, Cliff): inside the header's top-right,
+   hover-revealed or selection-shown; was top:-28px floating ABOVE the card
+   with a box. top:4px centers the 20px buttons on the 28px tile header line
+   (measured: 6px padding + line box; same 4px origin as the node overlay).
+   No box chrome — the tile's own hover glow/border is the affordance. The
+   header reserves a constant 50px right gutter (below) so labels and the
+   ORPHAN/OFF badges end clear of the buttons. */
 .kwc-actions-overlay {
   position: absolute;
-  top: -28px;
-  right: 0;
+  top: 4px;
+  right: 6px;
   display: flex;
   align-items: center;
   gap: 2px;

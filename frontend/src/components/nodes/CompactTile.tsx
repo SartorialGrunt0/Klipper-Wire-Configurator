@@ -10,6 +10,7 @@ import type { ValidationStatus } from '../../types/graph';
 import NodeActions from './NodeActions';
 import WarningBadge from './WarningBadge';
 import { withAlpha } from '../../constants/graphColors';
+import { useHoverReveal } from '../../hooks/useHoverReveal';
 
 export interface CompactTileProps {
   nodeId: string;
@@ -62,6 +63,9 @@ function CompactTile({
   badges,
   children,
 }: CompactTileProps) {
+  // #102 round 3 (Cliff): actions sit ON the tile like on the node cards —
+  // revealed by hover (debounced show, instant hide) or while selected.
+  const reveal = useHoverReveal();
   return (
     <div
       className={`kwc-compact-tile rounded-lg ${selected ? 'selected' : ''} ${hasErrors ? 'kwc-error' : ''} ${validationStatus === 'warning' ? 'kwc-warning' : ''}`}
@@ -73,10 +77,16 @@ function CompactTile({
         ...(opacity !== undefined ? { opacity } : {}),
         position: 'relative',
       }}
+      onMouseEnter={() => reveal.enter()}
+      onMouseLeave={() => reveal.leave()}
     >
-      {/* Actions overlay — shown above the card when selected */}
-      {selected && (
-        <div className="kwc-actions-overlay" style={{ borderColor: color }}>
+      {/* Actions — hover-revealed (or shown while selected), absolutely
+          positioned INSIDE the tile's top-right corner. An in-flow mount (or
+          the old above-the-card offset) is a layout/paint event outside the
+          card; absolute inside the header keeps it out of flow and on the
+          label's line. */}
+      {(reveal.shown || selected) && (
+        <div className="kwc-actions-overlay nodrag nopan">
           <NodeActions nodeId={nodeId} color={color} />
         </div>
       )}

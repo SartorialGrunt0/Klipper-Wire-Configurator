@@ -92,4 +92,35 @@ describe('index.css — the overlay is position:absolute', () => {
       /\.kwc-hardware-container:hover[^,{]*,[\s\S]{0,80}\.kwc-group-node-card:hover[^{]*\{[^}]*outline:/
     );
   });
+
+  it('tile actions sit ON the tile on the label line, with a constant gutter (#102 round 3)', () => {
+    // The old design floated them ABOVE the tile (top:-28px). Positive small
+    // top inside the 36px header row is now the contract; a negative top
+    // re-introduces the off-card float.
+    const overlay = css.match(/\.kwc-actions-overlay\s*\{[^}]*\}/)?.[0];
+    expect(overlay).toBeDefined();
+    expect(overlay).toMatch(/top:\s*4px/);
+    expect(overlay).not.toMatch(/top:\s*-/);
+    // constant right gutter on the tile header: never toggled, never collapses
+    const header = css.match(/\.kwc-tile-header\s*\{[^}]*\}/)?.[0];
+    expect(header).toBeDefined();
+    expect(header).toMatch(/padding:\s*6px\s*50px\s*6px\s*10px/);
+  });
+});
+
+describe('CompactTile.tsx — tile actions follow the node pattern (#102 round 3)', () => {
+  const src = readFileSync(join(__dirname, '..', 'CompactTile.tsx'), 'utf8');
+
+  it('NodeActions renders structurally inside the overlay, never in-flow', () => {
+    expect(src).toMatch(
+      /\(reveal\.shown \|\| selected\) && \(\s*<div className="kwc-actions-overlay nodrag nopan">\s*<NodeActions/s
+    );
+    expect(src).not.toMatch(/<div className="[^"]*shrink-0">\s*<NodeActions/);
+  });
+
+  it('hover is wired to the debounced reveal on both mouse edges', () => {
+    expect(src).toMatch(/onMouseEnter=\{\(\) => reveal\.enter\(\)\}/);
+    expect(src).toMatch(/onMouseLeave=\{\(\) => reveal\.leave\(\)\}/);
+    expect(src).toMatch(/useHoverReveal\(\)/);
+  });
 });
