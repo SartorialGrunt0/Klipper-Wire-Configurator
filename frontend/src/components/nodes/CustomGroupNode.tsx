@@ -98,9 +98,19 @@ function CustomGroupNode({ data, selected, id }: NodeProps) {
         <span className="text-xs font-semibold min-w-0 truncate" style={{ color }}>
           {nodeData.label}
         </span>
+        {/* Child-count badge (#102 round 4, Cliff): parks at the card's right
+            edge (where the actions sit) and SLIDES LEFT into the gutter as
+            the copy/delete buttons appear — transform only, so the slide can
+            never be a layout event (the #102 law). At rest it is flush right
+            instead of hanging out mid-card after the label. */}
         <span
-          className="text-[10px] px-1.5 py-0.5 rounded-full font-bold shrink-0"
-          style={{ backgroundColor: withAlpha(color, '33'), color }}
+          className="kwc-group-count ml-auto text-[10px] px-1.5 py-0.5 rounded-full font-bold shrink-0"
+          style={{
+            backgroundColor: withAlpha(color, '33'),
+            color,
+            transform: reveal.shown ? 'translateX(0)' : 'translateX(54px)',
+            transition: 'transform 0.15s ease',
+          }}
         >
           {childCount}
         </span>

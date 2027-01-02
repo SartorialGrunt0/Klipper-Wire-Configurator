@@ -123,4 +123,40 @@ describe('CompactTile.tsx — tile actions follow the node pattern (#102 round 3
     expect(src).toMatch(/onMouseLeave=\{\(\) => reveal\.leave\(\)\}/);
     expect(src).toMatch(/useHoverReveal\(\)/);
   });
+
+  it('slideBadges wrapper is transform-only, gated on buttons-visible', () => {
+    // The badge slides when the buttons are VISIBLE — hover-revealed or
+    // selected — so it can never sit under a painted button.
+    expect(src).toMatch(/const badgesVisible = reveal\.shown \|\| selected;/);
+    expect(src).toMatch(/transform: badgesVisible \? 'translateX\(0\)' : 'translateX\(44px\)'/);
+    expect(src).toMatch(/transition: 'transform 0\.15s ease'/);
+    // transform only — layout-property animation is the #102 bounce law
+    const wrapper = src.match(/slideBadges \? \([\s\S]{0,600}?badges\s*\n/)?.[0] ?? '';
+    expect(wrapper).not.toMatch(/marginLeft:|marginRight:|display:|position:|left:/);
+  });
+});
+
+describe('GroupNode.tsx — builder group tiles slide their count (#102 round 4)', () => {
+  const src = readFileSync(join(__dirname, '..', 'GroupNode.tsx'), 'utf8');
+
+  it('passes slideBadges so the number yields to the hover actions', () => {
+    expect(src).toMatch(/\n\s*slideBadges\n\s*badges=\{\(/);
+    // count badge rides in the slide wrapper: no own margin toggling
+    expect(src).toMatch(/rounded-full font-bold ml-auto shrink-0/);
+  });
+});
+
+describe('CustomGroupNode.tsx — count badge yields to the actions (#102 round 4)', () => {
+  const src = readFileSync(join(__dirname, '..', 'CustomGroupNode.tsx'), 'utf8');
+
+  it('the slide is transform-only, gated on the same reveal state', () => {
+    // ml-auto parks it flush with the content edge; the resting +54px
+    // translate slides it out of the button zone as actions reveal.
+    expect(src).toMatch(/kwc-group-count ml-auto/);
+    expect(src).toMatch(/transform: reveal\.shown \? 'translateX\(0\)' : 'translateX\(54px\)'/);
+    expect(src).toMatch(/transition: 'transform 0\.15s ease'/);
+    // no layout-property toggling on the badge (the #102 bounce law)
+    const badge = src.match(/kwc-group-count[\s\S]{0,400}?childCount/)?.[0] ?? '';
+    expect(badge).not.toMatch(/marginLeft:|marginRight:|display:|position:/);
+  });
 });

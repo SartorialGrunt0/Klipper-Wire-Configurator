@@ -844,6 +844,7 @@ input[type="radio"] {
   align-items: center;
   gap: 2px;
   z-index: 10;
+  animation: kwc-actions-in 0.14s ease-out;
 }
 
 /* Hover actions on hardware/group node cards (#102). position:absolute is the
@@ -867,6 +868,15 @@ input[type="radio"] {
   align-items: center;
   gap: 2px;
   z-index: 10;
+  animation: kwc-actions-in 0.14s ease-out;
+}
+
+/* #102 round 4: actions fade in (they mount instantly on reveal; a bare pop
+   reads as a glitch next to the sliding group-count badge). Fade-only —
+   geometry is final from frame one, honoring the no-layout-motion law. */
+@keyframes kwc-actions-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* Error highlight */
