@@ -714,8 +714,16 @@ input[type="radio"] {
 .kwc-node.selected {
   box-shadow: 0 0 0 2px var(--color-accent), 0 0 20px rgba(56, 189, 248, 0.4);
 }
+/* The hover pill (#102) reserves a constant right gutter in BOTH header
+   components it can overlay. 64px = 10px pill right offset + ~52px pill +
+   2px clearance. The gutter is CONSTANT (never toggled by hover) precisely so
+   it cannot re-introduce the layout bounce; the price is ~52px of label room
+   at all times, matching what the old in-flow buttons consumed on hover.
+   z-index:10 is decorative inside the card's own stacking context — child
+   cards live at 200-300 OUTSIDE it; raising this value would only leak the
+   pill above unrelated cards. */
 .kwc-node-header {
-  padding: 8px 12px;
+  padding: 8px 64px 8px 12px;
   border-radius: 10px 10px 0 0;
   font-weight: 600;
   font-size: 13px;

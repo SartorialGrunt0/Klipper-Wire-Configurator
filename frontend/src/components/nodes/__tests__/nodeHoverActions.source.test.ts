@@ -22,20 +22,25 @@ for (const file of ['HardwareNode.tsx', 'CustomGroupNode.tsx']) {
   describe(`${file} — hover action row is out of layout (#102)`, () => {
     const src = read(file);
 
-    it('renders NodeActions inside the absolutely-positioned overlay', () => {
-      expect(src).toContain('kwc-node-actions-overlay');
-      const overlayAt = src.indexOf('kwc-node-actions-overlay');
-      const actionsAt = src.indexOf('<NodeActions');
-      expect(overlayAt).toBeGreaterThan(-1);
-      expect(actionsAt).toBeGreaterThan(overlayAt);
+    it('renders NodeActions INSIDE the absolutely-positioned overlay (structural)', () => {
+      // Nesting is the law, not string order: a round-1 mutation witness got
+      // the ordering-only check to pass with NodeActions back in-flow and the
+      // overlay class named only in a comment. This regex walks gate -> <div
+      // overlay> -> <NodeActions with no intervening close tag.
+      expect(src).toMatch(
+        /\{(reveal\.shown|showActions) && \(\s*<div className="kwc-node-actions-overlay nodrag nopan">\s*<NodeActions/,
+      );
+      // Negative lock: no in-flow wrapper (ml-auto/shrink-0 flex children)
+      // may ever own the NodeActions mount again.
+      expect(src).not.toMatch(/<(div|span)[^>]*class[Nn]ame="[^"]*(ml-auto|shrink-0)[^"]*"[^>]*>\s*<NodeActions/);
     });
 
     it('the action row mount is gated on the debounced reveal, not raw isHovered', () => {
       // The old in-flow shape was `{isHovered && (<div …><NodeActions/></div>)}`.
-      // BLIND SPOT (round-1 review): this is a regex lock on the source text;
-      // a rewrite that mounts NodeActions in-flow by some NEW syntax would
-      // slip past it. The behavioral witness is the overlay-inside-card DOM
-      // assertion in the Playwright probe, not this file.
+      // This is a source-text lock; its behavioral witnesses are the hook
+      // timer tests (hooks/__tests__/useHoverReveal.test.ts) plus the
+      // out-of-repo Playwright DOM probes (session artifacts: overlay-inside-
+      // card + zero-geometry-delta assertions run against the built SPA).
       expect(src).not.toMatch(/\{isHovered && \(/);
       expect(src).toContain('useHoverReveal');
       const revealGate = src.match(/\{(showActions|reveal\.shown) && \(/);

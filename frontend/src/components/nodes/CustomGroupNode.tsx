@@ -95,11 +95,11 @@ function CustomGroupNode({ data, selected, id }: NodeProps) {
         }}
       >
         {nodeData.hasErrors && dotsVisible && <WarningBadge />}
-        <span className="text-xs font-semibold" style={{ color }}>
+        <span className="text-xs font-semibold min-w-0 truncate" style={{ color }}>
           {nodeData.label}
         </span>
         <span
-          className="text-[10px] px-1.5 py-0.5 rounded-full font-bold"
+          className="text-[10px] px-1.5 py-0.5 rounded-full font-bold shrink-0"
           style={{ backgroundColor: withAlpha(color, '33'), color }}
         >
           {childCount}
@@ -110,7 +110,7 @@ function CustomGroupNode({ data, selected, id }: NodeProps) {
           inline in this flex row the mount/unmount resized the header and
           bounced the label + handle dots on every hover transition. */}
       {reveal.shown && (
-        <div className="kwc-node-actions-overlay">
+        <div className="kwc-node-actions-overlay nodrag nopan">
           <NodeActions nodeId={id} color={color} />
         </div>
       )}

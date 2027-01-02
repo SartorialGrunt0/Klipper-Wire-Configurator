@@ -39,7 +39,11 @@ export function useHoverReveal(delayMs: number = HOVER_ACTIONS_SHOW_DELAY_MS) {
   }, []);
 
   useEffect(() => () => {
-    if (timerRef.current !== null) clearTimeout(timerRef.current);
+    // Null the id too: timerRef !== null must always mean "a timer is armed".
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
   }, []);
 
   return {

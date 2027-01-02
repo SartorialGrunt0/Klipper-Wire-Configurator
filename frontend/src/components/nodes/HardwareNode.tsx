@@ -249,7 +249,7 @@ function HardwareNode({ data, selected, id }: NodeProps) {
           {nodeData.customImage ? (
             <img src={nodeData.customImage} alt="" className="w-5 h-5 object-contain shrink-0" />
           ) : (
-            <span className="shrink-0 leading-tight" style={{ color, fontSize: 13, fontWeight: 700 }}>
+            <span className="min-w-0 truncate leading-tight" style={{ color, fontSize: 13, fontWeight: 700 }}>
               {hardwareTypeLabel.toUpperCase()}
             </span>
           )}
@@ -269,7 +269,7 @@ function HardwareNode({ data, selected, id }: NodeProps) {
           event: in-flow here the 20px buttons changed the header row height
           and bounced the header text + handle dots on every hover. */}
       {reveal.shown && (
-        <div className="kwc-node-actions-overlay">
+        <div className="kwc-node-actions-overlay nodrag nopan">
           <NodeActions
             nodeId={id}
             color={color}
